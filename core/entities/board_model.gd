@@ -1,7 +1,7 @@
 class_name BoardModel
 extends RefCounted
 ## 棋盘模型：2 行 × N 格（GDD 4.2），前排承伤/后排输出。
-## 占位框架：格位存取已实现，站位策略逻辑待战斗层接入。
+## 格占用与上场上限校验在此层；遍历一律 row-major，禁 Dictionary 迭代序依赖。
 
 var rows: int = 2
 var cols: int = 3
@@ -18,6 +18,10 @@ func is_valid_cell(cell: Vector2i) -> bool:
 
 func unit_count() -> int:
 	return cells.size()
+
+## 上场人数上限随回合推进（balance.match_structure.unit_cap_by_round，只升不降）。
+func set_max_units(value: int) -> void:
+	max_units = maxi(0, value)
 
 func can_place(cell: Vector2i) -> bool:
 	return is_valid_cell(cell) and not cells.has(cell) and unit_count() < max_units
@@ -39,10 +43,21 @@ func remove(cell: Vector2i) -> UnitInstance:
 func get_unit(cell: Vector2i) -> UnitInstance:
 	return cells.get(cell)
 
+## 确定性遍历：row-major（y 升序、x 升序），供合成/snapshot/战斗取序。
 func all_units() -> Array[UnitInstance]:
 	var result: Array[UnitInstance] = []
-	for u in cells.values():
-		result.append(u)
+	for y in rows:
+		for x in cols:
+			var cell := Vector2i(x, y)
+			if cells.has(cell):
+				result.append(cells[cell])
+	return result
+
+func find_units(id: String, star: int) -> Array[UnitInstance]:
+	var result: Array[UnitInstance] = []
+	for u in all_units():
+		if u.get_id() == id and u.star == star:
+			result.append(u)
 	return result
 
 func tag_counts() -> Dictionary:
