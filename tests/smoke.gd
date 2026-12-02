@@ -13,6 +13,7 @@ extends Node
 ##   G6 存档   写→读回环、version 迁移
 ##   G7 资产   resolve 回退 / tint / 缓存
 ##   G8 平台   选型与存储回退（收编自审核侧冒烟 review_smoke.gd）
+##   G9 机制   灼烧 DoT 数值/传播、击杀增益触发与到期、skill_mult 星级成长、机制开关零效果
 ##
 ## 动态化纪律：生产类一律经 ResourceLoader.exists() + load() + Script.call() 取用，
 ## autoload 一律经 root.get_node_or_null() 取用——本文件不出现任何生产类名/自动加载标识符，
@@ -26,11 +27,14 @@ const PATH_SHOP := "res://core/game_loop/shop_model.gd"
 const PATH_ASSET := "res://core/assets/asset_resolver.gd"
 const PATH_CONTROLLER := "res://core/game_loop/match_controller.gd"
 const PATH_FSM := "res://core/game_loop/match_state_machine.gd"
+const PATH_STATUS := "res://core/combat/combat_status.gd"
+const PATH_MECHANICS := "res://core/combat/combat_mechanics.gd"
 
 const SHOP_SAMPLES := 1000
 const SHOP_SEED := 20261202
 const SHOP_TOLERANCE := 0.03      # ±3 个百分点
 const MATCH_SEED := 20261202
+const MECH_SEED := 20261202
 
 var _failures: Array[String] = []
 var _skips: Array[String] = []
@@ -38,7 +42,7 @@ var _pass_count := 0
 var _group := "G0"
 var _group_checks: Dictionary = {}      # 断言组 → 本组实际执行的断言条数（防运行时错误静默中断）
 var _group_done: Dictionary = {}        # 断言组 → 是否执行到组尾（防运行时错误把整组静默中断）
-const ALL_GROUPS := ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8"]
+const ALL_GROUPS := ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9"]
 
 
 # ---------------------------------------------------------------- 断言工具
@@ -185,6 +189,8 @@ func _ready() -> void:
 	_group_done["G7"] = true
 	_g8_platform()
 	_group_done["G8"] = true
+	_g9_mechanics()
+	_group_done["G9"] = true
 	_self_check()
 	print("--- 汇总 ---")
 	print("通过 %d / 失败 %d / 跳过 %d" % [_pass_count, _failures.size(), _skips.size()])
@@ -519,6 +525,7 @@ func _g4_determinism() -> void:
 	for h in a["hashes"]:
 		hash_heads.append(str(h).substr(0, 8))
 	print("[INFO] G4 逐回合 replay_hash（seed %d）: %s" % [MATCH_SEED, " ".join(hash_heads)])
+	print("[INFO] G4 整局基线（seed %d）: 总分 %d / %d 胜" % [MATCH_SEED, int(a.get("total", 0)), wins])
 
 
 ## 确定性动作序列整局驱动：买首个买得起的卡 → 棋盘 row-major 首个空格上架 → 开战 → 下一回合。
@@ -762,3 +769,275 @@ func _g8_platform() -> void:
 	impl.call("save_local", "t8_smoke_key", {"v": 42})
 	var lv: Variant = impl.call("load_local", "t8_smoke_key")
 	_check("save_local/load_local 回环（回退后端）", lv is Dictionary and int((lv as Dictionary).get("v", 0)) == 42)
+
+
+# ---------------------------------------------------------------- G9 战斗机制
+
+## 取 log 中指定类型的事件（保持出现顺序）。
+func _g9_events(log: Array, event_type: String) -> Array:
+	var out: Array = []
+	for e in log:
+		var ed: Dictionary = e
+		if str(ed.get("type", "")) == event_type:
+			out.append(ed)
+	return out
+
+
+## G9 专用单位（扁平形态，与 D7 snapshot 契约一致）。
+func _g9_unit(id: String, side: int, element: String, tags: Array, hp: float, atk: float, armor: float,
+		interval: float, cell: Array, extra: Dictionary = {}) -> Dictionary:
+	var u := {
+		"id": id, "name": id, "side": side, "star": 1, "cell": cell,
+		"hp": hp, "max_hp": hp, "atk": atk, "armor": armor, "magic_resist": 0.0,
+		"atk_interval": interval, "range": 1.0, "skill_mult": 1.0,
+		"skill_active": {}, "skill_passive": {},
+		"tags": tags, "camp": "", "element": element,
+	}
+	for k: String in extra:
+		u[k] = extra[k]
+	return u
+
+
+## G9 专用 snapshot（element_mods 留空 → 相生相克乘区为 1，机制数值可精确断言）。
+func _g9_snapshot(units_a: Array, units_b: Array, synergies: Array, camp_elements: Dictionary) -> Dictionary:
+	return {
+		"version": 1, "round": 1, "is_boss_round": false,
+		"board": {"rows": 2, "cols": 5},
+		"units_a": units_a, "units_b": units_b,
+		"synergies": synergies,
+		"element_mods": {},
+		"camp_elements": camp_elements,
+	}
+
+
+## 从 synergies.json 读某个 mechanic/event 效果的 value（数值真相源在数据表，不在断言里写死）。
+func _g9_effect_value(syn_table: Dictionary, group: String, tag: String, effect_name: String) -> float:
+	for s in syn_table.get(group, []):
+		var sd: Dictionary = s
+		if str(sd.get("tag", "")) != tag:
+			continue
+		for ef in sd.get("effects", []):
+			var ed: Dictionary = ef
+			if str(ed.get("effect", "")) == effect_name:
+				return float(ed.get("value", 0.0))
+	return 0.0
+
+
+func _g9_mechanics() -> void:
+	_group = "G9"
+	if not _require([PATH_SIM, PATH_SYNERGY], ["DataRegistry"]):
+		return
+	var sim := _script(PATH_SIM)
+	var resolver := _script(PATH_SYNERGY)
+	var reg := _autoload("DataRegistry")
+	var syn_table: Dictionary = reg.get("synergies")
+	var balance: Dictionary = reg.get("balance")
+	var mech: Dictionary = balance.get("combat_mechanics", {})
+	var burn_cfg: Dictionary = mech.get("burn", {})
+	var spread_cfg: Dictionary = mech.get("burn_spread", {})
+	var buff_cfg: Dictionary = mech.get("atk_buff_short", {})
+	_check("balance.combat_mechanics 段存在（灼烧/扩散/击杀增益数值归 balance.json）",
+		not burn_cfg.is_empty() and not spread_cfg.is_empty() and not buff_cfg.is_empty())
+	if burn_cfg.is_empty() or spread_cfg.is_empty() or buff_cfg.is_empty():
+		return
+	var burn_ratio := float(burn_cfg.get("dps_ratio_per_stack", 0.0))
+	var spread_ratio := float(spread_cfg.get("dps_ratio", 0.0))
+	var buff_duration := float(buff_cfg.get("duration", 0.0))
+	var camp_elements := {"青龙": "wood", "朱雀": "fire", "白虎": "metal", "玄武": "water", "牧土": "earth"}
+	var zh_tag := ["朱雀", "火", "谋士"]
+	var bh_tag := ["白虎", "金", "突击"]
+
+	# --- G9.1 灼烧 DoT 数值（朱雀 2 档：普攻附灼烧） ---
+	var z_atk := 50.0
+	var z_attacker := _g9_unit("g9_z1", 0, "fire", zh_tag, 800.0, z_atk, 0.0, 1.0, [0, 0])
+	var z_filler := _g9_unit("g9_z2", 0, "fire", zh_tag, 800.0, 0.0, 0.0, 1.0, [4, 1], {"range": 0.0})
+	var z_victim := _g9_unit("g9_ze1", 1, "earth", [], 5000.0, 1.0, 0.0, 1.0, [0, 1])
+	var z_units := [z_attacker, z_filler]
+	var z_active: Array = resolver.call("resolve_active", z_units, syn_table)
+	var z_snap := _g9_snapshot(z_units, [z_victim], z_active, camp_elements)
+	var z_res: Dictionary = sim.call("simulate", z_snap, MECH_SEED)
+	var z_log: Array = z_res.get("log", [])
+	var applied := _g9_events(z_log, "burn_applied")
+	_check("朱雀 2 档：普攻命中附加灼烧（burn_applied 事件存在）", not applied.is_empty())
+	if not applied.is_empty():
+		var first: Dictionary = applied[0]
+		_check_eq("灼烧施加者为朱雀攻击者", str(first.get("actor", "")), "g9_z1")
+		_check_num("灼烧初始层数 = 1", float(first.get("stacks", 0)), 1.0, 0.001)
+		_check_num("灼烧 dps = 攻击力 × balance 比例（%.1f × %.4f）" % [z_atk, burn_ratio],
+			float(first.get("dps", 0.0)), z_atk * burn_ratio, 0.001)
+	var burn_ticks := _g9_events(z_log, "burn_tick")
+	_check("灼烧 DoT 按 tick 结算（burn_tick 事件存在）", not burn_ticks.is_empty())
+	if not burn_ticks.is_empty():
+		var t0: Dictionary = burn_ticks[0]
+		_check_num("灼烧每 tick 伤害 = dps × 0.1s", float(t0.get("amount", 0.0)), z_atk * burn_ratio * 0.1, 0.001)
+	_check("朱雀 2 档不触发灼烧扩散（burn_spread 无事件）", _g9_events(z_log, "burn_spread").is_empty())
+
+	# --- G9.2 灼烧扩散（朱雀 4 档） ---
+	var z4_units := [
+		_g9_unit("g9_z1", 0, "fire", zh_tag, 800.0, z_atk, 0.0, 1.0, [0, 0]),
+		_g9_unit("g9_z2", 0, "fire", zh_tag, 800.0, 0.0, 0.0, 1.0, [4, 1], {"range": 0.0}),
+		_g9_unit("g9_z3", 0, "fire", zh_tag, 800.0, 0.0, 0.0, 1.0, [4, 0], {"range": 0.0}),
+		_g9_unit("g9_z4", 0, "fire", zh_tag, 800.0, 0.0, 0.0, 1.0, [3, 1], {"range": 0.0}),
+	]
+	var z4_v1 := _g9_unit("g9_ze1", 1, "earth", [], 5000.0, 1.0, 0.0, 1.0, [0, 1])
+	var z4_v2 := _g9_unit("g9_ze2", 1, "earth", [], 5000.0, 1.0, 0.0, 1.0, [1, 1])
+	var z4_active: Array = resolver.call("resolve_active", z4_units, syn_table)
+	var z4_snap := _g9_snapshot(z4_units, [z4_v1, z4_v2], z4_active, camp_elements)
+	var z4_res: Dictionary = sim.call("simulate", z4_snap, MECH_SEED)
+	var z4_log: Array = z4_res.get("log", [])
+	var spreads := _g9_events(z4_log, "burn_spread")
+	_check("朱雀 4 档：灼烧扩散到同侧邻近目标（burn_spread 事件存在）", not spreads.is_empty())
+	if not spreads.is_empty():
+		var sp: Dictionary = spreads[0]
+		_check_eq("扩散目标为未被灼烧的邻近敌人", str(sp.get("target", "")), "g9_ze2")
+		_check_num("扩散灼烧 dps = 原 dps × balance 扩散比例（%.4f）" % spread_ratio,
+			float(sp.get("dps", 0.0)), z_atk * burn_ratio * spread_ratio, 0.001)
+	_check_eq("灼烧扩散不重复触发（同一来源对同目标只传播一次）", spreads.size(), 1)
+
+	# --- G9.3 击杀增益（白虎 4 档 on_kill） ---
+	var bh_value := _g9_effect_value(syn_table, "camp_synergies", "白虎", "atk_buff_short")
+	var killer := _g9_unit("g9_k1", 0, "metal", bh_tag, 2000.0, 100.0, 0.0, 1.0, [0, 0], {"range": 3.0})
+	var bh_units := [
+		killer,
+		_g9_unit("g9_k2", 0, "metal", bh_tag, 2000.0, 0.0, 0.0, 1.0, [4, 1], {"range": 0.0}),
+		_g9_unit("g9_k3", 0, "metal", bh_tag, 2000.0, 0.0, 0.0, 1.0, [4, 0], {"range": 0.0}),
+		_g9_unit("g9_k4", 0, "metal", bh_tag, 2000.0, 0.0, 0.0, 1.0, [3, 1], {"range": 0.0}),
+	]
+	var e_prey := _g9_unit("g9_ek", 1, "earth", [], 100.0, 0.0, 0.0, 1.0, [0, 1])
+	var e_tank := _g9_unit("g9_et", 1, "earth", [], 100000.0, 0.0, 0.0, 1.0, [0, 3])
+	var bh_active: Array = resolver.call("resolve_active", bh_units, syn_table)
+	var bh_snap := _g9_snapshot(bh_units, [e_prey, e_tank], bh_active, camp_elements)
+	var bh_res: Dictionary = sim.call("simulate", bh_snap, MECH_SEED)
+	var bh_log: Array = bh_res.get("log", [])
+	var buffs := _g9_events(bh_log, "atk_buff_applied")
+	_check("白虎 4 档：击杀触发短时攻击增益（atk_buff_applied 事件存在）", not buffs.is_empty())
+	if not buffs.is_empty():
+		var bf: Dictionary = buffs[0]
+		_check_eq("增益施加者为击杀者", str(bf.get("actor", "")), "g9_k1")
+		_check_num("增益比例 = synergies.json 事件 value", float(bf.get("value", 0.0)), bh_value, 0.0001)
+		_check_num("增益持续时间 = balance 数值", float(bf.get("duration", 0.0)), buff_duration, 0.0001)
+	var killer_hits: Array = []
+	for e in bh_log:
+		var ed: Dictionary = e
+		if str(ed.get("type", "")) == "attack" and str(ed.get("actor", "")) == "g9_k1":
+			killer_hits.append(ed)
+	_check("击杀者有攻击记录", killer_hits.size() >= 2)
+	if killer_hits.size() >= 2:
+		var h0: Dictionary = killer_hits[0]
+		var h1: Dictionary = killer_hits[1]
+		_check_num("增益前普攻伤害 = 攻击力", float(h0.get("amount", 0.0)), 100.0, 0.01)
+		_check_num("增益生效后普攻伤害 = 攻击力 × (1 + 增益)", float(h1.get("amount", 0.0)), 100.0 * (1.0 + bh_value), 0.01)
+	var expired := _g9_events(bh_log, "status_expired")
+	var expired_buff := false
+	var expired_tick := -1
+	for e in expired:
+		var ed: Dictionary = e
+		if str(ed.get("actor", "")) == "g9_k1" and str(ed.get("status", "")) == "atk_buff":
+			expired_buff = true
+			expired_tick = int(ed.get("tick", -1))
+	_check("击杀增益按持续时间到期（status_expired: atk_buff）", expired_buff)
+	var after_expiry := false
+	for e in killer_hits:
+		var ed: Dictionary = e
+		if int(ed.get("tick", -1)) > expired_tick and absf(float(ed.get("amount", 0.0)) - 100.0) <= 0.01:
+			after_expiry = true
+	_check("增益到期后攻击力回落", after_expiry)
+
+	# --- G9.4 skill_mult 星级成长（1★ / 2★ / 3★ 技能伤害比例） ---
+	var skill_def := {
+		"id": "g9_skill", "name": "g9", "trigger": "cooldown", "cooldown": 1.0,
+		"target_rule": "nearest_enemy", "effect_type": "piercing_shot", "params": {"damage_mult": 1.0},
+	}
+	var skill_amounts: Array = []
+	for mult in [1.0, 1.5, 2.25]:
+		var su := _g9_unit("g9_sk", 0, "wood", ["青龙", "木", "射手"], 2000.0, 100.0, 0.0, 1.0, [0, 0],
+			{"skill_mult": mult, "skill_active": skill_def})
+		var se := _g9_unit("g9_ske", 1, "earth", [], 100000.0, 0.0, 0.0, 1.0, [0, 1])
+		var ssnap := _g9_snapshot([su], [se], [], camp_elements)
+		var sres: Dictionary = sim.call("simulate", ssnap, MECH_SEED)
+		var sk_events := _g9_events(sres.get("log", []), "skill")
+		skill_amounts.append(float((sk_events[0] as Dictionary).get("amount", 0.0)) if not sk_events.is_empty() else 0.0)
+	_check("三种星级都放出了技能", skill_amounts.size() == 3 and float(skill_amounts[0]) > 0.0)
+	if skill_amounts.size() == 3 and float(skill_amounts[0]) > 0.0:
+		var a1 := float(skill_amounts[0])
+		_check_num("2★ 技能伤害 = 1★ × 1.5", float(skill_amounts[1]) / a1, 1.5, 0.01)
+		_check_num("3★ 技能伤害 = 1★ × 2.25", float(skill_amounts[2]) / a1, 2.25, 0.01)
+
+	# --- G9.6 职业 mechanic / event（冲锋突进、斥候跳后排、牧者开战治疗） ---
+	# 冲锋 tier2：开战瞬间向最近敌人冲刺 value 格（纯位移）。
+	var chg_units := [
+		_g9_unit("g9_chg", 0, "wood", ["青龙", "木", "冲锋"], 1000.0, 0.0, 0.0, 1.0, [0, 0], {"range": 0.0}),
+		_g9_unit("g9_chg2", 0, "wood", ["青龙", "木", "冲锋"], 1000.0, 0.0, 0.0, 1.0, [4, 1], {"range": 0.0}),
+	]
+	var chg_enemy := _g9_unit("g9_chge", 1, "earth", [], 100000.0, 0.0, 0.0, 1.0, [3, 0])
+	var chg_active: Array = resolver.call("resolve_active", chg_units, syn_table)
+	var chg_res: Dictionary = sim.call("simulate", _g9_snapshot(chg_units, [chg_enemy], chg_active, camp_elements), MECH_SEED)
+	var charges := _g9_events(chg_res.get("log", []), "charge")
+	_check("冲锋 tier2：开战瞬间突进（charge 事件存在）", not charges.is_empty())
+	if not charges.is_empty():
+		var ch: Dictionary = charges[0]
+		_check_eq("突进者为冲锋单位", str(ch.get("actor", "")), "g9_chg")
+		_check_eq("突进格数 = synergies.json mechanic value（朝敌人 1 格）", ch.get("cell", []), [1, 0])
+	# 斥候 tier2：开战瞬间跳到后排行（纯位移）。
+	var sct_units := [
+		_g9_unit("g9_sct", 0, "water", ["玄武", "水", "斥候"], 1000.0, 0.0, 0.0, 1.0, [2, 0], {"range": 0.0}),
+		_g9_unit("g9_sct2", 0, "water", ["玄武", "水", "斥候"], 1000.0, 0.0, 0.0, 1.0, [3, 0], {"range": 0.0}),
+	]
+	var sct_active: Array = resolver.call("resolve_active", sct_units, syn_table)
+	var sct_res: Dictionary = sim.call("simulate", _g9_snapshot(sct_units, [chg_enemy], sct_active, camp_elements), MECH_SEED)
+	var jumps := _g9_events(sct_res.get("log", []), "jump_to_backline")
+	_check("斥候 tier2：开战瞬间跳后排（jump_to_backline 事件存在）", not jumps.is_empty())
+	if not jumps.is_empty():
+		var jp: Dictionary = jumps[0]
+		_check_eq("跳跃者为斥候单位", str(jp.get("actor", "")), "g9_sct")
+		_check_eq("落点行 = synergies.json mechanic value（后排行 1）", jp.get("cell", []), [2, 1])
+	# 牧者 tier2（event / round_start → 开战瞬间）：全队挂持续治疗。
+	# 标签只取「牧者」（不带牧土），避免牧土 tier2 血量光环（+8%）干扰 max_hp 的精确断言。
+	var hrd_units := [
+		_g9_unit("g9_hrd", 0, "earth", ["牧者"], 1000.0, 0.0, 0.0, 1.0, [0, 0],
+			{"range": 0.0, "current_hp": 500.0}),
+		_g9_unit("g9_hrd2", 0, "earth", ["牧者"], 1000.0, 0.0, 0.0, 1.0, [1, 0], {"range": 0.0}),
+	]
+	var hrd_active: Array = resolver.call("resolve_active", hrd_units, syn_table)
+	var hrd_res: Dictionary = sim.call("simulate", _g9_snapshot(hrd_units, [chg_enemy], hrd_active, camp_elements), MECH_SEED)
+	var hrd_log: Array = hrd_res.get("log", [])
+	var hot_applied := _g9_events(hrd_log, "heal_over_time")
+	_check("牧者 tier2：开战瞬间挂持续治疗（heal_over_time 事件存在）", not hot_applied.is_empty())
+	if not hot_applied.is_empty():
+		var ha: Dictionary = hot_applied[0]
+		_check_num("治疗比例 = synergies.json event value", float(ha.get("ratio", 0.0)),
+			_g9_effect_value(syn_table, "profession_synergies", "牧者", "heal_over_time"), 0.0001)
+		_check_num("治疗持续时间 = balance 数值", float(ha.get("duration", 0.0)),
+			float(mech.get("heal_over_time", {}).get("duration", 0.0)), 0.0001)
+	var hot_ticks := _g9_events(hrd_log, "hot_tick")
+	_check("持续治疗按 tick 回复（hot_tick 事件存在）", not hot_ticks.is_empty())
+	if not hot_ticks.is_empty():
+		var ht: Dictionary = hot_ticks[0]
+		_check_num("每 tick 回复 = max_hp × 比例 × 0.1s", float(ht.get("amount", 0.0)),
+			1000.0 * _g9_effect_value(syn_table, "profession_synergies", "牧者", "heal_over_time") * 0.1, 0.01)
+
+	# --- G9.5 机制开关：羁绊未激活时零效果 ---
+	var off_active: Array = resolver.call("resolve_active", [z_attacker], syn_table)
+	var off_snap := _g9_snapshot([z_attacker], [z_victim], off_active, camp_elements)
+	var off_res: Dictionary = sim.call("simulate", off_snap, MECH_SEED)
+	var off_log: Array = off_res.get("log", [])
+	_check("羁绊未达档位（1 只朱雀）→ 无灼烧事件",
+		_g9_events(off_log, "burn_applied").is_empty() and _g9_events(off_log, "burn_tick").is_empty())
+	var off2_snap := _g9_snapshot(z_units, [z_victim], [], camp_elements)
+	var off2_res: Dictionary = sim.call("simulate", off2_snap, MECH_SEED)
+	_check("机制关闭（synergies 置空）→ 灼烧零效果", _g9_events(off2_res.get("log", []), "burn_applied").is_empty())
+	_check("机制开关对比结果不同（replay_hash 差异）",
+		str(z_res.get("replay_hash", "")) != str(off2_res.get("replay_hash", "")))
+	_check("同 snapshot+seed ×100 机制态 hash 一致", _g9_stable(sim, z_snap, MECH_SEED, 100))
+	print("[INFO] G9 机制态 replay_hash（seed %d）: %s" % [MECH_SEED, str(z_res.get("replay_hash", "")).substr(0, 12)])
+
+
+## 同 snapshot+seed 重复模拟 → replay_hash 是否稳定。
+func _g9_stable(sim: GDScript, snap: Dictionary, seed_value: int, times: int) -> bool:
+	var first := str((sim.call("simulate", snap, seed_value) as Dictionary).get("replay_hash", ""))
+	if first.is_empty():
+		return false
+	for i in range(times):
+		if str((sim.call("simulate", snap, seed_value) as Dictionary).get("replay_hash", "")) != first:
+			return false
+	return true

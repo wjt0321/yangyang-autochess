@@ -1,13 +1,21 @@
 class_name CombatEffects
 extends RefCounted
-## 战斗层效果接入（T1b · D6 缺口补全）：羁绊 aura 光环 + 五行生克修正。
+## 战斗层效果接入（T1b · D6）：羁绊 aura 光环 + 五行生克修正；T10 补 mechanic/event 载体。
 ##
 ## 职责边界：只做「数值接入」，不改数值来源（synergies.json / balance.json 只读）。
 ## - **aura 光环**：战斗开始时一次性施加到 side 0 单位属性；确定性顺序 = synergies 数组序
 ##   → effects 数组序 → 单位数组序（禁 Dictionary 迭代序依赖）。
 ## - **五行生克**：伤害/治疗结算时的乘区修正，按**攻击方/受疗方所属侧**的 element_mods 判定。
-## - **mechanic/event/combo**：本轮不实现（synergies.json 数值占位，留 balance pass），
-##   战斗开始时打印一次提示，禁每 tick 刷屏。
+## - **mechanic/event**（T10）：档位累加语义（已达档位及以下全部生效），
+##   由 combat_simulator 消费（灼烧 DoT 与传播、击杀攻击增益、回合开始持续治疗、
+##   战斗开始跳后排 / 冲锋先手）。
+##
+## 档位语义（T10 拆成两条口径，避免动到 T1b 已审基线）：
+## - **aura**：沿用 T1b 口径 = 只取「已达档位」的效果（resolver 的 active_effects）。
+##   例：白虎 tier4 只有击杀事件，没有 tier2 的破甲光环。**是否改为累加口径列入裁决清单**
+##   （GDD 4A.5 读作累加：白虎 4 档 = 破甲 15% + 击杀攻击 20%）。
+## - **mechanic/event**：累加口径 = 已达档位及以下的效果全部生效，同名同触发取最高档。
+##   例：朱雀 tier4 = tier2 攻击附灼烧 + tier4 灼烧扩散（否则扩散无从谈起）。
 ##
 ## 数值约定（T1b 起步规则，balance pass 可改，须在 PR 注明）：
 ## - aura `value < 1.0` → 百分比（stat × (1+value)）；`value ≥ 1.0` → 固定加值（如 armor +20）。
@@ -36,25 +44,141 @@ const TARGET_TEAM := "team"
 const TARGET_CAMP := "camp"
 const TARGET_PROFESSION := "profession"
 
+const BALANCE_PATH := "res://core/data/balance.json"
+
+## 已实装的 mechanic/event 效果名（未知效果名才提示，避免刷屏）。
+const KNOWN_MECHANIC_EFFECTS := [
+	"attack_apply_burn", "burn_spread_on_tick", "atk_buff_short",
+	"charge_on_battle_start", "jump_to_backline", "heal_over_time",
+]
+
+static var _mechanics_cache: Dictionary = {}
+static var _warned: Dictionary = {}
+
+
+## aura 效果列表：沿用 T1b 口径 = 只取已达档位（active_effects）。
+## 返回条目：{syn_id, tag, kind, type, target, stat, value, tier}。
+static func resolve_auras(synergies: Array) -> Array:
+	var out: Array = []
+	for syn: Dictionary in synergies:
+		for effect: Dictionary in syn.get("active_effects", []):
+			if str(effect.get("type", "")) != EFFECT_AURA:
+				continue
+			out.append({
+				"syn_id": str(syn.get("id", "")),
+				"tag": str(syn.get("tag", "")),
+				"kind": str(syn.get("kind", "")),
+				"type": EFFECT_AURA,
+				"target": str(effect.get("target", TARGET_TEAM)),
+				"stat": str(effect.get("stat", "")),
+				"value": float(effect.get("value", 0.0)),
+				"tier": int(effect.get("tier", 0)),
+			})
+	return out
+
+
+## mechanic/event 效果列表：累加口径 = 已达档位及以下全部生效；同名同触发取最高档。
+## 返回条目：{syn_id, tag, kind, type, target, effect, trigger, value, tier}。
+static func resolve_effects(synergies: Array) -> Array:
+	var out: Array = []
+	for syn: Dictionary in synergies:
+		var reached := int(syn.get("tier", 0))
+		var best: Dictionary = {}
+		var order: Array = []
+		for effect: Dictionary in syn.get("effects", []):
+			var kind := str(effect.get("type", ""))
+			if kind != EFFECT_MECHANIC and kind != EFFECT_EVENT:
+				continue
+			var tier := int(effect.get("tier", 0))
+			if reached > 0 and tier > reached:
+				continue
+			var key := "|".join([
+				str(syn.get("id", "")),
+				kind,
+				str(effect.get("effect", "")),
+				str(effect.get("target", TARGET_TEAM)),
+				str(effect.get("trigger", "")),
+			])
+			if best.has(key):
+				var prev: Dictionary = best[key]
+				if tier > int(prev.get("tier", 0)):
+					best[key] = _effect_entry(syn, effect)
+			else:
+				best[key] = _effect_entry(syn, effect)
+				order.append(key)
+		for key in order:
+			out.append(best[key])
+	return out
+
 
 ## aura 光环一次性施加（就地修改单位 stats 与 aura 状态字段）。
 ## 单位需为 combat_simulator 的归一化形态：含 side / element / tags / stats。
-static func apply_auras(units: Array, synergies: Array, camp_elements: Dictionary) -> void:
-	for syn: Dictionary in synergies:
-		var tag := str(syn.get("tag", ""))
-		var effects: Array = syn.get("active_effects", [])
-		for effect: Dictionary in effects:
-			if str(effect.get("type", "")) != EFFECT_AURA:
+static func apply_auras(units: Array, effects: Array, camp_elements: Dictionary) -> void:
+	for effect: Dictionary in effects:
+		var stat := str(effect.get("stat", ""))
+		var value := float(effect.get("value", 0.0))
+		var target := str(effect.get("target", TARGET_TEAM))
+		var tag := str(effect.get("tag", ""))
+		for unit: Dictionary in units:
+			if int(unit.get("side", 0)) != 0:
 				continue
-			var stat := str(effect.get("stat", ""))
-			var value := float(effect.get("value", 0.0))
-			var target := str(effect.get("target", TARGET_TEAM))
-			for unit: Dictionary in units:
-				if int(unit.get("side", 0)) != 0:
-					continue
-				if not _target_matches(unit, tag, target, camp_elements):
-					continue
-				_apply_stat(unit, stat, value)
+			if not matches_scope(unit, tag, target, camp_elements):
+				continue
+			_apply_stat(unit, stat, value)
+
+
+## 作用范围判定：team=全部 side 0；camp=阵营五行元素匹配；profession=标签匹配。
+static func matches_scope(unit: Dictionary, tag: String, target: String, camp_elements: Dictionary) -> bool:
+	match target:
+		TARGET_TEAM:
+			return true
+		TARGET_CAMP:
+			# 五阵营元素唯一（青龙→wood / 朱雀→fire / 白虎→metal / 玄武→water / 牧土→earth），
+			# 元素匹配等价于阵营匹配。
+			var element := str(camp_elements.get(tag, ""))
+			return not element.is_empty() and str(unit.get("element", "")) == element
+		TARGET_PROFESSION:
+			var tags: Array = unit.get("tags", [])
+			return tag in tags
+		_:
+			return false
+
+
+## 取出 side 0 中落在该效果作用范围内的单位（顺序 = 传入数组序）。
+static func scope_units(units: Array, effect: Dictionary, camp_elements: Dictionary) -> Array:
+	var out: Array = []
+	var tag := str(effect.get("tag", ""))
+	var target := str(effect.get("target", TARGET_TEAM))
+	for unit: Dictionary in units:
+		if int(unit.get("side", 0)) != 0:
+			continue
+		if not matches_scope(unit, tag, target, camp_elements):
+			continue
+		out.append(unit)
+	return out
+
+
+## 机制数值（balance.json 的 combat_mechanics 段；读不到时返回空字典 → 机制无附加数值）。
+static func mechanics() -> Dictionary:
+	if _mechanics_cache.is_empty():
+		var bal := DataLoader.load_json(BALANCE_PATH)
+		_mechanics_cache = bal.get("combat_mechanics", {})
+	return _mechanics_cache
+
+
+## 未知机制/事件效果名提示（只提示一次，避免刷屏；已实装的效果不打印）。
+static func warn_unknown(effects: Array) -> void:
+	for effect: Dictionary in effects:
+		var kind := str(effect.get("type", ""))
+		if kind != EFFECT_MECHANIC and kind != EFFECT_EVENT:
+			continue
+		var name := str(effect.get("effect", ""))
+		if name.is_empty() or name in KNOWN_MECHANIC_EFFECTS:
+			continue
+		if _warned.has(name):
+			continue
+		_warned[name] = true
+		print("[Combat] 未实装的羁绊机制效果: " + name)
 
 
 ## 五行相生：受疗/施伤单位自身元素在 generating 表里的加成（受疗方/攻击方取自己这一侧）。
@@ -73,30 +197,18 @@ static func overcoming_bonus(attacker: Dictionary, target: Dictionary, element_m
 	return float(by_target.get(str(target.get("element", "")), 0.0))
 
 
-## mechanic/event/combo 本轮未接入：战斗开始提示一次（仅当快照里确实有这类效果，避免无谓刷屏）。
-static func warn_unimplemented(synergies: Array) -> void:
-	for syn: Dictionary in synergies:
-		for effect: Dictionary in syn.get("active_effects", []):
-			var kind := str(effect.get("type", ""))
-			if kind == EFFECT_MECHANIC or kind == EFFECT_EVENT or kind == EFFECT_COMBO:
-				print("[Combat] mechanic/event 效果本轮未接入（T1b 范围外）")
-				return
-
-
-static func _target_matches(unit: Dictionary, tag: String, target: String, camp_elements: Dictionary) -> bool:
-	match target:
-		TARGET_TEAM:
-			return true
-		TARGET_CAMP:
-			# 五阵营元素唯一（青龙→wood / 朱雀→fire / 白虎→metal / 玄武→water / 牧土→earth），
-			# 元素匹配等价于阵营匹配。
-			var element := str(camp_elements.get(tag, ""))
-			return not element.is_empty() and str(unit.get("element", "")) == element
-		TARGET_PROFESSION:
-			var tags: Array = unit.get("tags", [])
-			return tag in tags
-		_:
-			return false
+static func _effect_entry(syn: Dictionary, effect: Dictionary) -> Dictionary:
+	return {
+		"syn_id": str(syn.get("id", "")),
+		"tag": str(syn.get("tag", "")),
+		"kind": str(syn.get("kind", "")),
+		"type": str(effect.get("type", "")),
+		"target": str(effect.get("target", TARGET_TEAM)),
+		"effect": str(effect.get("effect", "")),
+		"trigger": str(effect.get("trigger", "")),
+		"value": float(effect.get("value", 0.0)),
+		"tier": int(effect.get("tier", 0)),
+	}
 
 
 static func _apply_stat(unit: Dictionary, stat: String, value: float) -> void:
