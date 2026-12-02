@@ -1,0 +1,99 @@
+{
+  "id": "YZ-MT-GRD-001",
+  "name": "麟甲羊",
+  "title": "麒麟",
+  "title_source": "仁兽，太平祥瑞，温厚不伤人",
+  "camp": "MT",
+  "element": "earth",
+  "profession": "GRD",
+  "cost": 3,
+  "personality": "仁厚稳重，不喜争斗但守护欲极强，走路都怕踩到草",
+  "quote": "祥瑞所在，百邪不侵。",
+  "stats": {
+    "hp": 1200,
+    "atk": 70,
+    "atk_interval": 1.5,
+    "range": 1,
+    "armor": 60,
+    "magic_resist": 30
+  },
+  "tags": [
+    "牧土",
+    "土",
+    "护卫",
+    "瑞兽"
+  ],
+  "skill_active": {
+    "id": "sk_mt_grd_001",
+    "name": "仁兽庇佑",
+    "trigger": "cooldown",
+    "cooldown": 10.0,
+    "target_rule": "ally_lowest_hp",
+    "effect_type": "shield_and_cleanse",
+    "params": {
+      "shield_ratio_max_hp": 0.2,
+      "cleanse_debuffs": true
+    },
+    "comment": "占位：保护血量最低友方并驱散减益"
+  },
+  "skill_passive": {
+    "id": "ps_mt_grd_001",
+    "name": "麟光",
+    "condition": "always",
+    "effect": "aura_protect_low_hp_ally",
+    "params": {
+      "hp_threshold": 0.35,
+      "damage_reduction": 0.12
+    }
+  },
+  "star_growth": {
+    "star2": {
+      "hp_mult": 1.8,
+      "atk_mult": 1.5,
+      "skill_mult": 1.5
+    },
+    "star3": {
+      "hp_mult": 3.24,
+      "atk_mult": 2.25,
+      "skill_mult": 2.25
+    }
+  },
+  "assets": {
+    "codex_portrait": "YZ-MT-GRD-001",
+    "shop_card": "YZ-MT-GRD-001",
+    "sprite_sheet": "common_placeholder_sheep",
+    "fx": [
+      "common_hit",
+      "common_shield"
+    ],
+    "audio": [
+      "common_hit",
+      "common_skill_shield"
+    ],
+    "icons": [
+      "prof_GRD",
+      "camp_MT"
+    ]
+  },
+  "art_direction": {
+    "wool": "玉白染琥珀",
+    "horns": "鹿角状独角·金纹导能",
+    "accessory": "鳞纹全息甲+祥云披帛投影",
+    "camp_color": "#FFB000",
+    "neon_ramp": [
+      "#3D2A06",
+      "#A8741A",
+      "#FFB000",
+      "#FFD466",
+      "#FFF3D6"
+    ],
+    "emissive": "#FFF3D6",
+    "motif": "仁兽鳞纹电路",
+    "base_seed": 1007,
+    "style": "玄学中国风赛博朋克·拟人化羊族（R04 修订二）",
+    "species_form": "anthropomorphic_upright_sheep_folk",
+    "body_type": "宽厚仁者",
+    "posture": "双手护持姿态",
+    "weapon": "鳞纹全息甲+鹿角独角"
+  }
+}

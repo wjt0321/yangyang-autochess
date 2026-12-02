@@ -1,0 +1,36 @@
+; Engine configuration file.
+; 引擎锁定 Godot 4.5.1.stable（抖音官方 ttsdk 仅支持 4.5 系列，模板基线 4.5.1）。
+; 依据 research/R01 三重实测核查；网页备份同版本单线程导出，避免双版本沟壑。
+; 注意：本机另有 4.7.2 仅供预览，正式开发与导出必须用 4.5.1。
+
+config_version=5
+
+[application]
+
+config/name="羊羊自走棋"
+run/main_scene="res://ui/main_menu.tscn"
+config/features=PackedStringArray("4.5")
+config/icon="res://icon.svg"
+
+[autoload]
+
+DataRegistry="*res://core/data/data_registry.gd"
+PlatformManager="*res://platform/platform_manager.gd"
+
+[display]
+
+; 逻辑分辨率 360×640，整数倍 2× → 720×1280（pixel-perfect，禁分数缩放）
+; 依据 research/R04 §2.2 像素规格建议
+window/size/viewport_width=360
+window/size/viewport_height=640
+window/size/window_width_override=720
+window/size/window_height_override=1280
+window/stretch/mode="canvas_items"
+window/stretch/aspect="keep"
+window/handheld/orientation=1
+
+[rendering]
+
+textures/canvas_textures/default_texture_filter=0
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"

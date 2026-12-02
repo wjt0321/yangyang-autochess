@@ -1,0 +1,29 @@
+{
+  "task": "mmx MiniMax image-01 纯提示词风格锚对照（无图片参考）",
+  "model": "image-01 (mmx default)",
+  "cli": "mmx-cli via node mmx.mjs",
+  "seed": 4004,
+  "size": "1024x1024",
+  "prompt_file": "prompt.txt",
+  "prompt_delta_vs_comfy_v2_04": "image-01 硬限制 prompt<1500 字符：压缩版保留全部锚要素(拟人直立/长角/木ramp/离散两级发光/电路围巾/冲锋拳甲/湿地反射/合规排除)；角长强调(horn>=head height)；无 negative 通道故排除词走 prose",
+  "prompt_chars": 1311,
+  "duration_s": 25.6,
+  "out": "anchor_mmx_01.png",
+  "quota_before": {
+    "model_name": "general",
+    "current_interval_usage_count": 0,
+    "current_weekly_usage_count": 0,
+    "current_interval_remaining_percent": 98,
+    "current_weekly_remaining_percent": 87,
+    "snapshot_at": "2026-12-02 出图前手动 mmx quota show"
+  },
+  "quota_after": {
+    "model_name": "general",
+    "current_interval_usage_count": 0,
+    "current_weekly_usage_count": 0,
+    "current_interval_remaining_percent": 98,
+    "current_weekly_remaining_percent": 87
+  },
+  "status": "ok",
+  "failed_attempt": "首跑 rc=1 invalid params: prompt length must be less than 1500（未出图）；压缩后二跑"
+}

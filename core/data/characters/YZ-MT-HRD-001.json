@@ -1,0 +1,99 @@
+{
+  "id": "YZ-MT-HRD-001",
+  "name": "归牧羊",
+  "title": "当康",
+  "title_source": "《山海经·东次四经》丰年瑞兽，见则天下大穰",
+  "camp": "MT",
+  "element": "earth",
+  "profession": "HRD",
+  "cost": 2,
+  "personality": "温和絮叨，操心全队吃饱穿暖，像牧场里的长辈",
+  "quote": "都回来吃口草，歇歇脚。",
+  "stats": {
+    "hp": 750,
+    "atk": 55,
+    "atk_interval": 1.4,
+    "range": 2,
+    "armor": 25,
+    "magic_resist": 25
+  },
+  "tags": [
+    "牧土",
+    "土",
+    "牧者",
+    "瑞兽"
+  ],
+  "skill_active": {
+    "id": "sk_mt_hrd_001",
+    "name": "丰年穰穰",
+    "trigger": "cooldown",
+    "cooldown": 8.0,
+    "target_rule": "all_allies",
+    "effect_type": "heal_over_time",
+    "params": {
+      "heal_ratio_atk": 0.9,
+      "duration": 4.0
+    },
+    "comment": "占位：群体持续治疗"
+  },
+  "skill_passive": {
+    "id": "ps_mt_hrd_001",
+    "name": "牧歌",
+    "condition": "always",
+    "effect": "aura_heal_received",
+    "params": {
+      "value": 0.1,
+      "radius": "team"
+    }
+  },
+  "star_growth": {
+    "star2": {
+      "hp_mult": 1.8,
+      "atk_mult": 1.5,
+      "skill_mult": 1.5
+    },
+    "star3": {
+      "hp_mult": 3.24,
+      "atk_mult": 2.25,
+      "skill_mult": 2.25
+    }
+  },
+  "assets": {
+    "codex_portrait": "YZ-MT-HRD-001",
+    "shop_card": "YZ-MT-HRD-001",
+    "sprite_sheet": "common_placeholder_sheep",
+    "fx": [
+      "common_hit",
+      "common_heal"
+    ],
+    "audio": [
+      "common_hit",
+      "common_skill_heal"
+    ],
+    "icons": [
+      "prof_HRD",
+      "camp_MT"
+    ]
+  },
+  "art_direction": {
+    "wool": "琥珀蓬松绒",
+    "horns": "圆润短导能角",
+    "accessory": "数据杖+稻穗光串",
+    "camp_color": "#FFB000",
+    "neon_ramp": [
+      "#3D2A06",
+      "#A8741A",
+      "#FFB000",
+      "#FFD466",
+      "#FFF3D6"
+    ],
+    "emissive": "#FFF3D6",
+    "motif": "丰年数据纹",
+    "base_seed": 1006,
+    "style": "玄学中国风赛博朋克·拟人化羊族（R04 修订二）",
+    "species_form": "anthropomorphic_upright_sheep_folk",
+    "body_type": "温和长辈体态",
+    "posture": "微俯身抚杖姿态",
+    "weapon": "数据杖+稻穗光串"
+  }
+}

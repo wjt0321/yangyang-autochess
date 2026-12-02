@@ -1,0 +1,94 @@
+{
+  "_comment": "数值总表（MVP 基线草案，依据 research/R02 §5；全部待对局验证后按调参回路微调）。设计依据见 GDD 第 5 章。",
+  "version": "0.2.0-r02-baseline",
+  "match_structure": {
+    "total_rounds": 10,
+    "boss_round": 10,
+    "unit_cap_by_round": [3, 3, 4, 4, 4, 5, 5, 5, 5, 5],
+    "target_match_minutes": [8, 15]
+  },
+  "economy": {
+    "base_income_per_round": 5,
+    "win_bonus": 1,
+    "refresh_cost": 2,
+    "start_gold": 5,
+    "sell_refund": "cost_full_at_1star_else_invested_minus_1",
+    "interest_enabled": false,
+    "interest_optional": { "per_gold": 10, "cap": 3, "gold_cap": 30 }
+  },
+  "shop": {
+    "slots": 5,
+    "lock_enabled": true,
+    "odds_by_progress": [
+      { "stage": "P1", "rounds": [1, 2], "odds": [100, 0, 0] },
+      { "stage": "P2", "rounds": [3, 4], "odds": [70, 30, 0] },
+      { "stage": "P3", "rounds": [5, 6], "odds": [45, 40, 15] },
+      { "stage": "P4", "rounds": [7, 8], "odds": [25, 40, 35] },
+      { "stage": "P5", "rounds": [9, 10], "odds": [15, 30, 55] }
+    ]
+  },
+  "card_pool": {
+    "mode": "unlimited",
+    "soft_cap_optional": { "cost1": 24, "cost2": 16, "cost3": 10 },
+    "comment": "单人无抢卡博弈，默认不限；软上限作为 3★ 高费达成难度的显式旋钮，出售回池"
+  },
+  "board": {
+    "rows": 2,
+    "cols": 5,
+    "max_units_start": 3,
+    "max_units_cap": 5,
+    "bench_slots": 6
+  },
+  "star_growth_default": {
+    "star2": { "hp_mult": 1.8, "atk_mult": 1.5, "skill_mult": 1.5 },
+    "star3": { "hp_mult": 3.24, "atk_mult": 2.25, "skill_mult": 2.25 },
+    "comment": "血攻分离倍率（R02 §5.4）：血量增速>攻击增速，保前排价值与战斗可读性；护甲/魔抗/攻速不随星级变化"
+  },
+  "combat": {
+    "time_limit_sec": 40.0,
+    "overtime_start_sec": 25.0,
+    "overtime_max_sec": 15.0,
+    "overtime_dmg_mult_per_sec": 1.08,
+    "overtime_atk_speed_mult_per_sec": 1.08,
+    "overtime_heal_decay_per_sec": 0.10,
+    "overtime_heal_decay_cap": 0.60,
+    "overtime_cc_immune_after_sec": 8.0,
+    "tick_sec": 0.1,
+    "armor_formula": "dmg * 100 / (100 + armor)",
+    "target_rule": "nearest_front_row",
+    "timeout_judge": "remaining_hp_sum"
+  },
+  "mana_optional": {
+    "enabled": false,
+    "comment": "MVP 技能走冷却制；法力制为 M1+ 备选（R02 §5.6 角色回蓝表）",
+    "per_attack": { "GRD": 5, "CHG": 10, "ARC": 10, "SCT": 10, "MGE": 7, "HRD": 7, "ASA": 10 },
+    "on_hurt_ratio_pre_mitigation": 0.02,
+    "on_hurt_cap": 30,
+    "cast_lock_sec": 0.5
+  },
+  "score_formula": {
+    "win_bonus": 500,
+    "hp_term_max": 1000,
+    "efficiency_base_rounds": 10,
+    "efficiency_per_round": 50,
+    "synergy_tier1": 30,
+    "synergy_tier2": 80,
+    "star_per_above_1": 40,
+    "fail_hp_factor": 0.3,
+    "fail_synergy_factor": 0.5,
+    "fail_floor_score": 50
+  },
+  "synergy_caps": {
+    "atk_total_bonus_cap": 0.60,
+    "hp_total_bonus_cap": 0.80,
+    "comment": "固定数值线性相加；百分比乘区独立乘算；单棋子光环总增益封顶（R02 §5.8）"
+  },
+  "element_matrix": {
+    "generating": { "wood": "fire", "fire": "earth", "earth": "metal", "metal": "water", "water": "wood" },
+    "overcoming": { "wood": "earth", "earth": "water", "water": "fire", "fire": "metal", "metal": "wood" },
+    "generating_bonus": 0.05,
+    "generating_max_stacks": 2,
+    "overcoming_bonus": 0.10,
+    "comment": "系数为 R02/R03 建议起步值（轻度克制 +10~20% 区间），实测前不锁死"
+  }
+}

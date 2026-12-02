@@ -1,0 +1,100 @@
+{
+  "id": "YZ-BH-ASA-001",
+  "name": "金威羊",
+  "title": "白虎",
+  "title_source": "西方白虎·金之精，肃杀攻坚",
+  "camp": "BH",
+  "element": "metal",
+  "profession": "ASA",
+  "cost": 3,
+  "personality": "高傲好胜，秋风般利落，看不惯拖泥带水",
+  "quote": "白虎巡山，闲人退散。",
+  "stats": {
+    "hp": 950,
+    "atk": 90,
+    "atk_interval": 1.3,
+    "range": 1,
+    "armor": 40,
+    "magic_resist": 25
+  },
+  "tags": [
+    "白虎",
+    "金",
+    "突击",
+    "瑞兽"
+  ],
+  "skill_active": {
+    "id": "sk_bh_asa_001",
+    "name": "肃杀一击",
+    "trigger": "cooldown",
+    "cooldown": 7.0,
+    "target_rule": "enemy_highest_atk",
+    "effect_type": "single_burst_armor_break",
+    "params": {
+      "damage_mult": 2.2,
+      "armor_break_ratio": 0.3,
+      "armor_break_duration": 4.0
+    },
+    "comment": "占位：单体爆发+破甲"
+  },
+  "skill_passive": {
+    "id": "ps_bh_asa_001",
+    "name": "乘胜",
+    "condition": "on_kill",
+    "effect": "atk_buff_short",
+    "params": {
+      "value": 0.25,
+      "duration": 3.0
+    }
+  },
+  "star_growth": {
+    "star2": {
+      "hp_mult": 1.8,
+      "atk_mult": 1.5,
+      "skill_mult": 1.5
+    },
+    "star3": {
+      "hp_mult": 3.24,
+      "atk_mult": 2.25,
+      "skill_mult": 2.25
+    }
+  },
+  "assets": {
+    "codex_portrait": "YZ-BH-ASA-001",
+    "shop_card": "YZ-BH-ASA-001",
+    "sprite_sheet": "common_placeholder_sheep",
+    "fx": [
+      "common_hit",
+      "common_crit"
+    ],
+    "audio": [
+      "common_hit",
+      "common_skill_slash"
+    ],
+    "icons": [
+      "prof_ASA",
+      "camp_BH"
+    ]
+  },
+  "art_direction": {
+    "wool": "银白冷绒",
+    "horns": "刀锋直角·冷银导能",
+    "accessory": "械化爪+白额虎纹面甲",
+    "camp_color": "#C9D6E8",
+    "neon_ramp": [
+      "#2A3440",
+      "#6E8296",
+      "#C9D6E8",
+      "#E8F4FF",
+      "#FFFFFF"
+    ],
+    "emissive": "#FFFFFF",
+    "motif": "刃闪电路",
+    "base_seed": 1008,
+    "style": "玄学中国风赛博朋克·拟人化羊族（R04 修订二）",
+    "species_form": "anthropomorphic_upright_sheep_folk",
+    "body_type": "魁梧武者",
+    "posture": "抱臂/持爪威压姿态",
+    "weapon": "械化爪+白额虎纹面甲"
+  }
+}

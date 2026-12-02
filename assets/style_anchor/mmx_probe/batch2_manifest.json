@@ -1,0 +1,81 @@
+{
+  "cap_total": 15,
+  "prior_success": 11,
+  "prompt_chars": 1491,
+  "fixes": [
+    "horn length rollback to natural proportion",
+    "exactly two horns",
+    "green-dominant wool",
+    "standing charging stance",
+    "no fringe",
+    "no lightning/floating props",
+    "no watermark/text"
+  ],
+  "records": [
+    {
+      "phase": "baseline",
+      "quota": {
+        "current_interval_usage_count": 0,
+        "current_weekly_usage_count": 0,
+        "current_interval_remaining_percent": 98,
+        "current_weekly_remaining_percent": 86
+      }
+    },
+    {
+      "char": "ql",
+      "seed": 8008,
+      "file": "mmx2_ql_8008.png",
+      "duration_s": 20.9,
+      "ok": true,
+      "quota_after": {
+        "current_interval_usage_count": 0,
+        "current_weekly_usage_count": 0,
+        "current_interval_remaining_percent": 98,
+        "current_weekly_remaining_percent": 86
+      },
+      "successes_total": 12
+    },
+    {
+      "char": "ql",
+      "seed": 4004,
+      "file": "mmx2_ql_4004.png",
+      "duration_s": 20.2,
+      "ok": true,
+      "quota_after": {
+        "current_interval_usage_count": 0,
+        "current_weekly_usage_count": 0,
+        "current_interval_remaining_percent": 98,
+        "current_weekly_remaining_percent": 86
+      },
+      "successes_total": 13
+    },
+    {
+      "char": "ql",
+      "seed": 1001,
+      "file": "mmx2_ql_1001.png",
+      "duration_s": 21.8,
+      "ok": true,
+      "quota_after": {
+        "current_interval_usage_count": 0,
+        "current_weekly_usage_count": 0,
+        "current_interval_remaining_percent": 98,
+        "current_weekly_remaining_percent": 86
+      },
+      "successes_total": 14
+    },
+    {
+      "char": "ql",
+      "seed": 5005,
+      "file": "mmx2_ql_5005.png",
+      "duration_s": 20.0,
+      "ok": true,
+      "quota_after": {
+        "current_interval_usage_count": 0,
+        "current_weekly_usage_count": 0,
+        "current_interval_remaining_percent": 98,
+        "current_weekly_remaining_percent": 86
+      },
+      "successes_total": 15
+    }
+  ]
+}

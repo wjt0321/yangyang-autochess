@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <!-- 占位图标：玄黑底 + 霓虹青绿灵兽羊（玄学国风赛博朋克方向，正式图标按 R04 风格锚重绘） -->
+  <rect width="128" height="128" rx="24" fill="#0A0A12"/>
+  <rect x="6" y="6" width="116" height="116" rx="20" fill="none" stroke="#1E3A4A" stroke-width="2"/>
+  <ellipse cx="64" cy="72" rx="34" ry="28" fill="#0A7A4A" stroke="#050508" stroke-width="2"/>
+  <ellipse cx="64" cy="70" rx="30" ry="24" fill="#00E08A"/>
+  <circle cx="40" cy="52" r="12" fill="#00E08A" stroke="#050508" stroke-width="2"/>
+  <circle cx="88" cy="52" r="12" fill="#00E08A" stroke="#050508" stroke-width="2"/>
+  <path d="M34 42 L28 28 L40 36 Z" fill="#6FFFC4"/>
+  <path d="M94 42 L100 28 L88 36 Z" fill="#6FFFC4"/>
+  <circle cx="54" cy="68" r="4" fill="#D6FFF0"/>
+  <circle cx="74" cy="68" r="4" fill="#D6FFF0"/>
+  <path d="M50 84 h28 M56 90 h16" stroke="#FFC94D" stroke-width="2" fill="none"/>
+  <ellipse cx="64" cy="104" rx="30" ry="4" fill="#00E08A" opacity="0.25"/>
+</svg>

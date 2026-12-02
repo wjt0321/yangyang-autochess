@@ -1,0 +1,55 @@
+{
+  "version": "0.1.0-placeholder",
+  "comment": "羁绊配置：标签计数触发，效果分 aura/mechanic/event/combo 四类（GDD 4.4）。数值全部占位。",
+  "camp_synergies": [
+    {
+      "id": "syn_ql", "name": "青龙·木", "tag": "青龙", "tiers": [2, 4],
+      "effects": [
+        { "tier": 2, "type": "aura", "target": "camp", "stat": "atk_speed", "value": 0.10 },
+        { "tier": 4, "type": "aura", "target": "camp", "stat": "atk_speed", "value": 0.25 }
+      ]
+    },
+    {
+      "id": "syn_qh", "name": "朱雀·火", "tag": "朱雀", "tiers": [2, 4],
+      "effects": [
+        { "tier": 2, "type": "mechanic", "target": "camp", "effect": "attack_apply_burn", "value": 1 },
+        { "tier": 4, "type": "mechanic", "target": "camp", "effect": "burn_spread_on_tick", "value": 1 }
+      ]
+    },
+    {
+      "id": "syn_bh", "name": "白虎·金", "tag": "白虎", "tiers": [2, 4],
+      "effects": [
+        { "tier": 2, "type": "aura", "target": "camp", "stat": "armor_pen", "value": 0.15 },
+        { "tier": 4, "type": "event", "target": "camp", "trigger": "on_kill", "effect": "atk_buff_short", "value": 0.20 }
+      ]
+    },
+    {
+      "id": "syn_xw", "name": "玄武·水", "tag": "玄武", "tiers": [2, 4],
+      "effects": [
+        { "tier": 2, "type": "aura", "target": "camp", "stat": "armor", "value": 20 },
+        { "tier": 4, "type": "aura", "target": "camp", "stat": "hp_regen", "value": 0.02 }
+      ]
+    },
+    {
+      "id": "syn_mt", "name": "中央牧土", "tag": "牧土", "tiers": [2, 3],
+      "effects": [
+        { "tier": 2, "type": "aura", "target": "team", "stat": "hp", "value": 0.08 },
+        { "tier": 3, "type": "aura", "target": "team", "stat": "heal_received", "value": 0.15 }
+      ]
+    }
+  ],
+  "profession_synergies": [
+    { "id": "syn_grd", "name": "护卫", "tag": "护卫", "tiers": [2], "effects": [ { "tier": 2, "type": "aura", "target": "profession", "stat": "armor", "value": 25 } ] },
+    { "id": "syn_chg", "name": "冲锋", "tag": "冲锋", "tiers": [2], "effects": [ { "tier": 2, "type": "mechanic", "target": "profession", "effect": "charge_on_battle_start", "value": 1 } ] },
+    { "id": "syn_arc", "name": "射手", "tag": "射手", "tiers": [2], "effects": [ { "tier": 2, "type": "aura", "target": "profession", "stat": "atk_speed", "value": 0.15 } ] },
+    { "id": "syn_hrd", "name": "牧者", "tag": "牧者", "tiers": [2], "effects": [ { "tier": 2, "type": "event", "target": "team", "trigger": "round_start", "effect": "heal_over_time", "value": 0.03 } ] },
+    { "id": "syn_sct", "name": "斥候", "tag": "斥候", "tiers": [2], "effects": [ { "tier": 2, "type": "mechanic", "target": "profession", "effect": "jump_to_backline", "value": 1 } ] },
+    { "id": "syn_mge", "name": "谋士", "tag": "谋士", "tiers": [2], "effects": [ { "tier": 2, "type": "aura", "target": "profession", "stat": "skill_power", "value": 0.15 } ] }
+  ],
+  "element_synergy": {
+    "id": "syn_wuxing", "name": "五行生克",
+    "comment": "相生链/相克链按 balance.json element_matrix 判定；具体落地规则待原型验证（GDD 4.4.3）。",
+    "enabled": false
+  },
+  "combo_synergies": []
+}

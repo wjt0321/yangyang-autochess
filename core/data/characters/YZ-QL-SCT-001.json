@@ -1,0 +1,95 @@
+{
+  "id": "YZ-QL-SCT-001",
+  "name": "林驹羊",
+  "title": "房日兔",
+  "title_source": "东方苍龙·房宿意象（狡兔迅捷）",
+  "camp": "QL",
+  "element": "wood",
+  "profession": "SCT",
+  "cost": 2,
+  "personality": "机灵好动，爱绕小路，耳朵永远竖着听风向",
+  "quote": "嘘——草叶会告诉你我在哪。",
+  "stats": {
+    "hp": 700,
+    "atk": 62,
+    "atk_interval": 1.3,
+    "range": 1,
+    "armor": 20,
+    "magic_resist": 20
+  },
+  "tags": [
+    "青龙",
+    "木",
+    "斥候",
+    "星宿"
+  ],
+  "skill_active": {
+    "id": "sk_ql_sct_001",
+    "name": "穿林绕后",
+    "trigger": "cooldown",
+    "cooldown": 8.0,
+    "target_rule": "enemy_backline_lowest_hp",
+    "effect_type": "blink_strike",
+    "params": {
+      "damage_mult": 1.8
+    },
+    "comment": "占位：位移到敌方后排并突袭"
+  },
+  "skill_passive": {
+    "id": "ps_ql_sct_001",
+    "name": "草上飞",
+    "condition": "always",
+    "effect": "move_speed_buff",
+    "params": {
+      "value": 0.2
+    }
+  },
+  "star_growth": {
+    "star2": {
+      "hp_mult": 1.8,
+      "atk_mult": 1.5,
+      "skill_mult": 1.5
+    },
+    "star3": {
+      "hp_mult": 3.24,
+      "atk_mult": 2.25,
+      "skill_mult": 2.25
+    }
+  },
+  "assets": {
+    "codex_portrait": "YZ-QL-SCT-001",
+    "shop_card": "YZ-QL-SCT-001",
+    "sprite_sheet": "common_placeholder_sheep",
+    "fx": [
+      "common_hit"
+    ],
+    "audio": [
+      "common_hit"
+    ],
+    "icons": [
+      "prof_SCT",
+      "camp_QL"
+    ]
+  },
+  "art_direction": {
+    "wool": "青绿短绒",
+    "horns": "细弯导能小角",
+    "accessory": "脚踝电路铃铛+斥候电路刃",
+    "camp_color": "#00E08A",
+    "neon_ramp": [
+      "#06301F",
+      "#0A7A4A",
+      "#00E08A",
+      "#6FFFC4",
+      "#D6FFF0"
+    ],
+    "emissive": "#D6FFF0",
+    "motif": "风纹电路(箕宿风伯意象)",
+    "base_seed": 1002,
+    "style": "玄学中国风赛博朋克·拟人化羊族（R04 修订二）",
+    "species_form": "anthropomorphic_upright_sheep_folk",
+    "body_type": "敏捷瘦高",
+    "posture": "侧身待动·足尖点地",
+    "weapon": "电路双刃"
+  }
+}

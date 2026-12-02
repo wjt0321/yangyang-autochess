@@ -1,0 +1,12 @@
+# Godot 编辑器缓存（导入产物可再生）
+.godot/
+
+# 选锚页展示文件夹（主人 2026-12-02 指定不跟踪；自包含快照，图源在 assets/style_anchor）
+anchor_review/
+
+# 导出构建产物（预设与 README 保留跟踪）
+export/builds/
+
+# OS  junk
+Thumbs.db
+desktop.ini

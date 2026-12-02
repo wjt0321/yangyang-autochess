@@ -1,0 +1,98 @@
+{
+  "id": "YZ-QL-CHG-001",
+  "name": "青角羊",
+  "title": "角宿",
+  "title_source": "东方苍龙七宿之首·角木蛟",
+  "camp": "QL",
+  "element": "wood",
+  "profession": "CHG",
+  "cost": 1,
+  "personality": "憨直冲动，天生的领头羊，认准方向就往前顶",
+  "quote": "角尖朝前，春天就到了！",
+  "stats": {
+    "hp": 600,
+    "atk": 48,
+    "atk_interval": 1.5,
+    "range": 1,
+    "armor": 30,
+    "magic_resist": 20
+  },
+  "tags": [
+    "青龙",
+    "木",
+    "冲锋",
+    "星宿"
+  ],
+  "skill_active": {
+    "id": "sk_ql_chg_001",
+    "name": "苍龙顶角",
+    "trigger": "cooldown",
+    "cooldown": 6.0,
+    "target_rule": "nearest_enemy",
+    "effect_type": "dash_damage",
+    "params": {
+      "damage_mult": 1.5,
+      "dash_cells": 1
+    },
+    "comment": "占位：冲向最近敌方造成冲撞伤害"
+  },
+  "skill_passive": {
+    "id": "ps_ql_chg_001",
+    "name": "春生",
+    "condition": "on_hit",
+    "effect": "self_atk_speed_buff",
+    "params": {
+      "value": 0.05,
+      "max_stacks": 3,
+      "duration": 4.0
+    }
+  },
+  "star_growth": {
+    "star2": {
+      "hp_mult": 1.8,
+      "atk_mult": 1.5,
+      "skill_mult": 1.5
+    },
+    "star3": {
+      "hp_mult": 3.24,
+      "atk_mult": 2.25,
+      "skill_mult": 2.25
+    }
+  },
+  "assets": {
+    "codex_portrait": "YZ-QL-CHG-001",
+    "shop_card": "YZ-QL-CHG-001",
+    "sprite_sheet": "common_placeholder_sheep",
+    "fx": [
+      "common_hit"
+    ],
+    "audio": [
+      "common_hit"
+    ],
+    "icons": [
+      "prof_CHG",
+      "camp_QL"
+    ]
+  },
+  "art_direction": {
+    "wool": "霓虹青绿绒",
+    "horns": "自然比例双霓虹导能角·青光（角长适中：01稿过短/mmx首批过长，主人2026-12-02二次纠正回滚）",
+    "accessory": "电路符箓围巾(红金数据纹)+全息星图披风微投影",
+    "camp_color": "#00E08A",
+    "neon_ramp": [
+      "#06301F",
+      "#0A7A4A",
+      "#00E08A",
+      "#6FFFC4",
+      "#D6FFF0"
+    ],
+    "emissive": "#D6FFF0",
+    "motif": "木叶电路",
+    "base_seed": 1001,
+    "style": "玄学中国风赛博朋克·拟人化羊族（R04 修订二）",
+    "species_form": "anthropomorphic_upright_sheep_folk",
+    "body_type": "少年体型·精瘦",
+    "posture": "前倾冲锋姿态",
+    "weapon": "导能拳甲/冲锋角铠"
+  }
+}

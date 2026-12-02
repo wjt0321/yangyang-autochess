@@ -1,0 +1,98 @@
+{
+  "id": "YZ-QL-ARC-001",
+  "name": "赤尾羊",
+  "title": "尾火虎",
+  "title_source": "东方苍龙·尾宿（尾火虎）；七曜火仅作技能风味，阵营克制判定用木（R03 两层五行）",
+  "camp": "QL",
+  "element": "wood",
+  "profession": "ARC",
+  "cost": 1,
+  "personality": "急性子，尾巴一点就着，说话像爆豆",
+  "quote": "别催，火星子已经飞出去啦！",
+  "stats": {
+    "hp": 550,
+    "atk": 50,
+    "atk_interval": 1.4,
+    "range": 3,
+    "armor": 15,
+    "magic_resist": 20
+  },
+  "tags": [
+    "青龙",
+    "木",
+    "射手",
+    "星宿"
+  ],
+  "skill_active": {
+    "id": "sk_ql_arc_001",
+    "name": "星火连珠",
+    "trigger": "cooldown",
+    "cooldown": 6.0,
+    "target_rule": "nearest_enemy",
+    "effect_type": "multi_shot",
+    "params": {
+      "shots": 3,
+      "damage_mult_per_shot": 0.7
+    },
+    "comment": "占位：快速连射三发"
+  },
+  "skill_passive": {
+    "id": "ps_ql_arc_001",
+    "name": "余烬",
+    "condition": "on_hit",
+    "effect": "apply_burn_stack",
+    "params": {
+      "max_stacks": 3,
+      "dps_ratio_per_stack": 0.04
+    }
+  },
+  "star_growth": {
+    "star2": {
+      "hp_mult": 1.8,
+      "atk_mult": 1.5,
+      "skill_mult": 1.5
+    },
+    "star3": {
+      "hp_mult": 3.24,
+      "atk_mult": 2.25,
+      "skill_mult": 2.25
+    }
+  },
+  "assets": {
+    "codex_portrait": "YZ-QL-ARC-001",
+    "shop_card": "YZ-QL-ARC-001",
+    "sprite_sheet": "common_placeholder_sheep",
+    "fx": [
+      "common_hit",
+      "common_burn"
+    ],
+    "audio": [
+      "common_hit"
+    ],
+    "icons": [
+      "prof_ARC",
+      "camp_QL"
+    ]
+  },
+  "art_direction": {
+    "wool": "青绿染朱",
+    "horns": "短锥导能角",
+    "accessory": "neon弓+朱红尾穗(火相风味)",
+    "camp_color": "#00E08A",
+    "neon_ramp": [
+      "#06301F",
+      "#0A7A4A",
+      "#00E08A",
+      "#6FFFC4",
+      "#D6FFF0"
+    ],
+    "emissive": "#FFE3EE",
+    "motif": "尾火电路(七曜火风味)",
+    "base_seed": 1004,
+    "style": "玄学中国风赛博朋克·拟人化羊族（R04 修订二）",
+    "species_form": "anthropomorphic_upright_sheep_folk",
+    "body_type": "轻快小个子",
+    "posture": "拉弓侧身姿态",
+    "weapon": "neon 弓+朱红尾穗披挂"
+  }
+}

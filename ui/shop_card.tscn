@@ -1,0 +1,10 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://ui/shop_card.gd" id="1_card"]
+
+[node name="ShopCard" type="Button"]
+custom_minimum_size = Vector2(64, 96)
+offset_right = 64.0
+offset_bottom = 96.0
+text = "占位卡面"
+script = ExtResource("1_card")

@@ -1,0 +1,97 @@
+{
+  "id": "YZ-QH-ARC-002",
+  "name": "鬼金羊",
+  "title": "鬼金羊",
+  "title_source": "南方朱雀七宿·鬼宿，二十八宿中唯一本名配羊者（彩蛋角色）",
+  "camp": "QH",
+  "element": "fire",
+  "profession": "ARC",
+  "cost": 1,
+  "personality": "胆小又好奇，总躲在队伍后面探头，被点名会吓一跳",
+  "quote": "鬼金羊……真的是羊哦！",
+  "stats": {
+    "hp": 550,
+    "atk": 48,
+    "atk_interval": 1.4,
+    "range": 3,
+    "armor": 15,
+    "magic_resist": 20
+  },
+  "tags": [
+    "朱雀",
+    "火",
+    "射手",
+    "星宿",
+    "彩蛋"
+  ],
+  "skill_active": {
+    "id": "sk_qh_arc_002",
+    "name": "祥羊归金",
+    "trigger": "cooldown",
+    "cooldown": 5.0,
+    "target_rule": "nearest_enemy",
+    "effect_type": "piercing_shot",
+    "params": {
+      "damage_mult": 1.3
+    },
+    "comment": "占位：轻量穿透射击（合规：避鬼意象，用归/祥，R03 §7.7）"
+  },
+  "skill_passive": {
+    "id": "ps_qh_arc_002",
+    "name": "探头",
+    "condition": "always",
+    "effect": "dodge_when_backline",
+    "params": {
+      "dodge_chance": 0.1,
+      "require_row": "back"
+    }
+  },
+  "star_growth": {
+    "star2": {
+      "hp_mult": 1.8,
+      "atk_mult": 1.5,
+      "skill_mult": 1.5
+    },
+    "star3": {
+      "hp_mult": 3.24,
+      "atk_mult": 2.25,
+      "skill_mult": 2.25
+    }
+  },
+  "assets": {
+    "codex_portrait": "YZ-QH-ARC-002",
+    "shop_card": "YZ-QH-ARC-002",
+    "sprite_sheet": "common_placeholder_sheep",
+    "fx": [
+      "common_hit"
+    ],
+    "audio": [
+      "common_hit"
+    ],
+    "icons": [
+      "prof_ARC",
+      "camp_QH"
+    ]
+  },
+  "art_direction": {
+    "wool": "霓虹绛粉卷绒",
+    "horns": "小小螺旋导能角",
+    "accessory": "星宿电路额带+电路额饰（金铃移除·去仪式化）",
+    "camp_color": "#FF2D55",
+    "neon_ramp": [
+      "#3D0A1E",
+      "#A81D4A",
+      "#FF2D55",
+      "#FF7AA8",
+      "#FFE3EE"
+    ],
+    "emissive": "#FFE3EE",
+    "motif": "归金数据纹",
+    "base_seed": 1010,
+    "style": "玄学中国风赛博朋克·拟人化羊族（R04 修订二）",
+    "species_form": "anthropomorphic_upright_sheep_folk",
+    "body_type": "幼态小个子",
+    "posture": "缩肩探头姿态",
+    "weapon": "neon 短弓"
+  }
+}

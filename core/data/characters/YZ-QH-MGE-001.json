@@ -1,0 +1,100 @@
+{
+  "id": "YZ-QH-MGE-001",
+  "name": "朱羽羊",
+  "title": "朱雀",
+  "title_source": "南方朱雀·火之精",
+  "camp": "QH",
+  "element": "fire",
+  "profession": "MGE",
+  "cost": 2,
+  "personality": "热烈张扬，爱惜羽毛，出场自带排场",
+  "quote": "看好了，这一羽可燃了！",
+  "stats": {
+    "hp": 720,
+    "atk": 60,
+    "atk_interval": 1.4,
+    "range": 3,
+    "armor": 20,
+    "magic_resist": 20
+  },
+  "tags": [
+    "朱雀",
+    "火",
+    "谋士",
+    "瑞兽"
+  ],
+  "skill_active": {
+    "id": "sk_qh_mge_001",
+    "name": "朱羽燎原",
+    "trigger": "cooldown",
+    "cooldown": 7.0,
+    "target_rule": "enemy_cluster_aoe",
+    "effect_type": "aoe_magic_burn",
+    "params": {
+      "damage_mult": 1.6,
+      "radius_cells": 1,
+      "burn_dps_ratio": 0.1,
+      "burn_duration": 3.0
+    },
+    "comment": "占位：范围法术伤害+灼烧"
+  },
+  "skill_passive": {
+    "id": "ps_qh_mge_001",
+    "name": "火种",
+    "condition": "on_skill_hit",
+    "effect": "burn_spread",
+    "params": {
+      "spread_chance": 0.25
+    }
+  },
+  "star_growth": {
+    "star2": {
+      "hp_mult": 1.8,
+      "atk_mult": 1.5,
+      "skill_mult": 1.5
+    },
+    "star3": {
+      "hp_mult": 3.24,
+      "atk_mult": 2.25,
+      "skill_mult": 2.25
+    }
+  },
+  "assets": {
+    "codex_portrait": "YZ-QH-MGE-001",
+    "shop_card": "YZ-QH-MGE-001",
+    "sprite_sheet": "common_placeholder_sheep",
+    "fx": [
+      "common_hit",
+      "common_burn"
+    ],
+    "audio": [
+      "common_hit",
+      "common_skill_fire"
+    ],
+    "icons": [
+      "prof_MGE",
+      "camp_QH"
+    ]
+  },
+  "art_direction": {
+    "wool": "朱红染绒",
+    "horns": "后掠羽冠导能角",
+    "accessory": "全息书卷+品红火焰披风",
+    "camp_color": "#FF2D55",
+    "neon_ramp": [
+      "#3D0A1E",
+      "#A81D4A",
+      "#FF2D55",
+      "#FF7AA8",
+      "#FFE3EE"
+    ],
+    "emissive": "#FFE3EE",
+    "motif": "羽焰电路",
+    "base_seed": 1003,
+    "style": "玄学中国风赛博朋克·拟人化羊族（R04 修订二）",
+    "species_form": "anthropomorphic_upright_sheep_folk",
+    "body_type": "张扬表演者体态",
+    "posture": "展臂施法姿态",
+    "weapon": "全息书卷+羽焰披风"
+  }
+}

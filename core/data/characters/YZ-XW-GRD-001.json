@@ -1,0 +1,99 @@
+{
+  "id": "YZ-XW-GRD-001",
+  "name": "霜牙羊",
+  "title": "玄武",
+  "title_source": "北方玄武·水之精（龟蛇合体的守御意象）",
+  "camp": "XW",
+  "element": "water",
+  "profession": "GRD",
+  "cost": 2,
+  "personality": "沉默可靠，怕热，站定就是一堵墙",
+  "quote": "站我身后。",
+  "stats": {
+    "hp": 900,
+    "atk": 55,
+    "atk_interval": 1.5,
+    "range": 1,
+    "armor": 45,
+    "magic_resist": 25
+  },
+  "tags": [
+    "玄武",
+    "水",
+    "护卫",
+    "瑞兽"
+  ],
+  "skill_active": {
+    "id": "sk_xw_grd_001",
+    "name": "玄甲寒潮",
+    "trigger": "cooldown",
+    "cooldown": 9.0,
+    "target_rule": "self_around_enemies",
+    "effect_type": "taunt_shield",
+    "params": {
+      "taunt_duration": 3.0,
+      "shield_ratio_max_hp": 0.15
+    },
+    "comment": "占位：嘲讽周围敌人+获得护盾"
+  },
+  "skill_passive": {
+    "id": "ps_xw_grd_001",
+    "name": "霜衣",
+    "condition": "on_hurt",
+    "effect": "damage_reduction_when_low",
+    "params": {
+      "hp_threshold": 0.4,
+      "reduction": 0.15
+    }
+  },
+  "star_growth": {
+    "star2": {
+      "hp_mult": 1.8,
+      "atk_mult": 1.5,
+      "skill_mult": 1.5
+    },
+    "star3": {
+      "hp_mult": 3.24,
+      "atk_mult": 2.25,
+      "skill_mult": 2.25
+    }
+  },
+  "assets": {
+    "codex_portrait": "YZ-XW-GRD-001",
+    "shop_card": "YZ-XW-GRD-001",
+    "sprite_sheet": "common_placeholder_sheep",
+    "fx": [
+      "common_hit",
+      "common_shield"
+    ],
+    "audio": [
+      "common_hit",
+      "common_skill_shield"
+    ],
+    "icons": [
+      "prof_GRD",
+      "camp_XW"
+    ]
+  },
+  "art_direction": {
+    "wool": "深蓝厚绒",
+    "horns": "盘角·玄蓝导能",
+    "accessory": "全息盾+冰裂电路护肩",
+    "camp_color": "#3D6BFF",
+    "neon_ramp": [
+      "#0A143D",
+      "#1E3A8F",
+      "#3D6BFF",
+      "#7AA8FF",
+      "#D6E8FF"
+    ],
+    "emissive": "#D6E8FF",
+    "motif": "龟甲数据纹",
+    "base_seed": 1005,
+    "style": "玄学中国风赛博朋克·拟人化羊族（R04 修订二）",
+    "species_form": "anthropomorphic_upright_sheep_folk",
+    "body_type": "高大厚重",
+    "posture": "沉稳立姿持盾",
+    "weapon": "全息巨盾+冰裂电路护肩"
+  }
+}

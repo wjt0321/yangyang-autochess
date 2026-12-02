@@ -1,0 +1,166 @@
+{
+  "cap_total": 25,
+  "prior_success": 15,
+  "prompt_chars": {
+    "linju": 1264,
+    "chiwei": 1313,
+    "zhuyu": 1290,
+    "guijin": 1373,
+    "shuangya": 1402,
+    "xingmu": 1281,
+    "jinwei": 1301,
+    "guimu": 1337,
+    "linjia": 1375
+  },
+  "records": [
+    {
+      "phase": "baseline",
+      "quota": {
+        "current_interval_usage_count": 0,
+        "current_weekly_usage_count": 0,
+        "current_interval_remaining_percent": 97,
+        "current_weekly_remaining_percent": 86
+      }
+    },
+    {
+      "char": "linju",
+      "seed": 1002,
+      "file": "mmx3_linju_1002.png",
+      "duration_s": 21.9,
+      "ok": true,
+      "quota_after": {
+        "current_interval_usage_count": 0,
+        "current_weekly_usage_count": 0,
+        "current_interval_remaining_percent": 97,
+        "current_weekly_remaining_percent": 86
+      },
+      "successes_total": 16
+    },
+    {
+      "char": "chiwei",
+      "seed": 1004,
+      "file": "mmx3_chiwei_1004.png",
+      "duration_s": 23.7,
+      "ok": true,
+      "quota_after": {
+        "current_interval_usage_count": 0,
+        "current_weekly_usage_count": 0,
+        "current_interval_remaining_percent": 97,
+        "current_weekly_remaining_percent": 86
+      },
+      "successes_total": 17
+    },
+    {
+      "char": "zhuyu",
+      "seed": 1003,
+      "file": "mmx3_zhuyu_1003.png",
+      "duration_s": 20.2,
+      "ok": true,
+      "quota_after": {
+        "current_interval_usage_count": 0,
+        "current_weekly_usage_count": 0,
+        "current_interval_remaining_percent": 97,
+        "current_weekly_remaining_percent": 86
+      },
+      "successes_total": 18
+    },
+    {
+      "char": "guijin",
+      "seed": 1010,
+      "file": "mmx3_guijin_1010.png",
+      "duration_s": 25.8,
+      "ok": true,
+      "quota_after": {
+        "current_interval_usage_count": 0,
+        "current_weekly_usage_count": 0,
+        "current_interval_remaining_percent": 97,
+        "current_weekly_remaining_percent": 86
+      },
+      "successes_total": 19
+    },
+    {
+      "char": "shuangya",
+      "seed": 1005,
+      "file": "mmx3_shuangya_1005.png",
+      "duration_s": 22.9,
+      "ok": true,
+      "quota_after": {
+        "current_interval_usage_count": 0,
+        "current_weekly_usage_count": 0,
+        "current_interval_remaining_percent": 97,
+        "current_weekly_remaining_percent": 85
+      },
+      "successes_total": 20
+    },
+    {
+      "char": "xingmu",
+      "seed": 1009,
+      "file": "mmx3_xingmu_1009.png",
+      "duration_s": 23.1,
+      "ok": true,
+      "quota_after": {
+        "current_interval_usage_count": 0,
+        "current_weekly_usage_count": 0,
+        "current_interval_remaining_percent": 97,
+        "current_weekly_remaining_percent": 85
+      },
+      "successes_total": 21
+    },
+    {
+      "char": "jinwei",
+      "seed": 1008,
+      "file": "mmx3_jinwei_1008.png",
+      "duration_s": 23.9,
+      "ok": true,
+      "quota_after": {
+        "current_interval_usage_count": 0,
+        "current_weekly_usage_count": 0,
+        "current_interval_remaining_percent": 97,
+        "current_weekly_remaining_percent": 85
+      },
+      "successes_total": 22
+    },
+    {
+      "char": "guimu",
+      "seed": 1006,
+      "file": "mmx3_guimu_1006.png",
+      "duration_s": 22.2,
+      "ok": true,
+      "quota_after": {
+        "current_interval_usage_count": 0,
+        "current_weekly_usage_count": 0,
+        "current_interval_remaining_percent": 97,
+        "current_weekly_remaining_percent": 85
+      },
+      "successes_total": 23
+    },
+    {
+      "char": "linjia",
+      "seed": 1007,
+      "file": "mmx3_linjia_1007.png",
+      "duration_s": 23.6,
+      "ok": true,
+      "quota_after": {
+        "current_interval_usage_count": 0,
+        "current_weekly_usage_count": 0,
+        "current_interval_remaining_percent": 97,
+        "current_weekly_remaining_percent": 85
+      },
+      "successes_total": 24
+    },
+    {
+      "char": "shuangya",
+      "seed": 6006,
+      "file": "mmx3_shuangya_6006.png",
+      "duration_s": 24.0,
+      "ok": true,
+      "quota_after": {
+        "current_interval_usage_count": 0,
+        "current_weekly_usage_count": 0,
+        "current_interval_remaining_percent": 97,
+        "current_weekly_remaining_percent": 85
+      },
+      "successes_total": 25
+    }
+  ]
+}

@@ -1,0 +1,160 @@
+{
+  "cap_total": 15,
+  "prior_success": 1,
+  "prompt_chars": {
+    "ql": 1311,
+    "xw": 1212,
+    "qh": 1243
+  },
+  "records": [
+    {
+      "phase": "baseline",
+      "quota": {
+        "current_interval_usage_count": 0,
+        "current_weekly_usage_count": 0,
+        "current_interval_remaining_percent": 98,
+        "current_weekly_remaining_percent": 87
+      }
+    },
+    {
+      "char": "ql",
+      "seed": 1001,
+      "file": "mmx_ql_1001.png",
+      "duration_s": 23.4,
+      "ok": true,
+      "quota_after": {
+        "current_interval_usage_count": 0,
+        "current_weekly_usage_count": 0,
+        "current_interval_remaining_percent": 98,
+        "current_weekly_remaining_percent": 87
+      },
+      "successes_total": 2
+    },
+    {
+      "char": "ql",
+      "seed": 2002,
+      "file": "mmx_ql_2002.png",
+      "duration_s": 21.4,
+      "ok": true,
+      "quota_after": {
+        "current_interval_usage_count": 0,
+        "current_weekly_usage_count": 0,
+        "current_interval_remaining_percent": 98,
+        "current_weekly_remaining_percent": 87
+      },
+      "successes_total": 3
+    },
+    {
+      "char": "ql",
+      "seed": 3003,
+      "file": "mmx_ql_3003.png",
+      "duration_s": 20.2,
+      "ok": true,
+      "quota_after": {
+        "current_interval_usage_count": 0,
+        "current_weekly_usage_count": 0,
+        "current_interval_remaining_percent": 98,
+        "current_weekly_remaining_percent": 87
+      },
+      "successes_total": 4
+    },
+    {
+      "char": "ql",
+      "seed": 5005,
+      "file": "mmx_ql_5005.png",
+      "duration_s": 22.7,
+      "ok": true,
+      "quota_after": {
+        "current_interval_usage_count": 0,
+        "current_weekly_usage_count": 0,
+        "current_interval_remaining_percent": 98,
+        "current_weekly_remaining_percent": 87
+      },
+      "successes_total": 5
+    },
+    {
+      "char": "ql",
+      "seed": 8008,
+      "file": "mmx_ql_8008.png",
+      "duration_s": 23.7,
+      "ok": true,
+      "quota_after": {
+        "current_interval_usage_count": 0,
+        "current_weekly_usage_count": 0,
+        "current_interval_remaining_percent": 98,
+        "current_weekly_remaining_percent": 87
+      },
+      "successes_total": 6
+    },
+    {
+      "char": "ql",
+      "seed": 9009,
+      "file": "mmx_ql_9009.png",
+      "duration_s": 49.2,
+      "ok": true,
+      "quota_after": {
+        "current_interval_usage_count": 0,
+        "current_weekly_usage_count": 0,
+        "current_interval_remaining_percent": 98,
+        "current_weekly_remaining_percent": 87
+      },
+      "successes_total": 7
+    },
+    {
+      "char": "xw",
+      "seed": 6006,
+      "file": "mmx_xw_6006.png",
+      "duration_s": 19.9,
+      "ok": true,
+      "quota_after": {
+        "current_interval_usage_count": 0,
+        "current_weekly_usage_count": 0,
+        "current_interval_remaining_percent": 98,
+        "current_weekly_remaining_percent": 87
+      },
+      "successes_total": 8
+    },
+    {
+      "char": "xw",
+      "seed": 11011,
+      "file": "mmx_xw_11011.png",
+      "duration_s": 20.3,
+      "ok": true,
+      "quota_after": {
+        "current_interval_usage_count": 0,
+        "current_weekly_usage_count": 0,
+        "current_interval_remaining_percent": 98,
+        "current_weekly_remaining_percent": 87
+      },
+      "successes_total": 9
+    },
+    {
+      "char": "qh",
+      "seed": 7007,
+      "file": "mmx_qh_7007.png",
+      "duration_s": 21.1,
+      "ok": true,
+      "quota_after": {
+        "current_interval_usage_count": 0,
+        "current_weekly_usage_count": 0,
+        "current_interval_remaining_percent": 98,
+        "current_weekly_remaining_percent": 86
+      },
+      "successes_total": 10
+    },
+    {
+      "char": "qh",
+      "seed": 12012,
+      "file": "mmx_qh_12012.png",
+      "duration_s": 20.1,
+      "ok": true,
+      "quota_after": {
+        "current_interval_usage_count": 0,
+        "current_weekly_usage_count": 0,
+        "current_interval_remaining_percent": 98,
+        "current_weekly_remaining_percent": 86
+      },
+      "successes_total": 11
+    }
+  ]
+}

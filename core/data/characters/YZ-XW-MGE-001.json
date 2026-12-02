@@ -1,0 +1,99 @@
+{
+  "id": "YZ-XW-MGE-001",
+  "name": "星目羊",
+  "title": "白泽",
+  "title_source": "通晓万物之智兽，逢凶化吉",
+  "camp": "XW",
+  "element": "water",
+  "profession": "MGE",
+  "cost": 3,
+  "personality": "冷静博学，夜里不睡看星象，说话慢但每句都在点上",
+  "quote": "星图早已写好答案。",
+  "stats": {
+    "hp": 950,
+    "atk": 80,
+    "atk_interval": 1.4,
+    "range": 3,
+    "armor": 25,
+    "magic_resist": 25
+  },
+  "tags": [
+    "玄武",
+    "水",
+    "谋士",
+    "瑞兽"
+  ],
+  "skill_active": {
+    "id": "sk_xw_mge_001",
+    "name": "泽被星野",
+    "trigger": "cooldown",
+    "cooldown": 11.0,
+    "target_rule": "all_allies_and_enemies",
+    "effect_type": "cleanse_allies_weaken_enemies",
+    "params": {
+      "cleanse_debuffs": true,
+      "enemy_atk_reduction": 0.2,
+      "duration": 4.0
+    },
+    "comment": "占位：驱散友方减益+削弱敌方攻击"
+  },
+  "skill_passive": {
+    "id": "ps_xw_mge_001",
+    "name": "知几",
+    "condition": "battle_start",
+    "effect": "reveal_enemy_intent",
+    "params": {
+      "comment": "占位：开战时显示敌方主攻方向，长线做预警UI"
+    }
+  },
+  "star_growth": {
+    "star2": {
+      "hp_mult": 1.8,
+      "atk_mult": 1.5,
+      "skill_mult": 1.5
+    },
+    "star3": {
+      "hp_mult": 3.24,
+      "atk_mult": 2.25,
+      "skill_mult": 2.25
+    }
+  },
+  "assets": {
+    "codex_portrait": "YZ-XW-MGE-001",
+    "shop_card": "YZ-XW-MGE-001",
+    "sprite_sheet": "common_placeholder_sheep",
+    "fx": [
+      "common_hit",
+      "common_debuff"
+    ],
+    "audio": [
+      "common_hit",
+      "common_skill_arcane"
+    ],
+    "icons": [
+      "prof_MGE",
+      "camp_XW"
+    ]
+  },
+  "art_direction": {
+    "wool": "月白染蓝",
+    "horns": "细长后弯导能角",
+    "accessory": "全息星图书卷+额第三目纹",
+    "camp_color": "#3D6BFF",
+    "neon_ramp": [
+      "#0A143D",
+      "#1E3A8F",
+      "#3D6BFF",
+      "#7AA8FF",
+      "#D6E8FF"
+    ],
+    "emissive": "#D6E8FF",
+    "motif": "星图数据投影",
+    "base_seed": 1009,
+    "style": "玄学中国风赛博朋克·拟人化羊族（R04 修订二）",
+    "species_form": "anthropomorphic_upright_sheep_folk",
+    "body_type": "清瘦学者",
+    "posture": "持卷静立·额第三目纹",
+    "weapon": "星图卷轴+全息书"
+  }
+}

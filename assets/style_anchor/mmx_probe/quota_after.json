@@ -1,0 +1,25 @@
+{
+  "model_remains": [
+    {
+      "start_time": 1796190173023,
+      "end_time": 1796208173023,
+      "remains_time": 12772094,
+      "current_interval_total_count": 0,
+      "current_interval_usage_count": 0,
+      "model_name": "general",
+      "current_weekly_total_count": 0,
+      "current_weekly_usage_count": 0,
+      "weekly_start_time": 1796046257061,
+      "weekly_end_time": 1796651057061,
+      "weekly_remains_time": 455656132,
+      "current_interval_status": 1,
+      "current_interval_remaining_percent": 98,
+      "current_weekly_status": 1,
+      "current_weekly_remaining_percent": 87
+    }
+  ],
+  "base_resp": {
+    "status_code": 0,
+    "status_msg": "success"
+  }
+}
