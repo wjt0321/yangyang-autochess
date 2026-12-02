@@ -43,6 +43,23 @@
 - `PlatformInterface`：`login()`、`submit_score(score:Dictionary, replay:Dictionary)`、`fetch_leaderboard()`、`save_local(key,value)`、`load_local(key)`；core 层禁引用任何平台 SDK。
 - `AssetResolver.resolve(asset_id:String) -> Texture2D`（T7）：查清单编号→路径；缺失回退 `COM-SPR-001` 占位 + 阵营 tint。T5/T6 只经此 API 取图。
 
+## 第二波任务（MVP 核心收口后，2026-12-02 拆分）
+
+> 任务书：`t9-export-verify.md` / `t10-combat-mechanics.md` / `t11-balance-tuning.md` / `t12-asset-intake.md`。工作流与第一波完全一致（Orca 工作树 → feat 分支 → PR → 主会话审核合并）。
+
+| 任务 | 所有权文件 | 禁止触碰 |
+|---|---|---|
+| T9 出包链路 | export_presets.cfg、project.godot（本波唯一写者）、assets/fonts/*、export/README.md、tools/export_verify.* | core/、ui/、数据表 |
+| T10 战斗机制补全 | core/combat/*.gd、balance.json + synergies.json（数值第一写者）、tests/smoke.gd（增 G9） | ui/、game_loop/、characters stats/技能 |
+| T11 数值调参 | balance.json + synergies.json（接 T10）、opponent_builder.gd、core/combat/*.gd（仅 stat 语义读取）、tests/smoke.gd（增 G10） | ui/、characters stats/技能、game_loop 其余 |
+| T12 资产入库工具 | tools/asset_intake.*、characters assets.fx/audio/icons 字段、ASSET_INVENTORY.md 状态列 | stats/技能/art_direction、core/、ui/、project.godot |
+
+**顺序**：T9 ∥ T10 ∥ T12 可立即并行开工（所有权不相交）；**T11 必须等 T10 合并**（数值写者顺序交接 + 机制影响难度）。
+
+**单写者（第二波）**：`project.godot`=T9；`balance.json/synergies.json`=T10→T11 顺序；`characters assets 字段`=T12；`tests/smoke.gd 扩展`=T10→T11 顺序。数值改动一律「提案表→主会话裁决」模式。
+
+**留在主会话/主人的事（不进工作树）**：风格锚终定（主人）→ mmx 正式资产生产（主会话，配额护栏需主人上调）→ QC → intake 落盘；抖音注册 + M0.5 真机 spike（注册门过后另拆）；GDD 归档升级措辞同步。
+
 ## 编码硬约定（历史踩坑）
 
 - GDScript 文件**必须以换行结尾**（EOF 单行 lambda 无换行会 Parse Error）。
