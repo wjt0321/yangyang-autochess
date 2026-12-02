@@ -48,8 +48,29 @@
 | COM-UI-001 | 通用卡框 | assets/icons/common/ | ⬜ | mmx/本地矢量 |
 | COM-UI-002 | 星级徽章叠加层 | assets/icons/common/ | ⬜ | 同上 |
 | COM-UI-003 | 羁绊框叠加层 | assets/icons/common/ | ⬜ | 同上 |
+| COM-FX-005 | 暴击 | assets/fx/common/ | ⬜ | 引擎粒子+mmx 关键帧 |
+| COM-FX-006 | 减益 | assets/fx/common/ | ⬜ | 同上 |
+| COM-AU-004 | 技能音·斩击 | assets/audio/common/ | ⬜ | 本地音频模型(R05) |
+| COM-AU-005 | 技能音·火焰 | assets/audio/common/ | ⬜ | 同上 |
+| COM-AU-006 | 技能音·奥术 | assets/audio/common/ | ⬜ | 同上 |
+| COM-AU-007 | 技能音·治疗 | assets/audio/common/ | ⬜ | 同上 |
+| COM-AU-008 | 技能音·护盾 | assets/audio/common/ | ⬜ | 同上 |
+| COM-UI-004 | 职业徽记·冲锋 CHG | assets/icons/common/ | ⬜ | mmx/本地矢量 |
+| COM-UI-005 | 职业徽记·守卫 GRD | assets/icons/common/ | ⬜ | 同上 |
+| COM-UI-006 | 职业徽记·牧人 HRD | assets/icons/common/ | ⬜ | 同上 |
+| COM-UI-007 | 职业徽记·弓手 ARC | assets/icons/common/ | ⬜ | 同上 |
+| COM-UI-008 | 职业徽记·刺客 ASA | assets/icons/common/ | ⬜ | 同上 |
+| COM-UI-009 | 职业徽记·法师 MGE | assets/icons/common/ | ⬜ | 同上 |
+| COM-UI-010 | 职业徽记·斥候 SCT | assets/icons/common/ | ⬜ | 同上 |
+| COM-UI-011 | 阵营徽记·苍龙 QL | assets/icons/common/ | ⬜ | 同上 |
+| COM-UI-012 | 阵营徽记·牧土 MT | assets/icons/common/ | ⬜ | 同上 |
+| COM-UI-013 | 阵营徽记·朱雀 QH | assets/icons/common/ | ⬜ | 同上 |
+| COM-UI-014 | 阵营徽记·玄武 XW | assets/icons/common/ | ⬜ | 同上 |
+| COM-UI-015 | 阵营徽记·白虎 BH | assets/icons/common/ | ⬜ | 同上 |
 | COM-SC-001 | 棋盘霓虹道场背景 | assets/（场景目录待建） | ⬜ | mmx 关键帧+引擎 tiled |
 | COM-SC-002 | 主菜单背景 | 同上 | ⬜ | 同上 |
+
+> **2026-12-02 主会话裁决增补（交接清单 C2/A1）**：以上 FX-005~006 / AU-004~008 / UI-004~015 为职业/阵营徽记与技能音效预登记编号。characters JSON 的 `assets.fx/audio/icons` 旧式名→编号对照：`common_hit→COM-FX-001`、`common_shield→COM-FX-002`、`common_heal→COM-FX-003`、`common_burn→COM-FX-004`、`common_crit→COM-FX-005`、`common_debuff→COM-FX-006`；音频 `common_hit→COM-AU-002`、`common_skill_slash/fire/arcane/heal/shield→COM-AU-004~008`；`prof_<职业>→COM-UI-004~010`（CHG/GRD/HRD/ARC/ASA/MGE/SCT 顺序）、`camp_<阵营>→COM-UI-011~015`（QL/MT/QH/XW/BH 顺序）。**字段转换留到 S4 入库阶段统一执行（A1-2）**，本轮不动 JSON。
 
 ## 4. 风格锚登记（暂定）
 
