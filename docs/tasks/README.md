@@ -1,0 +1,69 @@
+# MVP 拆分任务总纲（其他模型实施 · 主会话审核合并）
+
+> 建：2026-12-02｜引擎锁定 **Godot 4.5.1.stable**（`D:\mydev\games\Godot_v4.5.1-stable_win64.exe`；4.7 仅预览不可导出）。
+> 设计基线：`docs/archive/羊羊自走棋_GDD_v0.2.md`（冻结）；活决策：`assets/style_anchor/anchor_decision.md`、`assets/ASSET_INVENTORY.md`。
+> 分工：编码模型开分支实施下列任务；**主会话（Claude）执行 PR 审核与合并**，合并前跑无头 smoke。
+
+## MVP 定义（本轮交付范围）
+
+网页可玩闭环：真实确定性战斗模拟 + 商店/经济/升星 + 羁绊/五行 + 10 回合状态机 + 结算分数 + 本地存档 + 图鉴。
+**不含**：抖音真机 spike（M0.5，注册延期门）、正式美术资产（占位继续，锚暂定）、音频、排行榜服务端。
+
+## 工作流
+
+1. 分支命名 `feat/t<N>-<slug>`（如 `feat/t1-combat-sim`），从 `main` 切出。
+2. 只改本任务**所有权文件**（下表）；越界文件一律不动，需要跨任务改动时在 PR 描述提请求，由主会话协调。
+3. 完成后开 PR → main；PR 描述含：改动摘要、smoke 输出、契约符合性自查。
+4. 主会话审核：范围合规 → 无头 smoke → 确定性/数值抽查 → 合并。冲突由主会话裁决。
+5. 单写者纪律：`balance.json` 唯一写者 T2；`project.godot` 唯一写者 T6；`characters/*.json` 的 stats/技能字段**冻结**（设计基线），assets/art_direction 字段唯一写者 T7。
+
+## 文件所有权表
+
+| 任务 | 所有权文件 | 禁止触碰 |
+|---|---|---|
+| T1 战斗模拟 | core/combat/*.gd | ui/、core/game_loop/、balance.json 写 |
+| T2 回合与经济 | core/game_loop/*.gd、core/entities/{unit_instance,board_model,bench_model}.gd、core/data/balance.json | core/combat/、synergies.json |
+| T3 羁绊五行 | core/entities/synergy_resolver.gd、core/data/synergies.json | balance.json 写（element_matrix 只读） |
+| T4 平台与导出 | platform/platform_interface.gd、platform/web/*、export_presets.cfg（新建） | platform/douyin/（门未过）、project.godot |
+| T5 战斗 UI | ui/game.{gd,tscn}、ui/shop_card.{gd,tscn}、ui/settlement.{gd,tscn} | core/ 全部、main_menu/codex |
+| T6 元 UI 与存档 | ui/main_menu.{gd,tscn}、ui/codex.{gd,tscn}、core/save/save_manager.gd（新建）、project.godot | ui/game 等 T5 文件 |
+| T7 资产解析 | core/assets/asset_resolver.gd（新建）、assets/sprites/common/*、characters/*.json 的 assets/art_direction 字段 | characters stats/技能字段、ui/ |
+| T8 测试Harness | tests/*（新建）、tools/smoke_runner.*（新建） | 生产代码（只读调用） |
+
+## 信号/接口契约（并行编译依据，改动需主会话批准）
+
+- `MatchController`：`round_started(round:int)`、`shop_refreshed(cards:Array)`、`battle_started(snapshot:Dictionary)`、`battle_finished(result:Dictionary)`、`match_finished(score:Dictionary)`
+- `CombatSimulator.simulate(snapshot:Dictionary, seed:int) -> Dictionary`：`{winner:int, hp_remaining:Array, log:Array, replay_hash:String}`；同 snapshot+seed 必同 hash。
+- `SynergyResolver.resolve(units:Array) -> Dictionary`：`{active:Array, element_mods:Dictionary}`。
+- `PlatformInterface`：`login()`、`submit_score(score:Dictionary, replay:Dictionary)`、`fetch_leaderboard()`、`save_local(key,value)`、`load_local(key)`；core 层禁引用任何平台 SDK。
+- `AssetResolver.resolve(asset_id:String) -> Texture2D`（T7）：查清单编号→路径；缺失回退 `COM-SPR-001` 占位 + 阵营 tint。T5/T6 只经此 API 取图。
+
+## 编码硬约定（历史踩坑）
+
+- GDScript 文件**必须以换行结尾**（EOF 单行 lambda 无换行会 Parse Error）。
+- 主题字号用 `LabelSettings`，不用 `theme_override_font_sizes`。
+- JSON 配置禁 `#` 注释（loader 仅容忍行首 #）；新增字段同步 loader/registry。
+- 无头验证不要用 `--check-only --script`（autoload 标识符不可解析）；用临时场景 Node `_ready` 跑断言后删临时文件，或 T8 harness。
+- 数值只动 JSON；确定性模拟用 seeded `RandomNumberGenerator`，遍历顺序固定（数组序，禁 Dictionary 迭代序依赖）。
+
+## 无头 smoke 基线命令
+
+```
+D:\mydev\games\Godot_v4.5.1-stable_win64.exe --headless --path D:\mydev\games\羊羊自走棋 tests/smoke.tscn
+```
+（T8 交付后统一入口；此前各任务自建临时场景验证并在 PR 附输出。）
+
+## 任务索引与估时
+
+| 任务 | 文件 | 估时 | 依赖 |
+|---|---|---|---|
+| T1 | t1-combat-sim.md | 1–2d | 无（契约先行） |
+| T2 | t2-loop-economy.md | 1–2d | 无 |
+| T3 | t3-synergy-elements.md | 0.5–1d | 无 |
+| T4 | t4-platform-web-export.md | 0.5d | 无 |
+| T5 | t5-ui-battle.md | 1–2d | T1/T2/T3 契约（可 stub 并行） |
+| T6 | t6-ui-meta-save.md | 1d | 无 |
+| T7 | t7-asset-resolver.md | 0.5–1d | 清单编号（已建） |
+| T8 | t8-test-harness.md | 1d | T1–T3 落地后跑全量 |
+
+并行组：{T1,T2,T3,T4,T6,T7} 首轮全并行；T5 契约 stub 并行、集成待 T1–T3；T8 收尾全量。
