@@ -4,6 +4,7 @@ extends RefCounted
 
 const Damage = preload("res://core/combat/damage_formula.gd")
 const Targets = preload("res://core/combat/target_selector.gd")
+const Effects = preload("res://core/combat/combat_effects.gd")
 const TICK_SECONDS := 0.1
 const MAX_TICKS := 400
 const OVERTIME_START := 25.0
@@ -19,6 +20,15 @@ static func simulate(snapshot: Dictionary, seed: int) -> Dictionary:
 	var units: Array = []
 	units.append_array(units_a)
 	units.append_array(units_b)
+	var synergies: Array = snapshot.get("synergies", [])
+	var element_mods: Dictionary = snapshot.get("element_mods", {})
+	var camp_elements: Dictionary = snapshot.get("camp_elements", {})
+	# T1b：羁绊 aura 光环（仅 side 0）一次性施加，随后按新 atk_interval 重置攻击计时。
+	Effects.apply_auras(units_a, synergies, camp_elements)
+	Effects.warn_unimplemented(synergies)
+	for unit: Dictionary in units:
+		var stats: Dictionary = unit.get("stats", {})
+		unit["attack_remaining"] = maxf(0.05, float(stats.get("atk_interval", 1.0)))
 	var log: Array = []
 	_record(log, 0, 0.0, "battle_start")
 
@@ -36,13 +46,14 @@ static func simulate(snapshot: Dictionary, seed: int) -> Dictionary:
 		var modifiers := overtime_modifiers(elapsed)
 		for unit: Dictionary in units:
 			_tick_status(unit, tick, elapsed, log)
+			_tick_regen(unit, tick, elapsed, log, element_mods, modifiers)
 		for unit: Dictionary in units:
 			if not bool(unit.is_alive):
 				continue
 			var enemies: Array = teams[1 - int(unit.side)]
-			_tick_attack(unit, enemies, tick, elapsed, log, rng, modifiers)
+			_tick_attack(unit, enemies, tick, elapsed, log, rng, modifiers, element_mods)
 			if _has_living(enemies):
-				_tick_skill(unit, enemies, tick, elapsed, log, modifiers)
+				_tick_skill(unit, enemies, tick, elapsed, log, modifiers, element_mods)
 			if not _has_living(enemies):
 				break
 		if not _has_living(units_a) or not _has_living(units_b):
@@ -61,14 +72,20 @@ static func _normalize_team(raw_team: Array, side: int) -> Array:
 	return result
 
 
+## 归一化单位：兼容两种 snapshot 形态——
+## ① 扁平（T2 UnitInstance.to_snapshot 的实装形态：hp/atk/armor/… 平铺在顶层）；
+## ② 嵌套（`{"stats": {...}}`，T1 任务书未规定形状时的原始设想，保留兼容）。
+## 两种形态都归一到内部统一的 `stats` 子字典，下游只认这一种。
 static func _normalize_unit(raw: Dictionary, side: int, index: int) -> Dictionary:
-	var stats: Dictionary = raw.get("stats", {}).duplicate(true)
+	var stats := _extract_stats(raw)
 	var hp := maxf(0.0, float(stats.get("hp", 0.0)))
 	var max_hp := maxf(0.0, float(stats.get("max_hp", hp)))
 	var current_hp := clampf(float(raw.get("current_hp", hp)), 0.0, max_hp)
 	var cell_data: Array = raw.get("cell", [0, 0])
 	var active: Dictionary = raw.get("skill_active", {}).duplicate(true)
-	var interval := maxf(0.05, float(stats.get("atk_interval", 1.0)))
+	var tags: Array = []
+	if raw.has("tags") and raw["tags"] is Array:
+		tags = (raw["tags"] as Array).duplicate()
 	return {
 		"id": str(raw.get("id", "%d:%d" % [side, index])),
 		"side": side,
@@ -79,13 +96,37 @@ static func _normalize_unit(raw: Dictionary, side: int, index: int) -> Dictionar
 		"current_hp": current_hp,
 		"shield": maxf(0.0, float(raw.get("shield", 0.0))),
 		"is_alive": current_hp > 0.0,
-		"attack_remaining": interval,
 		"skill_remaining": maxf(0.0, float(active.get("cooldown", 0.0))),
 		"skill_active": active,
 		"skill_passive": raw.get("skill_passive", {}).duplicate(true),
 		"attack_speed_stacks": 0,
 		"attack_speed_value": 0.0,
 		"buff_remaining": 0.0,
+		"element": str(raw.get("element", "")),
+		"camp": str(raw.get("camp", "")),
+		"tags": tags,
+		"armor_pen": 0.0,
+		"hp_regen": 0.0,
+		"heal_received": 0.0,
+		"skill_power": 0.0,
+	}
+
+
+## 取单位属性：嵌套 `stats` 优先（显式给出时），否则按扁平键拼装。
+static func _extract_stats(raw: Dictionary) -> Dictionary:
+	if raw.has("stats") and raw["stats"] is Dictionary:
+		var nested: Dictionary = (raw["stats"] as Dictionary).duplicate(true)
+		if not nested.is_empty():
+			return nested
+	var hp := float(raw.get("hp", 0.0))
+	return {
+		"hp": hp,
+		"max_hp": float(raw.get("max_hp", hp)),
+		"atk": float(raw.get("atk", 0.0)),
+		"armor": float(raw.get("armor", 0.0)),
+		"magic_resist": float(raw.get("magic_resist", 0.0)),
+		"atk_interval": float(raw.get("atk_interval", 1.0)),
+		"range": float(raw.get("range", 1.0)),
 	}
 
 
@@ -119,7 +160,7 @@ static func _tick_status(unit: Dictionary, tick: int, elapsed: float, log: Array
 		_record(log, tick, elapsed, "status_expired", {"actor": unit.id, "status": "self_atk_speed_buff"})
 
 
-static func _tick_attack(unit: Dictionary, enemies: Array, tick: int, elapsed: float, log: Array, rng: RandomNumberGenerator, modifiers: Dictionary) -> void:
+static func _tick_attack(unit: Dictionary, enemies: Array, tick: int, elapsed: float, log: Array, rng: RandomNumberGenerator, modifiers: Dictionary, element_mods: Dictionary) -> void:
 	var speed := (1.0 + float(unit.attack_speed_value) * int(unit.attack_speed_stacks)) * float(modifiers.attack_speed)
 	unit["attack_remaining"] = float(unit.attack_remaining) - TICK_SECONDS * speed
 	if float(unit.attack_remaining) > EPSILON:
@@ -134,8 +175,11 @@ static func _tick_attack(unit: Dictionary, enemies: Array, tick: int, elapsed: f
 		unit["attack_remaining"] = float(unit.attack_remaining) + interval
 		if _roll_dodge(target, tick, elapsed, log, rng):
 			continue
-		var raw_damage := float(stats.get("atk", 0.0)) * float(modifiers.damage)
-		var hp_damage := Damage.apply(target, raw_damage)
+		# T1b 乘区顺序固定：基础攻击 × 加时伤害 × (1+相生) × (1+相克) → 护甲减免（破甲计入有效护甲）。
+		var gen_bonus := Effects.generating_bonus(unit, element_mods)
+		var ov_bonus := Effects.overcoming_bonus(unit, target, element_mods)
+		var raw_damage := float(stats.get("atk", 0.0)) * float(modifiers.damage) * (1.0 + gen_bonus) * (1.0 + ov_bonus)
+		var hp_damage := Damage.apply(target, raw_damage, false, float(unit.get("armor_pen", 0.0)))
 		_record(log, tick, elapsed, "attack", {
 			"actor": unit.id,
 			"target": target.id,
@@ -143,6 +187,26 @@ static func _tick_attack(unit: Dictionary, enemies: Array, tick: int, elapsed: f
 		})
 		_apply_on_hit(unit, tick, elapsed, log)
 		_record_death_if_needed(target, tick, elapsed, log)
+
+
+## T1b：hp_regen 光环（玄武·水 tier4）——每秒回复 max_hp×value；
+## 受疗加成（heal_received 光环）与五行相生（generating）按受疗方自身元素/阵营判定；
+## 加时衰减（modifiers.healing）照旧在其后。
+static func _tick_regen(unit: Dictionary, tick: int, elapsed: float, log: Array, element_mods: Dictionary, modifiers: Dictionary) -> void:
+	var rate := float(unit.get("hp_regen", 0.0))
+	if rate <= 0.0 or not bool(unit.get("is_alive", false)):
+		return
+	var heal := float(unit.max_hp) * rate * TICK_SECONDS
+	var heal_received := 1.0 + float(unit.get("heal_received", 0.0))
+	var gen_bonus := Effects.generating_bonus(unit, element_mods)
+	var final_heal := heal * heal_received * (1.0 + gen_bonus) * float(modifiers.healing)
+	if final_heal <= 0.0:
+		return
+	unit["current_hp"] = minf(float(unit.max_hp), float(unit.current_hp) + final_heal)
+	_record(log, tick, elapsed, "regen", {
+		"actor": unit.id,
+		"amount": _round4(final_heal),
+	})
 
 
 static func _roll_dodge(target: Dictionary, tick: int, elapsed: float, log: Array, rng: RandomNumberGenerator) -> bool:
@@ -185,7 +249,7 @@ static func _apply_on_hit(unit: Dictionary, tick: int, elapsed: float, log: Arra
 	})
 
 
-static func _tick_skill(unit: Dictionary, enemies: Array, tick: int, elapsed: float, log: Array, modifiers: Dictionary) -> void:
+static func _tick_skill(unit: Dictionary, enemies: Array, tick: int, elapsed: float, log: Array, modifiers: Dictionary, element_mods: Dictionary) -> void:
 	var active: Dictionary = unit.skill_active
 	if active.is_empty() or active.get("trigger", "") != "cooldown":
 		return
@@ -204,8 +268,12 @@ static func _tick_skill(unit: Dictionary, enemies: Array, tick: int, elapsed: fl
 	if target == null:
 		unit["skill_remaining"] = 0.0
 		return
-	var raw_damage := float(stats.get("atk", 0.0)) * float(params.get("damage_mult", 1.0)) * float(modifiers.damage)
-	var hp_damage := Damage.apply(target, raw_damage)
+	# T1b 乘区顺序固定：技能伤害 × 加时伤害 × 技能威力光环 × (1+相生) × (1+相克) → 护甲减免。
+	var gen_bonus := Effects.generating_bonus(unit, element_mods)
+	var ov_bonus := Effects.overcoming_bonus(unit, target, element_mods)
+	var skill_power := 1.0 + float(unit.get("skill_power", 0.0))
+	var raw_damage := float(stats.get("atk", 0.0)) * float(params.get("damage_mult", 1.0)) * float(modifiers.damage) * skill_power * (1.0 + gen_bonus) * (1.0 + ov_bonus)
+	var hp_damage := Damage.apply(target, raw_damage, false, float(unit.get("armor_pen", 0.0)))
 	unit["skill_remaining"] = float(unit.skill_remaining) + maxf(0.0, float(active.get("cooldown", 0.0)))
 	_record(log, tick, elapsed, "skill", {
 		"actor": unit.id,
