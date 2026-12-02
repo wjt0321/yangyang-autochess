@@ -32,7 +32,7 @@
 | T8 测试Harness | tests/*（新建）、tools/smoke_runner.*（新建） | 生产代码（只读调用） |
 
 > **2026-12-02 合并裁决注记**（详见 `docs/review/2026-12-02-裁决与合并记录.md`）：
-> ① T4 所有权表补 `platform_manager.gd`（原表遗漏，T4 任务书本就含选型）；② `ui/settlement.gd` 调用点签名对齐豁免（B1-1，契约优先），**T5 保持新调用形态** `submit_score({"score":…,"level":…}, replay)`；③ `platform/douyin/` 仅签名对齐豁免，实现内容仍禁改（注册门未过）；④ T1–T7 + T1b 已合并 main（含 T5 PR #8、T1b PR #9），D2 收紧与 D6 缺口补全已执行；**仅剩 T8 待开工**；审核侧冒烟在 `tools/review_smoke.*`（T8 落地后可收编）；balance pass 清单见 `docs/review/2026-12-02-T1b审核与D7.md` §4。
+> ① T4 所有权表补 `platform_manager.gd`（原表遗漏，T4 任务书本就含选型）；② `ui/settlement.gd` 调用点签名对齐豁免（B1-1，契约优先），**T5 保持新调用形态** `submit_score({"score":…,"level":…}, replay)`；③ `platform/douyin/` 仅签名对齐豁免，实现内容仍禁改（注册门未过）；④ **T1–T8 + T1b 全部合并 main，MVP 核心逻辑收口**（2026-12-02，收口记录 docs/review/2026-12-02-T8审核与MVP核心收口.md）；D2 收紧/D6 补全/D7 契约已执行；**统一验收入口 `tests/smoke.tscn`**（111 断言 G1–G8，T8 已收编 review_smoke）；balance pass 清单见 T1b 审核记录 §4。
 
 ## 信号/接口契约（并行编译依据，改动需主会话批准）
 
