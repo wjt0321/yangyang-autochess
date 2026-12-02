@@ -6,6 +6,9 @@ const Damage = preload("res://core/combat/damage_formula.gd")
 const Targets = preload("res://core/combat/target_selector.gd")
 const TICK_SECONDS := 0.1
 const MAX_TICKS := 400
+const OVERTIME_START := 25.0
+const OVERTIME_WINDOW := 15.0
+const OVERTIME_CC_IMMUNE_AT := 33.0
 const EPSILON := 0.000001
 
 
@@ -30,15 +33,16 @@ static func simulate(snapshot: Dictionary, seed: int) -> Dictionary:
 	for tick in range(1, MAX_TICKS + 1):
 		final_tick = tick
 		elapsed = float(tick) * TICK_SECONDS
+		var modifiers := overtime_modifiers(elapsed)
 		for unit: Dictionary in units:
 			_tick_status(unit, tick, elapsed, log)
 		for unit: Dictionary in units:
 			if not bool(unit.is_alive):
 				continue
 			var enemies: Array = teams[1 - int(unit.side)]
-			_tick_attack(unit, enemies, tick, elapsed, log, rng)
+			_tick_attack(unit, enemies, tick, elapsed, log, rng, modifiers)
 			if _has_living(enemies):
-				_tick_skill(unit, enemies, tick, elapsed, log)
+				_tick_skill(unit, enemies, tick, elapsed, log, modifiers)
 			if not _has_living(enemies):
 				break
 		if not _has_living(units_a) or not _has_living(units_b):
@@ -46,7 +50,7 @@ static func simulate(snapshot: Dictionary, seed: int) -> Dictionary:
 			break
 
 	if winner == -2:
-		winner = _judge_by_hp_sum(units_a, units_b)
+		winner = _judge_by_remaining_hp_ratio(units_a, units_b)
 	return _finish(winner, units_a, units_b, log, final_tick, elapsed)
 
 
@@ -115,8 +119,8 @@ static func _tick_status(unit: Dictionary, tick: int, elapsed: float, log: Array
 		_record(log, tick, elapsed, "status_expired", {"actor": unit.id, "status": "self_atk_speed_buff"})
 
 
-static func _tick_attack(unit: Dictionary, enemies: Array, tick: int, elapsed: float, log: Array, rng: RandomNumberGenerator) -> void:
-	var speed := 1.0 + float(unit.attack_speed_value) * int(unit.attack_speed_stacks)
+static func _tick_attack(unit: Dictionary, enemies: Array, tick: int, elapsed: float, log: Array, rng: RandomNumberGenerator, modifiers: Dictionary) -> void:
+	var speed := (1.0 + float(unit.attack_speed_value) * int(unit.attack_speed_stacks)) * float(modifiers.attack_speed)
 	unit["attack_remaining"] = float(unit.attack_remaining) - TICK_SECONDS * speed
 	if float(unit.attack_remaining) > EPSILON:
 		return
@@ -128,7 +132,8 @@ static func _tick_attack(unit: Dictionary, enemies: Array, tick: int, elapsed: f
 	unit["attack_remaining"] = float(unit.attack_remaining) + maxf(0.05, float(stats.get("atk_interval", 1.0)))
 	if _roll_dodge(target, tick, elapsed, log, rng):
 		return
-	var hp_damage := Damage.apply(target, float(stats.get("atk", 0.0)))
+	var raw_damage := float(stats.get("atk", 0.0)) * float(modifiers.damage)
+	var hp_damage := Damage.apply(target, raw_damage)
 	_record(log, tick, elapsed, "attack", {
 		"actor": unit.id,
 		"target": target.id,
@@ -178,7 +183,7 @@ static func _apply_on_hit(unit: Dictionary, tick: int, elapsed: float, log: Arra
 	})
 
 
-static func _tick_skill(unit: Dictionary, enemies: Array, tick: int, elapsed: float, log: Array) -> void:
+static func _tick_skill(unit: Dictionary, enemies: Array, tick: int, elapsed: float, log: Array, modifiers: Dictionary) -> void:
 	var active: Dictionary = unit.skill_active
 	if active.is_empty() or active.get("trigger", "") != "cooldown":
 		return
@@ -197,7 +202,7 @@ static func _tick_skill(unit: Dictionary, enemies: Array, tick: int, elapsed: fl
 	if target == null:
 		unit["skill_remaining"] = 0.0
 		return
-	var raw_damage := float(stats.get("atk", 0.0)) * float(params.get("damage_mult", 1.0))
+	var raw_damage := float(stats.get("atk", 0.0)) * float(params.get("damage_mult", 1.0)) * float(modifiers.damage)
 	var hp_damage := Damage.apply(target, raw_damage)
 	unit["skill_remaining"] = float(unit.skill_remaining) + maxf(0.0, float(active.get("cooldown", 0.0)))
 	_record(log, tick, elapsed, "skill", {
@@ -215,12 +220,21 @@ static func _record_death_if_needed(target: Dictionary, tick: int, elapsed: floa
 	_record(log, tick, elapsed, "death", {"actor": target.id})
 
 
-static func _judge_by_hp_sum(units_a: Array, units_b: Array) -> int:
-	var hp_a := _side_hp(units_a)
-	var hp_b := _side_hp(units_b)
-	if absf(hp_a - hp_b) <= EPSILON:
+static func _judge_by_remaining_hp_ratio(units_a: Array, units_b: Array) -> int:
+	var max_a := _side_max_hp(units_a)
+	var max_b := _side_max_hp(units_b)
+	var ratio_a := _side_hp(units_a) / max_a if max_a > 0.0 else 0.0
+	var ratio_b := _side_hp(units_b) / max_b if max_b > 0.0 else 0.0
+	if absf(ratio_a - ratio_b) <= EPSILON:
 		return -1
-	return 0 if hp_a > hp_b else 1
+	return 0 if ratio_a > ratio_b else 1
+
+
+static func _side_max_hp(units: Array) -> float:
+	var total := 0.0
+	for unit: Dictionary in units:
+		total += float(unit.max_hp)
+	return total
 
 
 static func _side_hp(units: Array) -> float:
@@ -237,8 +251,60 @@ static func _finish(winner: int, units_a: Array, units_b: Array, log: Array, tic
 		"winner": winner,
 		"hp_remaining": hp_remaining,
 		"log": log,
-		"replay_hash": "",
+		"replay_hash": _sha256_hex(canonical_json(log)),
 	}
+
+
+static func overtime_modifiers(elapsed: float) -> Dictionary:
+	var level := 0
+	if elapsed >= OVERTIME_START:
+		var overtime_elapsed := clampf(elapsed - OVERTIME_START, 0.0, OVERTIME_WINDOW)
+		level = mini(15, int(floor(overtime_elapsed + EPSILON)) + 1)
+	var damage := 1.0 if level == 0 else pow(1.08, float(level))
+	return {
+		"damage": damage,
+		"attack_speed": damage,
+		"healing": maxf(0.4, 1.0 - 0.1 * float(level)),
+		"cc_immune": elapsed >= OVERTIME_CC_IMMUNE_AT,
+	}
+
+
+static func canonical_json(value: Variant) -> String:
+	match typeof(value):
+		TYPE_NIL:
+			return "null"
+		TYPE_BOOL:
+			return "true" if value else "false"
+		TYPE_INT:
+			return str(value)
+		TYPE_FLOAT:
+			return "%.4f" % _round4(float(value))
+		TYPE_STRING, TYPE_STRING_NAME:
+			return JSON.stringify(str(value))
+		TYPE_ARRAY:
+			var parts := PackedStringArray()
+			for item: Variant in value:
+				parts.append(canonical_json(item))
+			return "[" + ",".join(parts) + "]"
+		TYPE_DICTIONARY:
+			var keys: Array = value.keys()
+			keys.sort()
+			var parts := PackedStringArray()
+			for key: Variant in keys:
+				parts.append(JSON.stringify(str(key)) + ":" + canonical_json(value[key]))
+			return "{" + ",".join(parts) + "}"
+		_:
+			push_error("canonical_json only supports JSON-compatible values")
+			return ""
+
+
+static func _sha256_hex(canonical: String) -> String:
+	var context := HashingContext.new()
+	if context.start(HashingContext.HASH_SHA256) != OK:
+		return ""
+	if context.update(canonical.to_utf8_buffer()) != OK:
+		return ""
+	return context.finish().hex_encode()
 
 
 static func _record(log: Array, tick: int, elapsed: float, event_type: String, fields: Dictionary = {}) -> void:
