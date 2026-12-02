@@ -65,7 +65,7 @@ static func _normalize_unit(raw: Dictionary, side: int, index: int) -> Dictionar
 	var stats: Dictionary = raw.get("stats", {}).duplicate(true)
 	var hp := maxf(0.0, float(stats.get("hp", 0.0)))
 	var max_hp := maxf(0.0, float(stats.get("max_hp", hp)))
-	var current_hp := maxf(0.0, float(raw.get("current_hp", hp)))
+	var current_hp := clampf(float(raw.get("current_hp", hp)), 0.0, max_hp)
 	var cell_data: Array = raw.get("cell", [0, 0])
 	var active: Dictionary = raw.get("skill_active", {}).duplicate(true)
 	var interval := maxf(0.05, float(stats.get("atk_interval", 1.0)))
@@ -125,22 +125,24 @@ static func _tick_attack(unit: Dictionary, enemies: Array, tick: int, elapsed: f
 	if float(unit.attack_remaining) > EPSILON:
 		return
 	var stats: Dictionary = unit.stats
-	var target: Variant = Targets.nearest_enemy(unit, enemies, float(stats.get("range", 1.0)))
-	if target == null:
-		unit["attack_remaining"] = 0.0
-		return
-	unit["attack_remaining"] = float(unit.attack_remaining) + maxf(0.05, float(stats.get("atk_interval", 1.0)))
-	if _roll_dodge(target, tick, elapsed, log, rng):
-		return
-	var raw_damage := float(stats.get("atk", 0.0)) * float(modifiers.damage)
-	var hp_damage := Damage.apply(target, raw_damage)
-	_record(log, tick, elapsed, "attack", {
-		"actor": unit.id,
-		"target": target.id,
-		"amount": _round4(hp_damage),
-	})
-	_apply_on_hit(unit, tick, elapsed, log)
-	_record_death_if_needed(target, tick, elapsed, log)
+	var interval := maxf(0.05, float(stats.get("atk_interval", 1.0)))
+	while float(unit.attack_remaining) <= EPSILON:
+		var target: Variant = Targets.nearest_enemy(unit, enemies, float(stats.get("range", 1.0)))
+		if target == null:
+			unit["attack_remaining"] = 0.0
+			return
+		unit["attack_remaining"] = float(unit.attack_remaining) + interval
+		if _roll_dodge(target, tick, elapsed, log, rng):
+			continue
+		var raw_damage := float(stats.get("atk", 0.0)) * float(modifiers.damage)
+		var hp_damage := Damage.apply(target, raw_damage)
+		_record(log, tick, elapsed, "attack", {
+			"actor": unit.id,
+			"target": target.id,
+			"amount": _round4(hp_damage),
+		})
+		_apply_on_hit(unit, tick, elapsed, log)
+		_record_death_if_needed(target, tick, elapsed, log)
 
 
 static func _roll_dodge(target: Dictionary, tick: int, elapsed: float, log: Array, rng: RandomNumberGenerator) -> bool:
