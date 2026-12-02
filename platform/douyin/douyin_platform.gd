@@ -7,9 +7,10 @@ func login() -> void:
 	# TODO: tt.login → 换取用户标识
 	login_finished.emit({ "nickname": "抖音用户", "id": "tt_placeholder", "placeholder": true })
 
-func submit_score(score: int, level: int, comp: Dictionary) -> void:
+func submit_score(score: Dictionary, replay: Dictionary) -> void:
+	# 签名对齐总纲契约（PlatformInterface.submit_score）；行为仍为占位，未接 ttsdk。
 	# TODO: 上报开放数据域 / 云开发排行榜
-	print("[Douyin] 占位提交成绩: score=%d level=%d" % [score, level])
+	print("[Douyin] 占位提交成绩: score=%d" % int(score.get("score", 0)))
 	score_submitted.emit(false)
 
 func get_leaderboard() -> void:

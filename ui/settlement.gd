@@ -9,7 +9,7 @@ extends Control
 func setup(score: int, result: Dictionary) -> void:
 	result_label.text = "旗开得胜" if result.get("win", false) else "再整旗鼓"
 	score_label.text = "得分: %d" % score
-	PlatformManager.impl.submit_score(score, 1, {})
+	PlatformManager.impl.submit_score({ "score": score, "level": 1 }, {})
 	PlatformManager.impl.score_submitted.connect(func(_ok): _refresh_best())
 	_refresh_best()
 	$Center/Panel/Margin/VBox/AgainButton.pressed.connect(func(): get_tree().reload_current_scene())
