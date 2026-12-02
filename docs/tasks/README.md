@@ -22,6 +22,7 @@
 | 任务 | 所有权文件 | 禁止触碰 |
 |---|---|---|
 | T1 战斗模拟 | core/combat/*.gd | ui/、core/game_loop/、balance.json 写 |
+| T1b 战斗效果接入（T1 后续，D6） | core/combat/*.gd | balance.json/synergies.json 写、ui/、game_loop/、entities/ |
 | T2 回合与经济 | core/game_loop/*.gd、core/entities/{unit_instance,board_model,bench_model}.gd、core/data/balance.json | core/combat/、synergies.json |
 | T3 羁绊五行 | core/entities/synergy_resolver.gd、core/data/synergies.json | balance.json 写（element_matrix 只读） |
 | T4 平台与导出 | platform/platform_interface.gd、platform/platform_manager.gd、platform/web/*、export_presets.cfg（新建）、export/README.md | platform/douyin/ 实现内容（签名对齐豁免见下方裁决注记）、project.godot |
@@ -31,13 +32,13 @@
 | T8 测试Harness | tests/*（新建）、tools/smoke_runner.*（新建） | 生产代码（只读调用） |
 
 > **2026-12-02 合并裁决注记**（详见 `docs/review/2026-12-02-裁决与合并记录.md`）：
-> ① T4 所有权表补 `platform_manager.gd`（原表遗漏，T4 任务书本就含选型）；② `ui/settlement.gd` 调用点签名对齐豁免（B1-1，契约优先），**T5 保持新调用形态** `submit_score({"score":…,"level":…}, replay)`；③ `platform/douyin/` 仅签名对齐豁免，实现内容仍禁改（注册门未过）；④ T1–T4/T6/T7 已合并 main，T5/T8 待开工；审核侧冒烟在 `tools/review_smoke.*`（T8 落地后可收编）。
+> ① T4 所有权表补 `platform_manager.gd`（原表遗漏，T4 任务书本就含选型）；② `ui/settlement.gd` 调用点签名对齐豁免（B1-1，契约优先），**T5 保持新调用形态** `submit_score({"score":…,"level":…}, replay)`；③ `platform/douyin/` 仅签名对齐豁免，实现内容仍禁改（注册门未过）；④ T1–T7 已合并 main（含 T5，PR #8），D2 收紧已执行；**T1b（战斗层羁绊/五行效果接入，D6 缺口）与 T8 待开工**，推荐 T1b→T8（可并行，所有权不相交）；审核侧冒烟在 `tools/review_smoke.*`（T8 落地后可收编）。
 
 ## 信号/接口契约（并行编译依据，改动需主会话批准）
 
 - `MatchController`：`round_started(round:int)`、`shop_refreshed(cards:Array)`、`battle_started(snapshot:Dictionary)`、`battle_finished(result:Dictionary)`、`match_finished(score:Dictionary)`
 - `CombatSimulator.simulate(snapshot:Dictionary, seed:int) -> Dictionary`：`{winner:int, hp_remaining:Array, log:Array, replay_hash:String}`；同 snapshot+seed 必同 hash。
-- `SynergyResolver.resolve(units:Array) -> Dictionary`：`{active:Array, element_mods:Dictionary}`。过渡兼容：传 `BoardModel` 返回旧 Array 形态（T2 `_resolve_synergies` 双形态适配）；**T5 迁移完成后收紧为单一契约形态并移除 deprecated 信号**（`round_advanced/gold_changed/score_settled`）。
+- `SynergyResolver.resolve(units:Array) -> Dictionary`：`{active:Array, element_mods:Dictionary}`。**D2 已收紧（2026-12-02，T5 合并后主会话执行）**：BoardModel 兼容分派与 deprecated 信号（`round_advanced/gold_changed/score_settled`）已移除，调用方一律传 `all_units()` 数组。
 - `PlatformInterface`：`login()`、`submit_score(score:Dictionary, replay:Dictionary)`、`fetch_leaderboard()`、`save_local(key,value)`、`load_local(key)`；core 层禁引用任何平台 SDK。
 - `AssetResolver.resolve(asset_id:String) -> Texture2D`（T7）：查清单编号→路径；缺失回退 `COM-SPR-001` 占位 + 阵营 tint。T5/T6 只经此 API 取图。
 

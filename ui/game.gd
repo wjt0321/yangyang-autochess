@@ -688,7 +688,8 @@ func _run_self_check() -> void:
 	_check(failures, contract_ok, "五条契约信号齐备")
 	var deprecated_consumers := 0
 	for sig in ["round_advanced", "gold_changed", "score_settled"]:
-		deprecated_consumers += controller.get_signal_connection_list(sig).size()
+		if controller.has_signal(sig):  # D2 收紧后信号已不存在，has_signal 守卫避免报错
+			deprecated_consumers += controller.get_signal_connection_list(sig).size()
 	_check(failures, deprecated_consumers == 0, "UI 未连接 deprecated 信号（%d 个连接）" % deprecated_consumers)
 
 	if failures.is_empty():

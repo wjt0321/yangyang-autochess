@@ -103,14 +103,15 @@ func _g3_loop_contract(a: Dictionary) -> void:
 	_check("G3", int(fin.get("total", -1)) == a["total"], "终局总分 = 逐回合累计")
 	_check("G3", a["fsm"] == MatchStateMachine.State.FINISHED, "状态机终态 FINISHED")
 
-# --- G4 羁绊双形态 ---
+# --- G4 羁绊（D2 收紧后最终形态） ---
 func _g4_synergy() -> void:
 	var mc := MatchController.new()
 	mc.start_match(7)
-	var legacy = SynergyResolver.resolve(mc.board, DataRegistry.synergies)
-	_check("G4", legacy is Array, "BoardModel 旧调用点 → Array 兼容形态")
+	var contract := SynergyResolver.resolve(mc.board.all_units(), DataRegistry.synergies)
+	_check("G4", contract.has("active") and contract.has("element_mods"), "契约入口 resolve(units) → {active, element_mods}")
 	var snap := SynergyResolver.resolve_snapshot(mc.board.all_units(), DataRegistry.synergies, DataRegistry.balance)
-	_check("G4", snap is Dictionary and snap.has("active") and snap.has("element_mods"), "契约入口 → {active, element_mods}")
+	_check("G4", snap.has("active") and snap.has("element_mods"), "resolve_snapshot 同形态")
+	_check("G4", not mc.has_signal("round_advanced") and not mc.has_signal("gold_changed") and not mc.has_signal("score_settled"), "deprecated 信号已移除（D2）")
 
 # --- G5 存档 ---
 func _g5_save() -> void:

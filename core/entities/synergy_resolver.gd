@@ -27,15 +27,9 @@ const BALANCE_PATH := "res://core/data/balance.json"
 
 ## 契约入口：units 传上场棋子数组（UnitInstance 数组或原始角色字典数组皆可）。
 ## 返回 { "active": Array, "element_mods": Dictionary }。
-## 过渡兼容：若传入 BoardModel（旧调用点），返回 active 列表（Array[Dictionary]）。
-static func resolve(units: Variant = [], synergy_table: Dictionary = {}) -> Variant:
-	if units is BoardModel:
-		var board: BoardModel = units
-		return resolve_active(board.all_units(), synergy_table)
-	var list: Array = []
-	if units is Array:
-		list = units
-	return resolve_snapshot(list, synergy_table)
+## D2 收紧（2026-12-02）：BoardModel 兼容分派已移除，调用方一律传 all_units() 数组。
+static func resolve(units: Array = [], synergy_table: Dictionary = {}) -> Dictionary:
+	return resolve_snapshot(units, synergy_table)
 
 ## 强类型主实现：{ "active": Array, "element_mods": Dictionary }。
 static func resolve_snapshot(units: Array, synergy_table: Dictionary = {}, balance_table: Dictionary = {}) -> Dictionary:

@@ -12,10 +12,7 @@ signal shop_refreshed(cards: Array)
 signal battle_started(snapshot: Dictionary)
 signal battle_finished(result: Dictionary)
 signal match_finished(score: Dictionary)
-# --- 兼容旧占位 UI（ui/game.gd 归 T5 所有，迁移到契约信号后移除） ---
-signal round_advanced(round_num: int)
-signal gold_changed(gold: int)
-signal score_settled(score: int)
+# D2 收紧（2026-12-02，T5 迁移完成后主会话执行）：deprecated 信号 round_advanced/gold_changed/score_settled 已移除。
 
 var fsm := MatchStateMachine.new()
 var board: BoardModel
@@ -77,9 +74,6 @@ func start_match(seed_value: int = -1) -> void:
 	last_battle_won = false
 	refresh_shop(true)
 	round_started.emit(round_num)
-	# 兼容旧 UI 初始化刷新
-	round_advanced.emit(round_num)
-	gold_changed.emit(gold)
 
 func total_rounds() -> int:
 	return int(DataRegistry.balance.get("match_structure", {}).get("total_rounds", 10))
@@ -102,7 +96,6 @@ func back_to_shop() -> bool:
 
 func _add_gold(delta: int) -> void:
 	gold += delta
-	gold_changed.emit(gold)
 
 # --- 商店与经济 ---
 
@@ -263,15 +256,11 @@ func _simulate(snapshot: Dictionary, battle_seed: int) -> Dictionary:
 		return sim.simulate(snapshot, battle_seed)
 	return {"winner": 1, "hp_remaining": [], "log": [], "replay_hash": "", "placeholder": true}
 
-## 兼容当前签名 resolve(board, table)->Array 与总纲目标签名 resolve(units)->{active, element_mods}。
+## 总纲契约单一形态（D2 收紧）：resolve_snapshot(units) -> {active, element_mods}。
 func _resolve_synergies() -> void:
-	var resolved = SynergyResolver.resolve(board, DataRegistry.synergies)
-	if resolved is Dictionary:
-		active_synergies.assign(resolved.get("active", []))
-		element_mods = resolved.get("element_mods", {})
-	else:
-		active_synergies.assign(resolved)
-		element_mods = {}
+	var resolved := SynergyResolver.resolve_snapshot(board.all_units(), DataRegistry.synergies, DataRegistry.balance)
+	active_synergies.assign(resolved.get("active", []))
+	element_mods = resolved.get("element_mods", {})
 
 func _build_enemy_board() -> void:
 	var b: Dictionary = DataRegistry.balance.get("board", {})
@@ -298,6 +287,8 @@ func _make_snapshot() -> Dictionary:
 		"units_b": units_b,
 		"synergies": active_synergies.duplicate(true),
 		"element_mods": element_mods.duplicate(true),
+		# T1b 战斗层效果接入用：羁绊 tag（中文阵营名）→ 五行元素映射（主会话预置，D6）
+		"camp_elements": DataRegistry.synergies.get("element_synergy", {}).get("camp_elements", {}),
 	}
 
 func _settle(result: Dictionary) -> void:
@@ -312,7 +303,6 @@ func _settle(result: Dictionary) -> void:
 	)
 	round_scores.append(last_score)
 	total_score += int(last_score.get("total", 0))
-	score_settled.emit(int(last_score.get("total", 0)))  # 兼容旧 UI 每场弹结算
 
 func next_round() -> void:
 	if fsm.current != MatchStateMachine.State.SETTLE:
@@ -341,11 +331,9 @@ func next_round() -> void:
 	if interest_enabled:
 		# 金币上限 30 仅在利息开启时生效（R02 §5.5）
 		gold = mini(gold, int(eco.get("interest_optional", {}).get("gold_cap", 30)))
-		gold_changed.emit(gold)
 	round_num += 1
 	board.set_max_units(unit_cap_for_round(round_num))
 	fsm.transition(MatchStateMachine.State.SHOP)
 	if not shop_locked:
 		refresh_shop(true)
 	round_started.emit(round_num)
-	round_advanced.emit(round_num)
