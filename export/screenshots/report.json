@@ -1,0 +1,99 @@
+{
+ "viewport": [
+  360,
+  640
+ ],
+ "canvas": {
+  "w": 360,
+  "h": 640,
+  "cw": 360,
+  "ch": 640,
+  "win": [
+   360,
+   640
+  ]
+ },
+ "steps": [
+  {
+   "shot": "01_menu.png",
+   "note": "主菜单（中文渲染检查）",
+   "stats": {
+    "ok": true,
+    "mean": 17.76,
+    "stddev": 19.82,
+    "bright_ratio": 0.01127
+   }
+  },
+  {
+   "shot": "02_shop.png",
+   "note": "对局界面 · 商店",
+   "stats": {
+    "ok": true,
+    "mean": 21.0,
+    "stddev": 20.61,
+    "bright_ratio": 0.01239
+   }
+  },
+  {
+   "shot": "03_bought.png",
+   "note": "购棋后 · 板凳出现单位",
+   "stats": {
+    "ok": true,
+    "mean": 20.31,
+    "stddev": 19.96,
+    "bright_ratio": 0.01114
+   }
+  },
+  {
+   "shot": "04_placed.png",
+   "note": "布阵完成",
+   "stats": {
+    "ok": true,
+    "mean": 20.37,
+    "stddev": 20.14,
+    "bright_ratio": 0.01156
+   }
+  },
+  {
+   "shot": "05_prep.png",
+   "note": "准备阶段（按钮变「开战」）",
+   "stats": {
+    "ok": true,
+    "mean": 20.84,
+    "stddev": 21.91,
+    "bright_ratio": 0.01369
+   }
+  },
+  {
+   "shot": "06_settlement.png",
+   "note": "回合结算",
+   "stats": {
+    "ok": true,
+    "mean": 20.7,
+    "stddev": 23.23,
+    "bright_ratio": 0.0143
+   }
+  },
+  {
+   "shot": "07_next_round.png",
+   "note": "回到对局（下一回合）",
+   "stats": {
+    "ok": true,
+    "mean": 21.37,
+    "stddev": 21.41,
+    "bright_ratio": 0.01404
+   }
+  }
+ ],
+ "page_errors": [],
+ "console_errors": [
+  "console.error: WARNING: [AssetResolver] 资产缺失，回退占位 COM-SPR-001: YZ-QL-ARC-001/A3/card01",
+  "console.error:    at: push_warning (core/variant/variant_utility.cpp:1034)",
+  "console.error: WARNING: [AssetResolver] 资产缺失，回退占位 COM-SPR-001: YZ-QH-ARC-002/A3/card01",
+  "console.error:    at: push_warning (core/variant/variant_utility.cpp:1034)",
+  "console.error: WARNING: [AssetResolver] 资产缺失，回退占位 COM-SPR-001: YZ-QL-CHG-001/A3/card01",
+  "console.error:    at: push_warning (core/variant/variant_utility.cpp:1034)",
+  "console.error: WARNING: [AssetResolver] 资产缺失，回退占位 COM-SPR-001: YZ-QL-ARC-001/A4/sheet01",
+  "console.error:    at: push_warning (core/variant/variant_utility.cpp:1034)"
+ ]
+}
