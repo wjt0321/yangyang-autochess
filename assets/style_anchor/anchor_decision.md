@@ -1,5 +1,13 @@
 # 风格锚决策记录
 
+## 2026-12-02 暂定资产决策（主人第五次确认·暂定）
+
+- **暂定主锚 = mmx 修正轮 青角羊 seed 5005**（ANCH-001，mmx2_ql_5005.png）："非常符合我的猜想"；跨角色风格亦 mmx 更出色。副锚 ANCH-002 = mmx2 4004（原生像素）。
+- **暂定 mmx 完成资产创作**；本地 ComfyUI 暂做后备。主人顾虑：动态帧等巨量图片产出 API 额度撑不住 → 清单 §5 分配：A5 巨量帧（≈600 帧起）ComfyUI 本地批量为主、mmx 出关键帧/风格参考；事后动态帧可能仍需 mmx 参与（关键帧层面）。
+- **GDD 归档**：`docs/archive/羊羊自走棋_GDD_v0.2.md` 冻结；活决策以本文件 / `assets/ASSET_INVENTORY.md` / `docs/tasks/` 为准。
+- **公开仓库**：github.com/wjt0321/yangyang-autochess（main）；MVP 拆分任务 T1–T8 见 docs/tasks/，编码模型开分支实施、主会话审核合并。
+- 资产活清单 v0.1 已建（MVP 后冻结终版）。
+
 ## 2026-12-02 暂定主锚 = 候选 04（seed 4004）
 
 - 主人暂定候选 04（ComfyUI Qwen-Image 2.1 Turbo，candidates_v2/anchor_v2_04.png）。
