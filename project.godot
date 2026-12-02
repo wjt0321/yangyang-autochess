@@ -30,8 +30,19 @@ window/stretch/mode="canvas_items"
 window/stretch/aspect="keep"
 window/handheld/orientation=1
 
+[gui]
+
+; 默认中文字体：Noto Sans SC 子集（OFL 1.1，assets/fonts/LICENSE）。
+; Web 导出无系统字体回退，不设则中文全变豆腐块；子集化脚本 tools/export_verify.py subset。
+theme/custom_font="res://assets/fonts/NotoSansSC-Subset.ttf"
+
 [rendering]
 
 textures/canvas_textures/default_texture_filter=0
 renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
+; 移动端 VRAM 纹理格式走 ETC2/ASTC：export_presets.cfg 的 vram_texture_compression/for_mobile=true
+; 以本项为前提，缺它 Godot 4.5.1 会直接拒导出且**不打印错误文本**
+; （EditorExportPlatformWeb::has_valid_project_configuration）。
+; 当前全部纹理为无损导入（compress/mode=0），本项不改变任何既有 .import 内容。
+textures/vram_compression/import_etc2_astc=true
