@@ -7,6 +7,9 @@ anchor_review/
 # 导出构建产物（预设与 README 保留跟踪）
 export/builds/
 
+# 浏览器冒烟截图证据（临时产物；PR 证据走 t9-evidence 类临时分支，T9 裁决④）
+export/screenshots/
+
 # OS  junk
 Thumbs.db
 desktop.ini
