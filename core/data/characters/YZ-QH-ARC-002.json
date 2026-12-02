@@ -59,9 +59,9 @@
     }
   },
   "assets": {
-    "codex_portrait": "YZ-QH-ARC-002",
-    "shop_card": "YZ-QH-ARC-002",
-    "sprite_sheet": "common_placeholder_sheep",
+    "codex_portrait": "YZ-QH-ARC-002/A2/portrait01",
+    "shop_card": "YZ-QH-ARC-002/A3/card01",
+    "sprite_sheet": "YZ-QH-ARC-002/A4/sheet01",
     "fx": [
       "common_hit"
     ],

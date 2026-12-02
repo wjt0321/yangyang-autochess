@@ -59,9 +59,9 @@
     }
   },
   "assets": {
-    "codex_portrait": "YZ-XW-GRD-001",
-    "shop_card": "YZ-XW-GRD-001",
-    "sprite_sheet": "common_placeholder_sheep",
+    "codex_portrait": "YZ-XW-GRD-001/A2/portrait01",
+    "shop_card": "YZ-XW-GRD-001/A3/card01",
+    "sprite_sheet": "YZ-XW-GRD-001/A4/sheet01",
     "fx": [
       "common_hit",
       "common_shield"
