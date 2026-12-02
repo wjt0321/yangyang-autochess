@@ -44,12 +44,12 @@ func _on_selected(index: int) -> void:
 
 	var shot := _portrait_for(c)
 	portrait.texture = shot.get("texture", null)
-	if bool(shot.get("tint", false)):
-		portrait.modulate = _camp_color(c)
-	elif unlocked:
-		portrait.modulate = Color.WHITE
+	var tint: Color = shot.get("tint", Color.WHITE)
+	if unlocked:
+		portrait.modulate = tint
 	else:
-		portrait.modulate = Color(0.55, 0.6, 0.65, 0.85)
+		# 未收录：灰显（保留阵营色相）
+		portrait.modulate = Color(tint.r * 0.55, tint.g * 0.6, tint.b * 0.65, 0.85)
 
 	status_label.text = "收集：%s ｜ 最高星级：%d ｜ 最佳分数：%d" % [
 		"已收录" if unlocked else "未收录",
@@ -74,34 +74,58 @@ func _on_selected(index: int) -> void:
 
 # --- 立绘：优先 AssetResolver（T7），缺失回退通用占位 + 阵营 tint ---
 
-## 返回 { "texture": Texture2D, "tint": bool }。
+## 返回 { "texture": Texture2D, "tint": Color }。
 func _portrait_for(c: Dictionary) -> Dictionary:
 	var assets: Dictionary = c.get("assets", {})
 	var asset_id := str(assets.get("codex_portrait", c.get("id", "")))
-	var tex := _resolve_asset(asset_id)
-	if tex != null:
-		return { "texture": tex, "tint": false }
+	var script := _resolver_script()
+	if script != null:
+		# T7 契约：resolve_entry(asset_id) -> { texture, tint, fallback, source }（带 tint 更好）
+		var entry := _call_entry(script, asset_id)
+		if not entry.is_empty():
+			return { "texture": entry.get("texture", null), "tint": entry.get("tint", Color.WHITE) }
+		var tex := _call_resolve(script, asset_id)
+		if tex != null:
+			return { "texture": tex, "tint": Color.WHITE }
+	# 回退：通用占位羊 + 阵营 tint
 	var ph := _placeholder_texture()
 	if ph == null:
-		return { "texture": null, "tint": false }
-	return { "texture": ph, "tint": true }
+		return { "texture": null, "tint": Color.WHITE }
+	return { "texture": ph, "tint": _camp_color(c) }
+
+## 走 T7 的 AssetResolver.resolve_entry(asset_id)；T7 未合入或无此方法时返回空字典。
+func _call_entry(script: Script, asset_id: String) -> Dictionary:
+	if not _has_method(script, "resolve_entry"):
+		return {}
+	if _is_static(script, "resolve_entry"):
+		return script.call("resolve_entry", asset_id) as Dictionary
+	var inst = script.new()
+	if inst != null and inst.has_method("resolve_entry"):
+		return inst.call("resolve_entry", asset_id) as Dictionary
+	return {}
 
 ## 走 T7 的 AssetResolver.resolve(asset_id)；T7 未合入时返回 null（静默回退占位）。
-func _resolve_asset(asset_id: String) -> Texture2D:
-	var script := _resolver_script()
-	if script == null:
+func _call_resolve(script: Script, asset_id: String) -> Texture2D:
+	if not _has_method(script, "resolve"):
 		return null
-	var is_static := false
-	for m in script.get_script_method_list():
-		if str(m.get("name", "")) == "resolve":
-			is_static = (int(m.get("flags", 0)) & METHOD_FLAG_STATIC) != 0
-			break
-	if is_static:
+	if _is_static(script, "resolve"):
 		return script.call("resolve", asset_id) as Texture2D
 	var inst = script.new()
 	if inst != null and inst.has_method("resolve"):
 		return inst.call("resolve", asset_id) as Texture2D
 	return null
+
+func _has_method(script: Script, method_name: String) -> bool:
+	for m in script.get_script_method_list():
+		if str(m.get("name", "")) == method_name:
+			return true
+	return false
+
+func _is_static(script: Script, method_name: String) -> bool:
+	for m in script.get_script_method_list():
+		if str(m.get("name", "")) == method_name:
+			return (int(m.get("flags", 0)) & METHOD_FLAG_STATIC) != 0
+	return false
 
 func _resolver_script() -> Script:
 	if _resolver_checked:
