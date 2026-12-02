@@ -1,132 +1,737 @@
 extends Control
-## 对局主界面（占位框架）：HUD / 棋盘 / 板凳 / 商店 / 操作。
-## 交互占位已可走通：购棋 → 点选板凳 → 点格布阵 → 开战 → 结算。
-## 正式拖拽、合成演出、羁绊点亮动效在 M1 接入（GDD 9.1）。
+## 对局主界面（战斗 UI 闭环）：商店购棋 → 板凳 → 棋盘布阵 → 开战 → 回合结算 → 下一回合。
+##
+## 契约消费（docs/tasks/README.md §信号/接口契约，逐字对齐）：
+##   MatchController.round_started(round: int)
+##   MatchController.shop_refreshed(cards: Array)
+##   MatchController.battle_started(snapshot: Dictionary)
+##   MatchController.battle_finished(result: Dictionary)
+##   MatchController.match_finished(score: Dictionary)
+##
+## 状态读取：金币 / 回合 / 上场数 / 阵容 / 羁绊 一律取自 MatchController 公开字段；
+## 已废弃的 round_advanced / gold_changed / score_settled 一律**不连接**，
+## 主会话 D2 收紧移除后本文件仍可正常运行。
+##
+## 交互（触屏优先，长按 0.45s，鼠标同效）：
+##   点板凳羊 = 选中 → 点棋盘格 = 布阵；长按棋盘格 = 撤回上阵；长按板凳羊 = 取消选中。
+##   选中后点「卖出」= 出售（返还金币）。
+##
+## 取图纪律（GDD 7.4 / A2-1）：只经 AssetResolver.resolve(id) + modulate = tint_for(id)，
+## 禁直连资源路径；正式资产缺失时自动回退占位 + 阵营 tint。
 
 const ShopCardScene := preload("res://ui/shop_card.tscn")
 const SettlementScene := preload("res://ui/settlement.tscn")
 
+# --- 玄学赛博暗场色板（GDD 6.2）---
+const COLOR_BG := Color("#0A0A12")
+const COLOR_PANEL := Color("#141B2E")
+const COLOR_GRID := Color("#1E3A4A")
+const COLOR_ACCENT := Color("#00E08A")
+const COLOR_TEXT := Color("#D6E8FF")
+const COLOR_DIM := Color("#7FA89E")
+const COLOR_PIP_OFF := Color("#2A3440")
+
+const LONG_PRESS_SEC := 0.45
+const SMOKE_ARG := "--t5-smoke"
+
 var controller: MatchController
 var selected_bench_index: int = -1
-var cell_buttons: Dictionary = {}
-var last_result: Dictionary = {}
+var selected_cell: Vector2i = Vector2i(-1, -1)
+var cell_buttons: Dictionary = {}      # Vector2i -> Button
+var bench_buttons: Array[Button] = []
+var last_result: Dictionary = {}       # 最近一次 battle_finished.result
+var last_snapshot: Dictionary = {}     # 最近一次 battle_started.snapshot
+var settlement: Control = null
+var _signal_counts: Dictionary = {"round_started": 0, "shop_refreshed": 0, "battle_started": 0, "battle_finished": 0, "match_finished": 0}
+var _flash_timer: Timer = null
 
 @onready var gold_label: Label = $Margin/VBox/HUD/GoldLabel
 @onready var round_label: Label = $Margin/VBox/HUD/RoundLabel
-@onready var synergy_label: Label = $Margin/VBox/HUD/SynergyLabel
+@onready var limit_label: Label = $Margin/VBox/HUD/LimitLabel
+@onready var synergy_label: Label = $Margin/VBox/SynergyLabel
 @onready var board_grid: GridContainer = $Margin/VBox/BoardGrid
 @onready var bench_row: HBoxContainer = $Margin/VBox/BenchRow
 @onready var shop_row: HBoxContainer = $Margin/VBox/ShopRow
+@onready var hint_label: Label = $Margin/VBox/HintLabel
+@onready var footer_label: Label = $Margin/VBox/FooterLabel
+@onready var refresh_button: Button = $Margin/VBox/Controls/RefreshButton
 @onready var lock_button: Button = $Margin/VBox/Controls/LockButton
+@onready var sell_button: Button = $Margin/VBox/Controls/SellButton
+@onready var battle_button: Button = $Margin/VBox/Controls/BattleButton
+
 
 func _ready() -> void:
 	controller = MatchController.new()
-	controller.gold_changed.connect(func(_g): _refresh_hud())
-	controller.round_advanced.connect(func(_r): _refresh_all())
-	controller.shop_refreshed.connect(func(_o): _refresh_shop())
-	controller.battle_finished.connect(func(r): last_result = r)
-	controller.score_settled.connect(_show_settlement)
-	$Margin/VBox/Controls/RefreshButton.pressed.connect(func(): controller.refresh_shop())
-	lock_button.pressed.connect(_on_lock_pressed)
-	$Margin/VBox/Controls/BattleButton.pressed.connect(func(): controller.start_battle())
+	_connect_contract_signals()
 	_build_board()
+	_build_bench()
+	_connect_controls()
+	if SMOKE_ARG in OS.get_cmdline_user_args():
+		_run_self_check()
+		return
 	controller.start_match()
 	_refresh_all()
+
+
+# --- 契约信号接线（只用总纲契约信号；deprecated 信号一律不接）---
+
+func _connect_contract_signals() -> void:
+	controller.round_started.connect(_on_round_started)
+	controller.shop_refreshed.connect(_on_shop_refreshed)
+	controller.battle_started.connect(_on_battle_started)
+	controller.battle_finished.connect(_on_battle_finished)
+	controller.match_finished.connect(_on_match_finished)
+
+
+func _on_round_started(_round: int) -> void:
+	_signal_counts["round_started"] += 1
+	_refresh_all()
+
+
+func _on_shop_refreshed(cards: Array) -> void:
+	_signal_counts["shop_refreshed"] += 1
+	_rebuild_shop(cards)
+	_refresh_hud()
+
+
+func _on_battle_started(snapshot: Dictionary) -> void:
+	_signal_counts["battle_started"] += 1
+	last_snapshot = snapshot
+	_update_footer()
+
+
+## 底栏：上一轮对手阵容（取自 battle_started.snapshot.units_b），顺带填掉底部留白。
+func _update_footer() -> void:
+	var units_b: Array = last_snapshot.get("units_b", [])
+	if units_b.is_empty():
+		footer_label.text = ""
+		return
+	var counts: Dictionary = {}
+	for u in units_b:
+		var key := str(u.get("name", "?"))
+		counts[key] = int(counts.get(key, 0)) + 1
+	var parts: Array[String] = []
+	for key in counts.keys():
+		parts.append("%s×%d" % [str(key), int(counts[key])])
+	footer_label.text = "上轮对手：" + "、".join(parts)
+
+
+func _on_battle_finished(result: Dictionary) -> void:
+	_signal_counts["battle_finished"] += 1
+	last_result = result
+	# battle_finished 在 MatchController._settle 之前发出，此刻 controller.last_score
+	# 还是上一回合的分解；延到本帧末再读，才能拿到本回合分解（不依赖已废弃的 score_settled）。
+	call_deferred("_present_round_settlement", result)
+
+
+func _on_match_finished(score: Dictionary) -> void:
+	_signal_counts["match_finished"] += 1
+	call_deferred("_present_final_summary", score)
+
+
+# --- 界面构建 ---
+
+func _connect_controls() -> void:
+	refresh_button.pressed.connect(_on_refresh_pressed)
+	lock_button.pressed.connect(_on_lock_pressed)
+	sell_button.pressed.connect(_on_sell_pressed)
+	battle_button.pressed.connect(_on_battle_pressed)
+
 
 func _build_board() -> void:
 	for y in controller.board.rows:
 		for x in controller.board.cols:
 			var cell := Vector2i(x, y)
-			var btn := Button.new()
-			btn.custom_minimum_size = Vector2(64, 64)
-			btn.text = "空"
-			btn.pressed.connect(_on_cell_pressed.bind(cell))
+			var btn := _make_cell_slot()
+			btn.set_meta("kind", "cell")
+			btn.set_meta("cell", cell)
 			board_grid.add_child(btn)
 			cell_buttons[cell] = btn
+			_attach_press(btn)
+
+
+func _build_bench() -> void:
+	for i in controller.bench.slots:
+		var btn := _make_bench_slot()
+		btn.set_meta("kind", "bench")
+		btn.set_meta("bench_index", i)
+		bench_row.add_child(btn)
+		bench_buttons.append(btn)
+		_attach_press(btn)
+
+
+## 棋盘格（64×64）：卡面/精灵图 + 名称 + 星级槽，全部为引擎叠加层。
+func _make_cell_slot() -> Button:
+	var btn := Button.new()
+	btn.custom_minimum_size = Vector2(64, 64)
+	btn.focus_mode = Control.FOCUS_NONE
+	_apply_slot_styles(btn, false)
+	btn.add_child(_make_art(Rect2(8, 2, 48, 34)))
+	btn.add_child(_make_name_label(Rect2(0, 37, 64, 14), 9))
+	btn.add_child(_make_stars(Rect2(23, 53, 17, 5)))
+	return btn
+
+
+## 板凳位（48×48）。
+func _make_bench_slot() -> Button:
+	var btn := Button.new()
+	btn.custom_minimum_size = Vector2(48, 48)
+	btn.focus_mode = Control.FOCUS_NONE
+	_apply_slot_styles(btn, false)
+	btn.add_child(_make_art(Rect2(6, 1, 36, 26)))
+	btn.add_child(_make_name_label(Rect2(0, 28, 48, 12), 8))
+	btn.add_child(_make_stars(Rect2(15, 41, 17, 5)))
+	return btn
+
+
+func _make_art(rect: Rect2) -> TextureRect:
+	var art := TextureRect.new()
+	art.name = "Art"
+	art.position = rect.position
+	art.size = rect.size
+	art.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	return art
+
+
+func _make_name_label(rect: Rect2, font_size: int) -> Label:
+	var lbl := Label.new()
+	lbl.name = "Name"
+	lbl.position = rect.position
+	lbl.size = rect.size
+	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	lbl.clip_text = true
+	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	var settings := LabelSettings.new()
+	settings.font_size = font_size
+	settings.font_color = COLOR_TEXT
+	lbl.label_settings = settings
+	return lbl
+
+
+## 星级槽（3 格叠加层；亮格数 = 当前星级）。
+func _make_stars(rect: Rect2) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.name = "Stars"
+	row.position = rect.position
+	row.size = rect.size
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_theme_constant_override("separation", 1)
+	for i in 3:
+		var pip := ColorRect.new()
+		pip.name = "Pip%d" % i
+		pip.custom_minimum_size = Vector2(5, 5)
+		pip.color = COLOR_PIP_OFF
+		pip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_child(pip)
+	return row
+
+
+func _apply_slot_styles(btn: Button, selected: bool) -> void:
+	var normal := StyleBoxFlat.new()
+	normal.bg_color = COLOR_PANEL if not selected else Color("#1E1430")
+	normal.border_width_left = 1
+	normal.border_width_top = 1
+	normal.border_width_right = 1
+	normal.border_width_bottom = 1
+	normal.border_color = COLOR_ACCENT if selected else COLOR_GRID
+	normal.corner_radius_top_left = 4
+	normal.corner_radius_top_right = 4
+	normal.corner_radius_bottom_right = 4
+	normal.corner_radius_bottom_left = 4
+	btn.add_theme_stylebox_override("normal", normal)
+	btn.add_theme_stylebox_override("hover", normal)
+	btn.add_theme_stylebox_override("pressed", normal)
+	btn.add_theme_stylebox_override("focus", normal)
+
+
+# --- 刷新 ---
 
 func _refresh_all() -> void:
 	_refresh_hud()
 	_refresh_board()
 	_refresh_bench()
-	_refresh_shop()
+
 
 func _refresh_hud() -> void:
-	gold_label.text = "金币: %d" % controller.gold
-	round_label.text = "回合: %d" % controller.round_num
-	var active := SynergyResolver.resolve(controller.board, DataRegistry.synergies)
-	if active.is_empty():
-		synergy_label.text = "羁绊: 无"
-	else:
-		var names: Array[String] = []
-		for s in active:
-			names.append("%s(%d)" % [str(s.get("name", "")), int(s.get("tier", 0))])
-		synergy_label.text = "羁绊: " + " ".join(names)
+	gold_label.text = "金币 %d" % controller.gold
+	round_label.text = "回合 %d/%d" % [controller.round_num, controller.total_rounds()]
+	limit_label.text = "上场 %d/%d" % [controller.board.unit_count(), controller.board.max_units]
+	_refresh_synergy_label()
+	_refresh_controls()
+	# 选中态可能因购买/合成而失效
+	if selected_bench_index >= controller.bench.units.size():
+		selected_bench_index = -1
+
+
+## 羁绊展示走总纲契约形态 SynergyResolver.resolve(units) -> {active, element_mods}。
+## 只传上场棋子数组（板凳不计入），不依赖已废弃的 BoardModel 兼容形态。
+func _refresh_synergy_label() -> void:
+	var resolved: Variant = SynergyResolver.resolve(controller.board.all_units())
+	var active: Array = []
+	if resolved is Dictionary:
+		active = resolved.get("active", [])
+	var names: Array[String] = []
+	for s in active:
+		names.append("%s×%d" % [str(s.get("name", "")), int(s.get("count", 0))])
+	synergy_label.text = "羁绊 " + ("、".join(names) if names.size() > 0 else "无")
+
+
+func _refresh_controls() -> void:
+	var preparing: bool = controller.fsm.current == MatchStateMachine.State.SHOP \
+		or controller.fsm.current == MatchStateMachine.State.PREP
+	var refresh_cost := int(DataRegistry.balance.get("economy", {}).get("refresh_cost", 2))
+	refresh_button.disabled = not preparing or controller.gold < refresh_cost
+	lock_button.disabled = not preparing
+	lock_button.text = "已锁店" if controller.shop_locked else "锁店"
+	sell_button.disabled = selected_bench_index < 0 and selected_cell.x < 0
+	battle_button.disabled = not preparing
+	battle_button.text = "开战" if controller.fsm.current == MatchStateMachine.State.PREP else "布阵"
 
 func _refresh_board() -> void:
 	for cell in cell_buttons:
 		var btn: Button = cell_buttons[cell]
-		var u := controller.board.get_unit(cell)
-		btn.text = ("%s\n%s★" % [str(u.data.get("name", "")), u.star]) if u != null else "空"
+		var unit: UnitInstance = controller.board.get_unit(cell)
+		var art: TextureRect = btn.get_node("Art")
+		var name_lbl: Label = btn.get_node("Name")
+		var stars: HBoxContainer = btn.get_node("Stars")
+		if unit == null:
+			art.texture = null
+			art.visible = false
+			name_lbl.text = ""
+			_set_pips(stars, 0, COLOR_PIP_OFF)
+		else:
+			art.visible = true
+			var asset_id := _sprite_asset_id(unit)
+			art.texture = AssetResolver.resolve(asset_id)
+			art.modulate = AssetResolver.tint_for(asset_id)
+			name_lbl.text = str(unit.data.get("name", ""))
+			_set_pips(stars, unit.star, AssetResolver.tint_for(asset_id))
+		_apply_slot_styles(btn, selected_cell == cell)
+
 
 func _refresh_bench() -> void:
-	for child in bench_row.get_children():
-		child.queue_free()
-	for i in controller.bench.units.size():
-		var u: UnitInstance = controller.bench.units[i]
-		var btn := Button.new()
-		btn.custom_minimum_size = Vector2(48, 48)
-		btn.text = "%s\n%d★" % [str(u.data.get("name", "")), u.star]
-		btn.modulate = Color(1.2, 1.2, 0.8) if i == selected_bench_index else Color.WHITE
-		btn.pressed.connect(_on_bench_pressed.bind(i))
-		bench_row.add_child(btn)
+	for i in bench_buttons.size():
+		var btn: Button = bench_buttons[i]
+		var art: TextureRect = btn.get_node("Art")
+		var name_lbl: Label = btn.get_node("Name")
+		var stars: HBoxContainer = btn.get_node("Stars")
+		if i < controller.bench.units.size():
+			var unit: UnitInstance = controller.bench.units[i]
+			art.visible = true
+			var asset_id := _sprite_asset_id(unit)
+			art.texture = AssetResolver.resolve(asset_id)
+			art.modulate = AssetResolver.tint_for(asset_id)
+			name_lbl.text = str(unit.data.get("name", ""))
+			_set_pips(stars, unit.star, AssetResolver.tint_for(asset_id))
+		else:
+			art.texture = null
+			art.visible = false
+			name_lbl.text = ""
+			_set_pips(stars, 0, COLOR_PIP_OFF)
+		_apply_slot_styles(btn, selected_bench_index == i)
 
-func _refresh_shop() -> void:
+
+func _set_pips(stars: HBoxContainer, count: int, tint: Color) -> void:
+	var idx := 0
+	for pip in stars.get_children():
+		var cr := pip as ColorRect
+		if cr == null:
+			continue
+		cr.color = tint if idx < count else COLOR_PIP_OFF
+		idx += 1
+
+
+func _rebuild_shop(cards: Array) -> void:
 	for child in shop_row.get_children():
+		shop_row.remove_child(child)
 		child.queue_free()
-	for offer in controller.shop_offers:
+	for i in cards.size():
 		var card := ShopCardScene.instantiate()
 		shop_row.add_child(card)
-		card.setup(offer)
+		card.setup(cards[i], i)
 		card.card_clicked.connect(_on_card_clicked)
 
-func _on_card_clicked(data: Dictionary) -> void:
-	var idx := controller.shop_offers.find(data)
-	if idx >= 0:
-		controller.buy_offer(idx)
-		_refresh_bench()
 
-func _on_bench_pressed(index: int) -> void:
-	selected_bench_index = index if selected_bench_index != index else -1
-	_refresh_bench()
+## 棋盘精灵资产编号（配置只写素材 ID，禁硬编码路径）。
+func _sprite_asset_id(unit: UnitInstance) -> String:
+	var assets: Dictionary = unit.data.get("assets", {})
+	var asset_id := str(assets.get("sprite_sheet", ""))
+	if asset_id.is_empty():
+		asset_id = str(unit.get_id())
+	return asset_id
 
-func _on_cell_pressed(cell: Vector2i) -> void:
-	var occupied := controller.board.get_unit(cell)
+
+# --- 交互（点击 / 长按）---
+
+## 长按判定：button_down 起表，超时视为长按；button_up 未超时视为短按。
+## 走 gui_input 而不是 pressed，这样能区分「点一下」与「按住不放」。
+func _attach_press(btn: Button) -> void:
+	var timer := Timer.new()
+	timer.one_shot = true
+	timer.wait_time = LONG_PRESS_SEC
+	btn.add_child(timer)
+	var state: Dictionary = {"long": false}
+	timer.timeout.connect(func() -> void: state["long"] = true)
+	btn.gui_input.connect(func(event: InputEvent) -> void: _on_slot_gui_input(btn, event, timer, state))
+
+
+func _on_slot_gui_input(btn: Button, event: InputEvent, timer: Timer, state: Dictionary) -> void:
+	if not (event is InputEventMouseButton):
+		return
+	var mb := event as InputEventMouseButton
+	if mb.button_index != MOUSE_BUTTON_LEFT:
+		return
+	if mb.pressed:
+		state["long"] = false
+		timer.start()
+	else:
+		timer.stop()
+		if state["long"]:
+			state["long"] = false
+			_dispatch_long(btn)
+		else:
+			_dispatch_short(btn)
+
+
+func _dispatch_short(btn: Button) -> void:
+	var kind := str(btn.get_meta("kind", ""))
+	if kind == "cell":
+		_tap_cell(btn.get_meta("cell", Vector2i(-1, -1)))
+	else:
+		_tap_bench(int(btn.get_meta("bench_index", -1)))
+
+
+func _dispatch_long(btn: Button) -> void:
+	var kind := str(btn.get_meta("kind", ""))
+	if kind == "cell":
+		_long_press_cell(btn.get_meta("cell", Vector2i(-1, -1)))
+	else:
+		_long_press_bench(int(btn.get_meta("bench_index", -1)))
+
+
+## 点击棋盘格：已选板凳羊 → 布阵；未选且格内有羊 → 选中该羊（可卖出）。
+func _tap_cell(cell: Vector2i) -> void:
+	if not controller.board.is_valid_cell(cell):
+		return
 	if selected_bench_index >= 0:
-		var u := controller.bench.remove_at(selected_bench_index)
+		_place_bench_unit(cell)
+		return
+	var unit := controller.board.get_unit(cell)
+	if unit != null:
+		selected_cell = cell
 		selected_bench_index = -1
-		if u != null:
-			if occupied != null:
-				controller.board.remove(cell)
-				controller.bench.add(occupied)
-			if not controller.board.place(u, cell):
-				controller.bench.add(u)
-	elif occupied != null:
-		controller.board.remove(cell)
-		controller.bench.add(occupied)
-	_refresh_board()
-	_refresh_bench()
+	_refresh_all()
+
+
+## 点击板凳位：选中 / 再点取消选中。
+func _tap_bench(index: int) -> void:
+	if index < 0 or index >= controller.bench.units.size():
+		return
+	selected_bench_index = -1 if selected_bench_index == index else index
+	selected_cell = Vector2i(-1, -1)
+	_refresh_all()
+
+
+## 长按棋盘格：撤回上阵（棋子回板凳）。
+func _long_press_cell(cell: Vector2i) -> void:
+	if not controller.board.is_valid_cell(cell):
+		return
+	if controller.board.get_unit(cell) == null:
+		selected_cell = Vector2i(-1, -1)
+		_refresh_all()
+		return
+	if controller.board_to_bench(cell):
+		_flash("已撤回上阵")
+	else:
+		_flash("板凳已满，无法撤回")
+	selected_cell = Vector2i(-1, -1)
+	_refresh_all()
+
+
+## 长按板凳位：取消选中。
+func _long_press_bench(index: int) -> void:
+	if index < 0:
+		return
+	selected_bench_index = -1
+	selected_cell = Vector2i(-1, -1)
+	_refresh_all()
+
+
+## 把选中的板凳羊放到指定格；目标格有羊时先换位（原羊回板凳）。
+func _place_bench_unit(cell: Vector2i) -> void:
+	if selected_bench_index < 0 or selected_bench_index >= controller.bench.units.size():
+		return
+	if controller.board.get_unit(cell) != null:
+		if controller.bench.is_full():
+			_flash("板凳已满，无法换位")
+			return
+		# 换位：原 occupant 追加到板凳末尾，选中索引不受影响
+		if not controller.board_to_bench(cell):
+			return
+	if controller.place_from_bench(selected_bench_index, cell):
+		selected_bench_index = -1
+		selected_cell = Vector2i(-1, -1)
+		_refresh_all()
+	else:
+		_flash("上场人数已满")
+
+
+# --- 按钮回调 ---
+
+func _on_card_clicked(index: int) -> void:
+	if controller.buy_offer(index):
+		_refresh_all()
+	else:
+		_flash("金币不足")
+
+
+func _on_refresh_pressed() -> void:
+	controller.refresh_shop()
 	_refresh_hud()
+
 
 func _on_lock_pressed() -> void:
 	controller.shop_locked = not controller.shop_locked
-	lock_button.text = "已锁定" if controller.shop_locked else "锁店"
+	_refresh_controls()
 
-func _process(delta: float) -> void:
-	# 战斗 tick 推进位（占位）：M0 结算为即时占位，正式战斗在 M1 接入逐 tick 演出。
-	if controller != null and controller.fsm.current == MatchStateMachine.State.BATTLE:
-		pass
 
-func _show_settlement(score: int) -> void:
+func _on_sell_pressed() -> void:
+	if selected_bench_index >= 0:
+		controller.sell_bench(selected_bench_index)
+		selected_bench_index = -1
+	elif selected_cell.x >= 0:
+		controller.sell_board_unit(selected_cell)
+		selected_cell = Vector2i(-1, -1)
+	_refresh_all()
+
+
+## 主按钮：SHOP 态进布阵（PREP），PREP 态开战（BATTLE）——一次点击只走一步，
+## 与状态机守卫一致（SHOP→PREP→BATTLE），非法迁移会被状态机拒绝。
+func _on_battle_pressed() -> void:
+	if controller.fsm.current == MatchStateMachine.State.SHOP:
+		controller.enter_prep()
+	elif controller.fsm.current == MatchStateMachine.State.PREP:
+		controller.start_battle()
+	_refresh_controls()
+
+
+func _flash(msg: String) -> void:
+	hint_label.text = msg
+	if _flash_timer == null:
+		_flash_timer = Timer.new()
+		_flash_timer.one_shot = true
+		_flash_timer.wait_time = 1.6
+		_flash_timer.timeout.connect(func() -> void: hint_label.text = _default_hint())
+		add_child(_flash_timer)
+	_flash_timer.start()
+
+
+func _default_hint() -> String:
+	return "点板凳羊 → 点格布阵 ｜ 长按格撤回 ｜ 选好后点卖出"
+
+
+# --- 结算展示 ---
+
+## 回合结算：本回合胜负 + 分数分解（胜/血量/效率/羁绊/星级）。
+func _present_round_settlement(result: Dictionary) -> void:
+	var breakdown: Dictionary = controller.last_score
+	if breakdown.is_empty():
+		breakdown = {}
+	_show_settlement({
+		"mode": "round",
+		"round": int(result.get("round", controller.round_num)),
+		"result": result,
+		"breakdown": breakdown,
+		"total": controller.total_score,
+		"total_rounds": controller.total_rounds(),
+		"final_win": bool(result.get("win", false)),
+		"seed": controller.match_seed,
+		"comp": _roster_snapshot(),
+	})
+
+
+## 终局总结：总分 + 逐回合分解（取自 match_finished.score.rounds）。
+func _present_final_summary(score: Dictionary) -> void:
+	_show_settlement({
+		"mode": "final",
+		"round": controller.round_num,
+		"result": last_result,
+		"breakdown": controller.last_score,
+		"rounds": score.get("rounds", []),
+		"total": int(score.get("total", controller.total_score)),
+		"total_rounds": controller.total_rounds(),
+		"final_win": bool(score.get("final_win", false)),
+		"seed": int(score.get("seed", controller.match_seed)),
+		"comp": _roster_snapshot(),
+	})
+
+
+func _show_settlement(payload: Dictionary) -> void:
+	_hide_settlement()
 	var panel := SettlementScene.instantiate()
 	add_child(panel)
-	panel.setup(score, last_result)
+	settlement = panel
+	panel.next_round_pressed.connect(_on_settlement_next_round)
+	panel.again_pressed.connect(_on_settlement_again)
+	panel.menu_pressed.connect(_on_settlement_menu)
+	panel.setup(payload)
+
+
+func _hide_settlement() -> void:
+	if settlement != null:
+		remove_child(settlement)
+		settlement.queue_free()
+		settlement = null
+
+
+func _on_settlement_next_round() -> void:
+	_hide_settlement()
+	controller.next_round()
+	_refresh_all()
+
+
+func _on_settlement_again() -> void:
+	_hide_settlement()
+	get_tree().reload_current_scene()
+
+
+func _on_settlement_menu() -> void:
+	_hide_settlement()
+	get_tree().change_scene_to_file("res://ui/main_menu.tscn")
+
+
+## 阵容快照（成绩提交用）：上场棋子的 id / 名称 / 星级 / 站位 + 已激活羁绊。
+func _roster_snapshot() -> Dictionary:
+	var units: Array = []
+	for u in controller.board.all_units():
+		units.append({
+			"id": u.get_id(),
+			"name": str(u.data.get("name", "")),
+			"star": u.star,
+			"cell": [u.cell.x, u.cell.y],
+		})
+	return {
+		"units": units,
+		"synergies": controller.active_synergies.duplicate(true),
+	}
+
+
+# --- 无头自检（--t5-smoke）：实例化 game.tscn 并跑通整局状态迁移 ---
+
+func _run_self_check() -> void:
+	var failures: Array[String] = []
+	controller.start_match(20261202)
+	await get_tree().process_frame
+	_check(failures, controller.round_num == 1, "初始回合 = 1")
+	_check(failures, controller.shop_offers.size() > 0, "初始商店有候选（%d）" % controller.shop_offers.size())
+	_check(failures, cell_buttons.size() == controller.board.rows * controller.board.cols, "棋盘格数 = %d" % cell_buttons.size())
+	_check(failures, bench_buttons.size() == controller.bench.slots, "板凳位数 = %d" % bench_buttons.size())
+	_check(failures, shop_row.get_child_count() == controller.shop_offers.size(), "商店卡数 = %d" % shop_row.get_child_count())
+	await _check_layout(failures)
+
+	for r in range(1, controller.total_rounds() + 1):
+		# 购棋：买得起就买（板凳最多 3 只，满了就停）
+		var guard := 0
+		while controller.bench.units.size() < 3 and guard < 20:
+			guard += 1
+			for i in controller.shop_offers.size():
+				if controller.gold >= int(controller.shop_offers[i].get("cost", 1)):
+					controller.buy_offer(i)
+					break
+		var owned := controller.board.unit_count() + controller.bench.units.size()
+		_check(failures, owned >= 1, "R%d 在手棋子 %d 只" % [r, owned])
+		# 布阵：点选板凳羊 → 点棋盘格（走真实 UI 路径）
+		var placed := 0
+		var guard_place := 0
+		while controller.bench.units.size() > 0 and placed < 3 and guard_place < 10:
+			guard_place += 1
+			var target := _first_free_cell()
+			if target.x < 0:
+				break
+			selected_bench_index = -1
+			_tap_bench(0)
+			if selected_bench_index != 0:
+				break
+			_tap_cell(target)
+			if controller.board.get_unit(target) != null:
+				placed += 1
+		_check(failures, controller.board.unit_count() >= 1, "R%d 上阵 %d 只" % [r, controller.board.unit_count()])
+		# 开战
+		controller.enter_prep()
+		controller.start_battle()
+		await _await_until(func() -> bool: return settlement != null, 10)
+		_check(failures, controller.fsm.current == MatchStateMachine.State.SETTLE, "R%d 战斗后进入 SETTLE" % r)
+		_check(failures, settlement != null, "R%d 回合结算面板弹出" % r)
+		if settlement != null:
+			var breakdown: Dictionary = controller.last_score
+			_check(failures, breakdown.has("hp_term") and breakdown.has("synergy_term") and breakdown.has("star_term"),
+				"R%d 分数分解字段齐备" % r)
+		# 下一回合
+		_on_settlement_next_round()
+		await _await_until(func() -> bool: return settlement != null, 10)
+
+	_check(failures, _signal_counts["round_started"] == 10, "round_started ×10（实际 %d）" % _signal_counts["round_started"])
+	_check(failures, _signal_counts["battle_started"] == 10, "battle_started ×10（实际 %d）" % _signal_counts["battle_started"])
+	_check(failures, _signal_counts["battle_finished"] == 10, "battle_finished ×10（实际 %d）" % _signal_counts["battle_finished"])
+	_check(failures, _signal_counts["match_finished"] == 1, "match_finished ×1（实际 %d）" % _signal_counts["match_finished"])
+	_check(failures, controller.fsm.current == MatchStateMachine.State.FINISHED, "终态 FINISHED")
+	_check(failures, settlement != null, "终局总结面板弹出")
+	_check(failures, controller.total_score > 0, "总分为正（%d）" % controller.total_score)
+	_check(failures, controller.round_scores.size() == 10, "逐回合分解 10 条（实际 %d）" % controller.round_scores.size())
+	# 契约信号齐备 + deprecated 信号零消费（D2 收紧后本文件仍可运行）
+	var contract_ok := true
+	for sig in ["round_started", "shop_refreshed", "battle_started", "battle_finished", "match_finished"]:
+		contract_ok = contract_ok and controller.has_signal(sig)
+	_check(failures, contract_ok, "五条契约信号齐备")
+	var deprecated_consumers := 0
+	for sig in ["round_advanced", "gold_changed", "score_settled"]:
+		deprecated_consumers += controller.get_signal_connection_list(sig).size()
+	_check(failures, deprecated_consumers == 0, "UI 未连接 deprecated 信号（%d 个连接）" % deprecated_consumers)
+
+	if failures.is_empty():
+		print("=== T5 UI SMOKE ALL GREEN ===")
+		get_tree().quit(0)
+	else:
+		print("=== T5 UI SMOKE FAILED (%d) ===" % failures.size())
+		for f in failures:
+			print("  FAILED -> " + f)
+		get_tree().quit(1)
+
+
+## 等待条件成立（最多 max_frames 帧）；用于等 call_deferred 里的结算面板落地。
+func _await_until(cond: Callable, max_frames: int) -> bool:
+	for i in max_frames:
+		if cond.call():
+			return true
+		await get_tree().process_frame
+	return bool(cond.call())
+
+
+## 第一个可布阵的空格（row-major）。
+func _first_free_cell() -> Vector2i:
+	for y in controller.board.rows:
+		for x in controller.board.cols:
+			if controller.board.can_place(Vector2i(x, y)):
+				return Vector2i(x, y)
+	return Vector2i(-1, -1)
+
+
+func _check_layout(failures: Array[String]) -> void:
+	var vbox: VBoxContainer = $Margin/VBox
+	var min_size := vbox.get_combined_minimum_size()
+	_check(failures, min_size.x <= 360.0, "纵向布局宽度 %.1f ≤ 360" % min_size.x)
+	_check(failures, min_size.y <= 640.0, "纵向布局高度 %.1f ≤ 640" % min_size.y)
+	_check(failures, board_grid.size.x <= 344.0, "棋盘宽度 %.1f ≤ 344" % board_grid.size.x)
+	_check(failures, bench_row.size.x <= 344.0, "板凳宽度 %.1f ≤ 344" % bench_row.size.x)
+	_check(failures, shop_row.size.x <= 344.0, "商店宽度 %.1f ≤ 344" % shop_row.size.x)
+
+
+func _check(failures: Array[String], cond: bool, msg: String) -> void:
+	if cond:
+		print("[PASS] %s" % msg)
+	else:
+		failures.append(msg)
+		print("[FAIL] %s" % msg)

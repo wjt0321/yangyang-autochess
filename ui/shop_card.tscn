@@ -1,10 +1,127 @@
-[gd_scene load_steps=2 format=3]
+[gd_scene load_steps=6 format=3]
 
 [ext_resource type="Script" path="res://ui/shop_card.gd" id="1_card"]
+
+[sub_resource type="LabelSettings" id="LS_cost"]
+font_size = 11
+font_color = Color(0.839216, 0.968627, 0.941176, 1)
+
+[sub_resource type="LabelSettings" id="LS_name"]
+font_size = 10
+font_color = Color(0.839216, 0.968627, 0.941176, 1)
+
+[sub_resource type="LabelSettings" id="LS_camp"]
+font_size = 8
+font_color = Color(0.498039, 0.658824, 0.619608, 1)
+
+[sub_resource type="StyleBoxFlat" id="SB_card"]
+bg_color = Color(0.078431, 0.105882, 0.180392, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.117647, 0.227451, 0.290196, 1)
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
+
+[sub_resource type="StyleBoxFlat" id="SB_cost"]
+bg_color = Color(0.039216, 0.039216, 0.070588, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0, 0.878431, 0.541176, 1)
+corner_radius_top_left = 3
+corner_radius_top_right = 3
+corner_radius_bottom_right = 3
+corner_radius_bottom_left = 3
 
 [node name="ShopCard" type="Button"]
 custom_minimum_size = Vector2(64, 96)
 offset_right = 64.0
 offset_bottom = 96.0
-text = "占位卡面"
+focus_mode = 0
+theme_override_styles/normal = SubResource("SB_card")
+theme_override_styles/hover = SubResource("SB_card")
+theme_override_styles/pressed = SubResource("SB_card")
+theme_override_styles/focus = SubResource("SB_card")
 script = ExtResource("1_card")
+
+[node name="Art" type="TextureRect" parent="."]
+layout_mode = 0
+offset_left = 2.0
+offset_top = 18.0
+offset_right = 62.0
+offset_bottom = 60.0
+mouse_filter = 2
+expand_mode = 1
+stretch_mode = 5
+
+[node name="CostFrame" type="PanelContainer" parent="."]
+layout_mode = 0
+offset_left = 2.0
+offset_top = 2.0
+offset_right = 20.0
+offset_bottom = 18.0
+mouse_filter = 2
+theme_override_styles/panel = SubResource("SB_cost")
+
+[node name="CostLabel" type="Label" parent="CostFrame"]
+layout_mode = 2
+label_settings = SubResource("LS_cost")
+text = "1"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="Stars" type="HBoxContainer" parent="."]
+layout_mode = 0
+offset_left = 43.0
+offset_top = 4.0
+offset_right = 60.0
+offset_bottom = 9.0
+mouse_filter = 2
+theme_override_constants/separation = 1
+
+[node name="Pip0" type="ColorRect" parent="Stars"]
+custom_minimum_size = Vector2(5, 5)
+layout_mode = 2
+mouse_filter = 2
+color = Color(0.164706, 0.203922, 0.25098, 1)
+
+[node name="Pip1" type="ColorRect" parent="Stars"]
+custom_minimum_size = Vector2(5, 5)
+layout_mode = 2
+mouse_filter = 2
+color = Color(0.164706, 0.203922, 0.25098, 1)
+
+[node name="Pip2" type="ColorRect" parent="Stars"]
+custom_minimum_size = Vector2(5, 5)
+layout_mode = 2
+mouse_filter = 2
+color = Color(0.164706, 0.203922, 0.25098, 1)
+
+[node name="NameLabel" type="Label" parent="."]
+layout_mode = 0
+offset_top = 62.0
+offset_right = 64.0
+offset_bottom = 78.0
+mouse_filter = 2
+clip_text = true
+label_settings = SubResource("LS_name")
+text = "羊名"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="CampLabel" type="Label" parent="."]
+layout_mode = 0
+offset_top = 79.0
+offset_right = 64.0
+offset_bottom = 92.0
+mouse_filter = 2
+clip_text = true
+label_settings = SubResource("LS_camp")
+text = "青龙·冲锋"
+horizontal_alignment = 1
+vertical_alignment = 1
