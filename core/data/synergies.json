@@ -1,6 +1,10 @@
 {
   "version": "0.1.0-placeholder",
-  "comment": "羁绊配置：标签计数触发，效果分 aura/mechanic/event/combo 四类（GDD 4.4）。数值全部占位。",
+  "comment": "羁绊配置：标签计数触发，效果分 aura/mechanic/event/combo 四类（GDD 4.4）。计数口径=上场实例数（同 ID 多实例各计 1，板凳不计入）。数值全部占位。",
+  "counting_rule": {
+    "mode": "instance",
+    "comment": "按上场实例计数：同 ID 多实例各计 1（GDD 4.4.1「同阵营上场人数」）；板凳单位不计入（调用方只传上场棋子）。"
+  },
   "camp_synergies": [
     {
       "id": "syn_ql", "name": "青龙·木", "tag": "青龙", "tiers": [2, 4],
@@ -48,8 +52,9 @@
   ],
   "element_synergy": {
     "id": "syn_wuxing", "name": "五行生克",
-    "comment": "相生链/相克链按 balance.json element_matrix 判定；具体落地规则待原型验证（GDD 4.4.3）。",
-    "enabled": false
+    "enabled": true,
+    "camp_elements": { "青龙": "wood", "朱雀": "fire", "白虎": "metal", "玄武": "water", "牧土": "earth" },
+    "comment": "相生链/相克链按 balance.json element_matrix 判定（只读，不在本表改数值）；判定层只用阵营五行，七曜风味层只作文案/视觉不参与数值（GDD 4.4.3 / R03 两层五行）。相生 +generating_bonus/层最多 generating_max_stacks 层给被生者，相克 +overcoming_bonus 给克制方（不叠层）。"
   },
   "combo_synergies": []
 }
