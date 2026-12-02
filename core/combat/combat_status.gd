@@ -1,0 +1,149 @@
+class_name CombatStatus
+extends RefCounted
+## 战斗层状态基础设施（T10 · 战斗机制补全）。
+##
+## 状态挂在战斗归一化单位的 `status_effects` 数组上（每条一个 Dictionary，字段固定）：
+##   burn      {"type":"burn","source":String,"group":String,"dps":float,"stacks":int,
+##              "remaining":float,"spreadable":bool,"spread_done":bool}
+##   hot       {"type":"hot","remaining":float,"ratio":float}
+##   atk_buff  {"type":"atk_buff","remaining":float,"value":float}
+##
+## 语义约定：
+## - `source` = 施加者单位 id（灼烧传播产生的条目 source 仍是原施加者，便于击杀归属追溯）。
+## - `group`  = 施加来源组（直接施加 = 施加者 id；传播 = "<施加者 id>#spread"，
+##   与直接施加分开计数，传播不叠加直接施加的层数）。
+## - `dps`    = 每秒伤害（**已含层数**）；灼烧按魔法伤害结算（吃魔抗，不吃护甲）。
+## - `hot`    = 每秒回复 max_hp×ratio（受疗加成/相生/加时衰减照常生效）。
+## - `atk_buff` = 攻击力加成比例（可叠加，各自独立计时；到期自动移除）。
+##
+## 确定性纪律：遍历按数组序（施加序），结算→到期顺序固定；全程无 RNG。
+## 数值来源：balance.json 的 `combat_mechanics` 段（占位起步值见 PR 数值提案表）。
+
+const TYPE_BURN := "burn"
+const TYPE_HOT := "hot"
+const TYPE_ATK_BUFF := "atk_buff"
+
+
+## 取单位状态数组（引用，可就地修改）。
+static func statuses(unit: Dictionary) -> Array:
+	return unit.get("status_effects", [])
+
+
+## 施加灼烧。
+## - allow_stack=true：同 group 同 source 叠层（上限 max_stacks，dps 随层数累加，持续时间取较长）。
+## - allow_stack=false：一次性施加（同 group 已存在只刷新持续时间，不叠层）——传播用。
+## dps_per_stack = 单层每秒伤害（= 施加者攻击力 × burn.dps_ratio_per_stack）。
+static func add_burn(unit: Dictionary, source_id: String, group: String, dps_per_stack: float,
+		duration: float, max_stacks: int, spreadable: bool, allow_stack: bool = true) -> bool:
+	var list := statuses(unit)
+	for st in list:
+		var sd: Dictionary = st
+		if str(sd.get("type", "")) != TYPE_BURN:
+			continue
+		if str(sd.get("group", "")) != group or str(sd.get("source", "")) != source_id:
+			continue
+		if allow_stack:
+			var stacks := mini(maxi(1, max_stacks), int(sd.get("stacks", 1)) + 1)
+			sd["stacks"] = stacks
+			sd["dps"] = dps_per_stack * float(stacks)
+		sd["remaining"] = maxf(float(sd.get("remaining", 0.0)), duration)
+		sd["spreadable"] = bool(sd.get("spreadable", false)) or spreadable
+		unit["status_effects"] = list
+		return true
+	list.append({
+		"type": TYPE_BURN,
+		"source": source_id,
+		"group": group,
+		"dps": dps_per_stack,
+		"stacks": 1,
+		"remaining": duration,
+		"spreadable": spreadable,
+		"spread_done": false,
+	})
+	unit["status_effects"] = list
+	return true
+
+
+## 施加持续治疗（受疗方回复 max_hp×ratio/秒）；重复施加取更长持续时间。
+static func add_hot(unit: Dictionary, ratio: float, duration: float) -> void:
+	var list := statuses(unit)
+	for st in list:
+		var sd: Dictionary = st
+		if str(sd.get("type", "")) != TYPE_HOT:
+			continue
+		sd["ratio"] = ratio
+		sd["remaining"] = maxf(float(sd.get("remaining", 0.0)), duration)
+		unit["status_effects"] = list
+		return
+	list.append({"type": TYPE_HOT, "remaining": duration, "ratio": ratio})
+	unit["status_effects"] = list
+
+
+## 记录「该来源已向本单位传播过灼烧」——灼烧状态到期后条目会被移除，
+## 但「同一来源对同一目标只传播一次」是整场战斗口径，故单独留一份不受到期影响的记录。
+static func mark_spread_source(unit: Dictionary, source_id: String) -> void:
+	var list: Array = unit.get("spread_sources", [])
+	if not list.has(source_id):
+		list.append(source_id)
+	unit["spread_sources"] = list
+
+
+## 本单位是否已被该来源传播过灼烧（整场战斗口径，不随灼烧到期重置）。
+static func has_spread_source(unit: Dictionary, source_id: String) -> bool:
+	for s in unit.get("spread_sources", []):
+		if str(s) == source_id:
+			return true
+	return false
+
+
+## 施加短时攻击增益（可叠加，各自独立计时）。
+static func add_atk_buff(unit: Dictionary, value: float, duration: float) -> void:
+	var list := statuses(unit)
+	list.append({"type": TYPE_ATK_BUFF, "remaining": duration, "value": value})
+	unit["status_effects"] = list
+
+
+## 攻击力加成比例合计（atk_buff 未到期条目求和）。
+static func atk_bonus(unit: Dictionary) -> float:
+	var total := 0.0
+	for st in statuses(unit):
+		var sd: Dictionary = st
+		if str(sd.get("type", "")) == TYPE_ATK_BUFF:
+			total += float(sd.get("value", 0.0))
+	return total
+
+
+## 灼烧每秒伤害合计（burn 条目 dps 之和；dps 已含层数）。
+static func burn_total_dps(unit: Dictionary) -> float:
+	var total := 0.0
+	for st in statuses(unit):
+		var sd: Dictionary = st
+		if str(sd.get("type", "")) == TYPE_BURN:
+			total += float(sd.get("dps", 0.0))
+	return total
+
+
+## 持续治疗比例合计（hot 条目 ratio 之和）。
+static func hot_ratio(unit: Dictionary) -> float:
+	var total := 0.0
+	for st in statuses(unit):
+		var sd: Dictionary = st
+		if str(sd.get("type", "")) == TYPE_HOT:
+			total += float(sd.get("ratio", 0.0))
+	return total
+
+
+## 时间推进：递减剩余时间，移除到期条目，返回被移除的条目（调用方负责记日志）。
+static func advance(unit: Dictionary, dt: float) -> Array:
+	var list := statuses(unit)
+	var kept: Array = []
+	var expired: Array = []
+	for st in list:
+		var sd: Dictionary = st
+		sd["remaining"] = float(sd.get("remaining", 0.0)) - dt
+		if float(sd["remaining"]) <= 0.0:
+			expired.append(sd)
+		else:
+			kept.append(sd)
+	unit["status_effects"] = kept
+	return expired

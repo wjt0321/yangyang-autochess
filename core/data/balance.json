@@ -58,6 +58,27 @@
     "target_rule": "nearest_front_row",
     "timeout_judge": "remaining_hp_sum"
   },
+  "combat_mechanics": {
+    "_comment": "T10 战斗机制数值（占位起步值，待 T11 balance pass 定稿；PR 附数值提案表）。语义：burn.dps_ratio_per_stack = 每层每秒伤害占施加者攻击力比例；同来源同目标叠层至 max_stacks。",
+    "burn": {
+      "dps_ratio_per_stack": 0.04,
+      "duration": 3.0,
+      "max_stacks": 3
+    },
+    "burn_spread": {
+      "radius": 1,
+      "dps_ratio": 0.5
+    },
+    "atk_buff_short": {
+      "duration": 3.0
+    },
+    "heal_over_time": {
+      "duration": 4.0
+    },
+    "charge": {
+      "max_cells": 3
+    }
+  },
   "mana_optional": {
     "enabled": false,
     "comment": "MVP 技能走冷却制；法力制为 M1+ 备选（R02 §5.6 角色回蓝表）",

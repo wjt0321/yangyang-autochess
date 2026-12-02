@@ -1,10 +1,17 @@
 class_name CombatSimulator
 extends RefCounted
 ## 确定性纯数据战斗：固定 0.1 秒 tick，不依赖 Node、AutoLoad 或平台 SDK。
+##
+## T10 接入：① 升星技能倍率 `skill_mult`（snapshot 顶层键）乘进技能伤害；
+## ② 羁绊 mechanic/event 效果（灼烧 DoT / 传播 / 击杀攻击增益 / 开战治疗 / 冲锋 / 跳后排）；
+## ③ 战斗内状态（灼烧 DoT、持续治疗、攻击增益）按固定顺序逐 tick 结算。
+## 机制数值一律来自 balance.json `combat_mechanics`（占位起步值见 PR 数值提案表）。
 
 const Damage = preload("res://core/combat/damage_formula.gd")
 const Targets = preload("res://core/combat/target_selector.gd")
 const Effects = preload("res://core/combat/combat_effects.gd")
+const Mechanics = preload("res://core/combat/combat_mechanics.gd")
+const Status = preload("res://core/combat/combat_status.gd")
 const TICK_SECONDS := 0.1
 const MAX_TICKS := 400
 const OVERTIME_START := 25.0
@@ -24,8 +31,11 @@ static func simulate(snapshot: Dictionary, seed: int) -> Dictionary:
 	var element_mods: Dictionary = snapshot.get("element_mods", {})
 	var camp_elements: Dictionary = snapshot.get("camp_elements", {})
 	# T1b：羁绊 aura 光环（仅 side 0）一次性施加，随后按新 atk_interval 重置攻击计时。
-	Effects.apply_auras(units_a, synergies, camp_elements)
-	Effects.warn_unimplemented(synergies)
+	# T10：aura 沿用 T1b「已达档位」口径；mechanic/event 走累加口径（见 combat_effects.gd 头注）。
+	var aura_effects := Effects.resolve_auras(synergies)
+	var mechanic_effects := Effects.resolve_effects(synergies)
+	Effects.apply_auras(units_a, aura_effects, camp_elements)
+	Effects.warn_unknown(mechanic_effects)
 	for unit: Dictionary in units:
 		var stats: Dictionary = unit.get("stats", {})
 		unit["attack_remaining"] = maxf(0.05, float(stats.get("atk_interval", 1.0)))
@@ -35,6 +45,9 @@ static func simulate(snapshot: Dictionary, seed: int) -> Dictionary:
 	var winner := _winner_without_combat(units_a, units_b)
 	if winner != -2:
 		return _finish(winner, units_a, units_b, log, 0, 0.0)
+
+	# T10：开战瞬间的 mechanic / event（牧者回合开始治疗、冲锋突进、斥候跳后排）。
+	Mechanics.apply_battle_start(units, mechanic_effects, camp_elements, snapshot.get("board", {}), log)
 
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed
@@ -47,13 +60,20 @@ static func simulate(snapshot: Dictionary, seed: int) -> Dictionary:
 		for unit: Dictionary in units:
 			_tick_status(unit, tick, elapsed, log)
 			_tick_regen(unit, tick, elapsed, log, element_mods, modifiers)
+			# T10：状态结算（灼烧 DoT → 持续治疗 → 计时到期）——顺序固定。
+			var status_result: Dictionary = Mechanics.tick_statuses(unit, element_mods, modifiers, log, tick, elapsed)
+			# T10：灼烧致死也要记 death 事件并把击杀归属给灼烧来源（否则日志与胜负判定失真）。
+			if bool(status_result.get("died", false)):
+				_record_death(unit, _unit_by_id(units, str(status_result.get("killer_id", ""))), tick, elapsed, log, mechanic_effects, camp_elements)
+		# T10：灼烧扩散（朱雀 4 档）——每 tick 一次，扩散目标按单位序固定（不消耗 RNG）。
+		Mechanics.tick_spread(units, mechanic_effects, camp_elements, log, tick, elapsed)
 		for unit: Dictionary in units:
 			if not bool(unit.is_alive):
 				continue
 			var enemies: Array = teams[1 - int(unit.side)]
-			_tick_attack(unit, enemies, tick, elapsed, log, rng, modifiers, element_mods)
+			_tick_attack(unit, enemies, tick, elapsed, log, rng, modifiers, element_mods, mechanic_effects, camp_elements)
 			if _has_living(enemies):
-				_tick_skill(unit, enemies, tick, elapsed, log, modifiers, element_mods)
+				_tick_skill(unit, enemies, tick, elapsed, log, modifiers, element_mods, mechanic_effects, camp_elements)
 			if not _has_living(enemies):
 				break
 		if not _has_living(units_a) or not _has_living(units_b):
@@ -99,6 +119,12 @@ static func _normalize_unit(raw: Dictionary, side: int, index: int) -> Dictionar
 		"skill_remaining": maxf(0.0, float(active.get("cooldown", 0.0))),
 		"skill_active": active,
 		"skill_passive": raw.get("skill_passive", {}).duplicate(true),
+		# T10：升星技能倍率（snapshot 顶层键，缺省 1.0）——技能伤害乘此值。
+		"skill_mult": maxf(0.0, float(raw.get("skill_mult", 1.0))),
+		# T10：战斗内状态容器（灼烧 / 持续治疗 / 攻击增益），由 combat_status.gd 管理。
+		"status_effects": [],
+		# T10：灼烧传播来源记录（「同一来源对同目标只传播一次」整场口径，不随状态到期重置）。
+		"spread_sources": [],
 		"attack_speed_stacks": 0,
 		"attack_speed_value": 0.0,
 		"buff_remaining": 0.0,
@@ -160,7 +186,7 @@ static func _tick_status(unit: Dictionary, tick: int, elapsed: float, log: Array
 		_record(log, tick, elapsed, "status_expired", {"actor": unit.id, "status": "self_atk_speed_buff"})
 
 
-static func _tick_attack(unit: Dictionary, enemies: Array, tick: int, elapsed: float, log: Array, rng: RandomNumberGenerator, modifiers: Dictionary, element_mods: Dictionary) -> void:
+static func _tick_attack(unit: Dictionary, enemies: Array, tick: int, elapsed: float, log: Array, rng: RandomNumberGenerator, modifiers: Dictionary, element_mods: Dictionary, mechanic_effects: Array, camp_elements: Dictionary) -> void:
 	var speed := (1.0 + float(unit.attack_speed_value) * int(unit.attack_speed_stacks)) * float(modifiers.attack_speed)
 	unit["attack_remaining"] = float(unit.attack_remaining) - TICK_SECONDS * speed
 	if float(unit.attack_remaining) > EPSILON:
@@ -176,9 +202,10 @@ static func _tick_attack(unit: Dictionary, enemies: Array, tick: int, elapsed: f
 		if _roll_dodge(target, tick, elapsed, log, rng):
 			continue
 		# T1b 乘区顺序固定：基础攻击 × 加时伤害 × (1+相生) × (1+相克) → 护甲减免（破甲计入有效护甲）。
+		# T10：攻击增益（击杀强化）计入攻击力项；灼烧附加在命中后结算。
 		var gen_bonus := Effects.generating_bonus(unit, element_mods)
 		var ov_bonus := Effects.overcoming_bonus(unit, target, element_mods)
-		var raw_damage := float(stats.get("atk", 0.0)) * float(modifiers.damage) * (1.0 + gen_bonus) * (1.0 + ov_bonus)
+		var raw_damage := _effective_atk(unit) * float(modifiers.damage) * (1.0 + gen_bonus) * (1.0 + ov_bonus)
 		var hp_damage := Damage.apply(target, raw_damage, false, float(unit.get("armor_pen", 0.0)))
 		_record(log, tick, elapsed, "attack", {
 			"actor": unit.id,
@@ -186,7 +213,14 @@ static func _tick_attack(unit: Dictionary, enemies: Array, tick: int, elapsed: f
 			"amount": _round4(hp_damage),
 		})
 		_apply_on_hit(unit, tick, elapsed, log)
-		_record_death_if_needed(target, tick, elapsed, log)
+		# T10：攻击附灼烧（朱雀 2 档）——命中后施加，敌方受灼烧 DoT。
+		Mechanics.on_attack_hit(unit, target, mechanic_effects, camp_elements, log, tick, elapsed)
+		_record_death(target, unit, tick, elapsed, log, mechanic_effects, camp_elements)
+
+## T10：攻击力有效值 = 基础攻击 × (1 + 攻击增益)（击杀强化 buff，combat_status 汇总）。
+static func _effective_atk(unit: Dictionary) -> float:
+	var stats: Dictionary = unit.get("stats", {})
+	return float(stats.get("atk", 0.0)) * (1.0 + Status.atk_bonus(unit))
 
 
 ## T1b：hp_regen 光环（玄武·水 tier4）——每秒回复 max_hp×value；
@@ -249,7 +283,7 @@ static func _apply_on_hit(unit: Dictionary, tick: int, elapsed: float, log: Arra
 	})
 
 
-static func _tick_skill(unit: Dictionary, enemies: Array, tick: int, elapsed: float, log: Array, modifiers: Dictionary, element_mods: Dictionary) -> void:
+static func _tick_skill(unit: Dictionary, enemies: Array, tick: int, elapsed: float, log: Array, modifiers: Dictionary, element_mods: Dictionary, mechanic_effects: Array, camp_elements: Dictionary) -> void:
 	var active: Dictionary = unit.skill_active
 	if active.is_empty() or active.get("trigger", "") != "cooldown":
 		return
@@ -269,10 +303,12 @@ static func _tick_skill(unit: Dictionary, enemies: Array, tick: int, elapsed: fl
 		unit["skill_remaining"] = 0.0
 		return
 	# T1b 乘区顺序固定：技能伤害 × 加时伤害 × 技能威力光环 × (1+相生) × (1+相克) → 护甲减免。
+	# T10：升星技能倍率 skill_mult 乘在技能倍率位（快照顶层键，缺省 1.0）；攻击增益同普攻计入攻击力项。
 	var gen_bonus := Effects.generating_bonus(unit, element_mods)
 	var ov_bonus := Effects.overcoming_bonus(unit, target, element_mods)
 	var skill_power := 1.0 + float(unit.get("skill_power", 0.0))
-	var raw_damage := float(stats.get("atk", 0.0)) * float(params.get("damage_mult", 1.0)) * float(modifiers.damage) * skill_power * (1.0 + gen_bonus) * (1.0 + ov_bonus)
+	var skill_mult := float(unit.get("skill_mult", 1.0))
+	var raw_damage := _effective_atk(unit) * float(params.get("damage_mult", 1.0)) * skill_mult * float(modifiers.damage) * skill_power * (1.0 + gen_bonus) * (1.0 + ov_bonus)
 	var hp_damage := Damage.apply(target, raw_damage, false, float(unit.get("armor_pen", 0.0)))
 	unit["skill_remaining"] = float(unit.skill_remaining) + maxf(0.0, float(active.get("cooldown", 0.0)))
 	_record(log, tick, elapsed, "skill", {
@@ -281,13 +317,30 @@ static func _tick_skill(unit: Dictionary, enemies: Array, tick: int, elapsed: fl
 		"effect": effect,
 		"amount": _round4(hp_damage),
 	})
-	_record_death_if_needed(target, tick, elapsed, log)
+	_record_death(target, unit, tick, elapsed, log, mechanic_effects, camp_elements)
 
 
-static func _record_death_if_needed(target: Dictionary, tick: int, elapsed: float, log: Array) -> void:
-	if bool(target.is_alive):
+## T10：死亡结算——记录 death 事件（每单位只记一次），并把击杀归属给攻击者（on_kill 触发点）。
+static func _record_death(target: Dictionary, killer: Dictionary, tick: int, elapsed: float, log: Array, mechanic_effects: Array, camp_elements: Dictionary) -> void:
+	if bool(target.get("is_alive", false)):
 		return
+	if bool(target.get("death_logged", false)):
+		return
+	target["death_logged"] = true
 	_record(log, tick, elapsed, "death", {"actor": target.id})
+	# T10：击杀事件（白虎 4 档「击杀后短时攻击 +20%」）——仅我方单位的击杀触发（作用范围限 side 0）。
+	if not killer.is_empty() and int(killer.get("side", 0)) == 0:
+		Mechanics.on_kill(killer, mechanic_effects, camp_elements, log, tick, elapsed)
+
+
+## 按 id 找单位（灼烧致死的击杀归属用）；找不到返回空字典。
+static func _unit_by_id(units: Array, unit_id: String) -> Dictionary:
+	if unit_id.is_empty():
+		return {}
+	for unit: Dictionary in units:
+		if str(unit.get("id", "")) == unit_id:
+			return unit
+	return {}
 
 
 static func _judge_by_remaining_hp_ratio(units_a: Array, units_b: Array) -> int:
