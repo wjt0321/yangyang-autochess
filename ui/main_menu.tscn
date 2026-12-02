@@ -1,6 +1,86 @@
-[gd_scene load_steps=2 format=3]
+[gd_scene load_steps=9 format=3]
 
 [ext_resource type="Script" path="res://ui/main_menu.gd" id="1_menu"]
+
+[sub_resource type="LabelSettings" id="LS_title"]
+font_size = 30
+font_color = Color(0, 0.878431, 0.541176, 1)
+
+[sub_resource type="LabelSettings" id="LS_sub"]
+font_size = 12
+font_color = Color(0.498039, 0.658824, 0.619608, 1)
+
+[sub_resource type="LabelSettings" id="LS_small"]
+font_size = 12
+font_color = Color(0.839216, 0.968627, 0.941176, 1)
+
+[sub_resource type="LabelSettings" id="LS_panel_title"]
+font_size = 16
+font_color = Color(0, 0.878431, 0.541176, 1)
+
+[sub_resource type="StyleBoxFlat" id="SB_btn"]
+bg_color = Color(0.078431, 0.105882, 0.180392, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.117647, 0.227451, 0.290196, 1)
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
+content_margin_left = 12.0
+content_margin_top = 8.0
+content_margin_right = 12.0
+content_margin_bottom = 8.0
+
+[sub_resource type="StyleBoxFlat" id="SB_btn_hover"]
+bg_color = Color(0.117647, 0.164706, 0.254902, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0, 0.878431, 0.541176, 1)
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
+content_margin_left = 12.0
+content_margin_top = 8.0
+content_margin_right = 12.0
+content_margin_bottom = 8.0
+
+[sub_resource type="StyleBoxFlat" id="SB_btn_disabled"]
+bg_color = Color(0.054902, 0.070588, 0.117647, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.117647, 0.156863, 0.203922, 1)
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
+content_margin_left = 12.0
+content_margin_top = 8.0
+content_margin_right = 12.0
+content_margin_bottom = 8.0
+
+[sub_resource type="StyleBoxFlat" id="SB_panel"]
+bg_color = Color(0.078431, 0.105882, 0.180392, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0, 0.878431, 0.541176, 0.470588)
+corner_radius_top_left = 6
+corner_radius_top_right = 6
+corner_radius_bottom_right = 6
+corner_radius_bottom_left = 6
+content_margin_left = 20.0
+content_margin_top = 16.0
+content_margin_right = 20.0
+content_margin_bottom = 16.0
 
 [node name="MainMenu" type="Control"]
 layout_mode = 3
@@ -21,31 +101,118 @@ grow_vertical = 2
 
 [node name="VBox" type="VBoxContainer" parent="Center"]
 layout_mode = 2
-theme_override_constants/separation = 24
+theme_override_constants/separation = 14
 
 [node name="Title" type="Label" parent="Center/VBox"]
 layout_mode = 2
-theme_override_font_sizes/font_size = 28
+label_settings = SubResource("LS_title")
 text = "羊羊自走棋"
 horizontal_alignment = 1
 
 [node name="Subtitle" type="Label" parent="Center/VBox"]
 layout_mode = 2
-theme_override_font_sizes/font_size = 10
+label_settings = SubResource("LS_sub")
 text = "四象为阵 · 五行作绊 · 牧羊人对弈"
 horizontal_alignment = 1
 
-[node name="StartButton" type="Button" parent="Center/VBox"]
+[node name="BestLabel" type="Label" parent="Center/VBox"]
 layout_mode = 2
-custom_minimum_size = Vector2(160, 32)
+label_settings = SubResource("LS_small")
+text = "本地最高分：0"
+horizontal_alignment = 1
+
+[node name="StartButton" type="Button" parent="Center/VBox"]
+custom_minimum_size = Vector2(160, 34)
+layout_mode = 2
+theme_override_styles/normal = SubResource("SB_btn")
+theme_override_styles/hover = SubResource("SB_btn_hover")
+theme_override_styles/pressed = SubResource("SB_btn_hover")
+theme_override_styles/disabled = SubResource("SB_btn_disabled")
 text = "开始挑战"
 
-[node name="CodexButton" type="Button" parent="Center/VBox"]
+[node name="ContinueButton" type="Button" parent="Center/VBox"]
+custom_minimum_size = Vector2(160, 34)
 layout_mode = 2
-custom_minimum_size = Vector2(160, 32)
+theme_override_styles/normal = SubResource("SB_btn")
+theme_override_styles/hover = SubResource("SB_btn_hover")
+theme_override_styles/pressed = SubResource("SB_btn_hover")
+theme_override_styles/disabled = SubResource("SB_btn_disabled")
+text = "继续上局"
+
+[node name="CodexButton" type="Button" parent="Center/VBox"]
+custom_minimum_size = Vector2(160, 34)
+layout_mode = 2
+theme_override_styles/normal = SubResource("SB_btn")
+theme_override_styles/hover = SubResource("SB_btn_hover")
+theme_override_styles/pressed = SubResource("SB_btn_hover")
+theme_override_styles/disabled = SubResource("SB_btn_disabled")
 text = "羊群图鉴"
 
-[node name="QuitButton" type="Button" parent="Center/VBox"]
+[node name="SettingsButton" type="Button" parent="Center/VBox"]
+custom_minimum_size = Vector2(160, 34)
 layout_mode = 2
-custom_minimum_size = Vector2(160, 32)
+theme_override_styles/normal = SubResource("SB_btn")
+theme_override_styles/hover = SubResource("SB_btn_hover")
+theme_override_styles/pressed = SubResource("SB_btn_hover")
+theme_override_styles/disabled = SubResource("SB_btn_disabled")
+text = "设置"
+
+[node name="QuitButton" type="Button" parent="Center/VBox"]
+custom_minimum_size = Vector2(160, 34)
+layout_mode = 2
+theme_override_styles/normal = SubResource("SB_btn")
+theme_override_styles/hover = SubResource("SB_btn_hover")
+theme_override_styles/pressed = SubResource("SB_btn_hover")
+theme_override_styles/disabled = SubResource("SB_btn_disabled")
 text = "退出"
+
+[node name="SettingsCenter" type="CenterContainer" parent="."]
+visible = false
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="SettingsPanel" type="PanelContainer" parent="SettingsCenter"]
+layout_mode = 2
+theme_override_styles/panel = SubResource("SB_panel")
+
+[node name="VBox" type="VBoxContainer" parent="SettingsCenter/SettingsPanel"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="Title" type="Label" parent="SettingsCenter/SettingsPanel/VBox"]
+layout_mode = 2
+label_settings = SubResource("LS_panel_title")
+text = "设置"
+horizontal_alignment = 1
+
+[node name="VolumeLabel" type="Label" parent="SettingsCenter/SettingsPanel/VBox"]
+layout_mode = 2
+label_settings = SubResource("LS_small")
+text = "音量：80%"
+horizontal_alignment = 1
+
+[node name="VolumeSlider" type="HSlider" parent="SettingsCenter/SettingsPanel/VBox"]
+custom_minimum_size = Vector2(200, 20)
+layout_mode = 2
+max_value = 100.0
+step = 1.0
+value = 80.0
+
+[node name="Hint" type="Label" parent="SettingsCenter/SettingsPanel/VBox"]
+layout_mode = 2
+label_settings = SubResource("LS_sub")
+text = "音量当前为占位项（MVP 暂无音频资产）"
+horizontal_alignment = 1
+
+[node name="CloseButton" type="Button" parent="SettingsCenter/SettingsPanel/VBox"]
+custom_minimum_size = Vector2(120, 30)
+layout_mode = 2
+theme_override_styles/normal = SubResource("SB_btn")
+theme_override_styles/hover = SubResource("SB_btn_hover")
+theme_override_styles/pressed = SubResource("SB_btn_hover")
+theme_override_styles/disabled = SubResource("SB_btn_disabled")
+text = "返回"
