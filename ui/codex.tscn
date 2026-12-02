@@ -1,6 +1,46 @@
-[gd_scene load_steps=2 format=3]
+[gd_scene load_steps=6 format=3]
 
 [ext_resource type="Script" path="res://ui/codex.gd" id="1_codex"]
+
+[sub_resource type="LabelSettings" id="LS_title"]
+font_size = 18
+font_color = Color(0, 0.878431, 0.541176, 1)
+
+[sub_resource type="LabelSettings" id="LS_status"]
+font_size = 12
+font_color = Color(0.839216, 0.968627, 0.941176, 1)
+
+[sub_resource type="StyleBoxFlat" id="SB_btn"]
+bg_color = Color(0.078431, 0.105882, 0.180392, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.117647, 0.227451, 0.290196, 1)
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
+content_margin_left = 12.0
+content_margin_top = 8.0
+content_margin_right = 12.0
+content_margin_bottom = 8.0
+
+[sub_resource type="StyleBoxFlat" id="SB_btn_hover"]
+bg_color = Color(0.117647, 0.164706, 0.254902, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0, 0.878431, 0.541176, 1)
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
+content_margin_left = 12.0
+content_margin_top = 8.0
+content_margin_right = 12.0
+content_margin_bottom = 8.0
 
 [node name="Codex" type="Control"]
 layout_mode = 3
@@ -25,25 +65,52 @@ theme_override_constants/margin_bottom = 16
 
 [node name="VBox" type="VBoxContainer" parent="Margin"]
 layout_mode = 2
-theme_override_constants/separation = 12
+theme_override_constants/separation = 10
 
 [node name="Title" type="Label" parent="Margin/VBox"]
 layout_mode = 2
-theme_override_font_sizes/font_size = 18
+label_settings = SubResource("LS_title")
 text = "羊群图鉴"
 
 [node name="ItemList" type="ItemList" parent="Margin/VBox"]
+custom_minimum_size = Vector2(0, 200)
 layout_mode = 2
 size_flags_vertical = 3
-custom_minimum_size = Vector2(0, 240)
 
-[node name="Detail" type="RichTextLabel" parent="Margin/VBox"]
+[node name="DetailRow" type="HBoxContainer" parent="Margin/VBox"]
+custom_minimum_size = Vector2(0, 140)
 layout_mode = 2
-custom_minimum_size = Vector2(0, 120)
-text = "点击左侧条目查看角色详情"
+theme_override_constants/separation = 10
+
+[node name="Portrait" type="TextureRect" parent="Margin/VBox/DetailRow"]
+custom_minimum_size = Vector2(96, 96)
+layout_mode = 2
+size_flags_vertical = 0
+expand_mode = 1
+stretch_mode = 5
+
+[node name="Info" type="VBoxContainer" parent="Margin/VBox/DetailRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 6
+
+[node name="StatusLabel" type="Label" parent="Margin/VBox/DetailRow/Info"]
+layout_mode = 2
+label_settings = SubResource("LS_status")
+text = "收集：未收录 ｜ 最高星级：0 ｜ 最佳分数：0"
+autowrap_mode = 2
+
+[node name="Detail" type="RichTextLabel" parent="Margin/VBox/DetailRow/Info"]
+layout_mode = 2
+size_flags_vertical = 3
+text = "点击上方条目查看角色详情"
 fit_content = true
+scroll_active = false
 
 [node name="BackButton" type="Button" parent="Margin/VBox"]
+custom_minimum_size = Vector2(0, 30)
 layout_mode = 2
-custom_minimum_size = Vector2(0, 28)
+theme_override_styles/normal = SubResource("SB_btn")
+theme_override_styles/hover = SubResource("SB_btn_hover")
+theme_override_styles/pressed = SubResource("SB_btn_hover")
 text = "返回"
