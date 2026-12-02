@@ -32,12 +32,13 @@
 | T8 测试Harness | tests/*（新建）、tools/smoke_runner.*（新建） | 生产代码（只读调用） |
 
 > **2026-12-02 合并裁决注记**（详见 `docs/review/2026-12-02-裁决与合并记录.md`）：
-> ① T4 所有权表补 `platform_manager.gd`（原表遗漏，T4 任务书本就含选型）；② `ui/settlement.gd` 调用点签名对齐豁免（B1-1，契约优先），**T5 保持新调用形态** `submit_score({"score":…,"level":…}, replay)`；③ `platform/douyin/` 仅签名对齐豁免，实现内容仍禁改（注册门未过）；④ T1–T7 已合并 main（含 T5，PR #8），D2 收紧已执行；**T1b（战斗层羁绊/五行效果接入，D6 缺口）与 T8 待开工**，推荐 T1b→T8（可并行，所有权不相交）；审核侧冒烟在 `tools/review_smoke.*`（T8 落地后可收编）。
+> ① T4 所有权表补 `platform_manager.gd`（原表遗漏，T4 任务书本就含选型）；② `ui/settlement.gd` 调用点签名对齐豁免（B1-1，契约优先），**T5 保持新调用形态** `submit_score({"score":…,"level":…}, replay)`；③ `platform/douyin/` 仅签名对齐豁免，实现内容仍禁改（注册门未过）；④ T1–T7 + T1b 已合并 main（含 T5 PR #8、T1b PR #9），D2 收紧与 D6 缺口补全已执行；**仅剩 T8 待开工**；审核侧冒烟在 `tools/review_smoke.*`（T8 落地后可收编）；balance pass 清单见 `docs/review/2026-12-02-T1b审核与D7.md` §4。
 
 ## 信号/接口契约（并行编译依据，改动需主会话批准）
 
 - `MatchController`：`round_started(round:int)`、`shop_refreshed(cards:Array)`、`battle_started(snapshot:Dictionary)`、`battle_finished(result:Dictionary)`、`match_finished(score:Dictionary)`
 - `CombatSimulator.simulate(snapshot:Dictionary, seed:int) -> Dictionary`：`{winner:int, hp_remaining:Array, log:Array, replay_hash:String}`；同 snapshot+seed 必同 hash。
+- **snapshot 单位形状（D7，2026-12-02）**：扁平键为唯一规范形态（生产方 T2 `UnitInstance.to_snapshot`）：`id/name/side/star/cell/hp/max_hp/atk/armor/magic_resist/atk_interval/range/skill_mult/skill_active/skill_passive/tags/camp/element`；战斗层保留嵌套 `stats` 防御兼容。snapshot 顶层另含 `synergies[]`（含 active_effects）、`element_mods`、`camp_elements`（T1b 战斗效果接入用）。
 - `SynergyResolver.resolve(units:Array) -> Dictionary`：`{active:Array, element_mods:Dictionary}`。**D2 已收紧（2026-12-02，T5 合并后主会话执行）**：BoardModel 兼容分派与 deprecated 信号（`round_advanced/gold_changed/score_settled`）已移除，调用方一律传 `all_units()` 数组。
 - `PlatformInterface`：`login()`、`submit_score(score:Dictionary, replay:Dictionary)`、`fetch_leaderboard()`、`save_local(key,value)`、`load_local(key)`；core 层禁引用任何平台 SDK。
 - `AssetResolver.resolve(asset_id:String) -> Texture2D`（T7）：查清单编号→路径；缺失回退 `COM-SPR-001` 占位 + 阵营 tint。T5/T6 只经此 API 取图。

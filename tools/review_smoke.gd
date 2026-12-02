@@ -90,6 +90,11 @@ func _g2_determinism(a: Dictionary, b: Dictionary) -> void:
 	_check("G2", all_nonempty, "10 回合 replay_hash 均非空（T1 真实模拟已接线）")
 	_check("G2", a["total"] == b["total"], "同 seed 总分一致（%d）" % a["total"])
 	_check("G2", not a["holder"]["placeholder_seen"], "无占位战斗结果混入")
+	var wins := 0
+	for r in a["round_scores"]:
+		if bool(r.get("win", false)):
+			wins += 1
+	_check("G2", wins > 0, "胜负分布合理：固定 seed 至少一胜（实际 %d 胜，D7 防回归）" % wins)
 
 # --- G3 契约闭环 ---
 func _g3_loop_contract(a: Dictionary) -> void:
