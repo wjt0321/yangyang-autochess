@@ -20,6 +20,7 @@ extends Node
 ##   G14 主动技能（T13d A1）逐 effect 生效 / target_rule 分派 / 语义补全 / 新状态 / 事件契约 / 确定性 / 对账
 ##   G15 角色被动（T13d A2）逐被动生效 / 减伤乘区 / 受疗乘区 / 移速 / 灼烧 group / 击杀叠加 / 事件契约 / 确定性 / 对账
 ##   G16 零收益被动修正（T13d A2b）移速累积余数（逐 tick 回归 + 少用 tick）/ 被动传播半径 / 事件契约 / 确定性 / 对账
+##   G17 回放器演出（T13d A3）10 种 status 落点分派 / 驱散分支 / 护盾条 / shot-pierce-aoe-blink / 事件契约 / 确定性
 ##
 ## 动态化纪律：生产类一律经 ResourceLoader.exists() + load() + Script.call() 取用，
 ## autoload 一律经 root.get_node_or_null() 取用——本文件不出现任何生产类名/自动加载标识符，
@@ -52,7 +53,7 @@ var _pass_count := 0
 var _group := "G0"
 var _group_checks: Dictionary = {}      # 断言组 → 本组实际执行的断言条数（防运行时错误静默中断）
 var _group_done: Dictionary = {}        # 断言组 → 是否执行到组尾（防运行时错误把整组静默中断）
-const ALL_GROUPS := ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9", "G11", "G12", "G13", "G14", "G15", "G16"]
+const ALL_GROUPS := ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9", "G11", "G12", "G13", "G14", "G15", "G16", "G17"]
 
 
 # ---------------------------------------------------------------- 断言工具
@@ -217,6 +218,8 @@ func _ready() -> void:
 	_group_done["G15"] = true
 	_g16_passive_fixes()
 	_group_done["G16"] = true
+	_g17_stage_performance()
+	_group_done["G17"] = true
 	_self_check()
 	print("--- 汇总 ---")
 	print("通过 %d / 失败 %d / 跳过 %d" % [_pass_count, _failures.size(), _skips.size()])
@@ -3444,3 +3447,437 @@ func _g16_event_contract() -> void:
 	if not diffs.is_empty():
 		_check("G16-3 对账差异：" + "；".join(diffs.slice(0, 5)), false)
 	stage.queue_free()
+# ---------------------------------------------------------------- G17 回放器技能演出（T13d · A3）
+#
+# G17-1  10 种 status 的演出落点：8 种目标型落在 target，2 种自身型落在 actor
+# G17-2  reason == "cleanse" 走驱散分支（不再落默认「状态结束」）
+# G17-3  护盾：status_applied(shield) 增加 / absorbed 减少 / 终态与 result.units[].shield 一致
+# G17-4  skill 的 shot / pierce / aoe 与 move 的 blink 都有对应演出分支；字段缺失不报错
+# G17-5  G12-2 仍绿：真实对局出现的事件 type 全部被识别，未知 type 计数为 0
+# G17-6  确定性与对账：同 seed 两次回放的 ticker 序列一致；skip() 后终态一致
+#
+# 合成事件严格对齐 core 侧 EventLog 的字段形态
+# （actor / actor_side / actor_index / actor_cell + target 同构四字段）；
+# 落点表在本文件独立重写一遍（以任务书 A3-1 表为准），不复用实现里的常量。
+
+## G17 合成单位的引用四元组：[side, 实例序号, id, 逻辑 cell]。
+const G17_OURS_A0 := [0, 0, "A0", [0, 0]]
+const G17_OURS_A1 := [0, 1, "A1", [1, 0]]
+const G17_ENEMY_B0 := [1, 0, "B0", [0, 0]]
+const G17_ENEMY_B1 := [1, 1, "B1", [1, 0]]
+
+
+## G17-1 用例表：10 种 status 的 actor / target / 期望落点 / ticker 关键字 / 附加字段。
+func _g17_status_cases() -> Array:
+	return [
+		{"status": "self_atk_speed_buff", "actor": G17_OURS_A0, "target": [], "landing": "A0",
+			"keyword": "攻速提升", "extra": {"stacks": 1, "duration": 3.0}},
+		{"status": "move_speed_buff", "actor": G17_OURS_A1, "target": [], "landing": "A1",
+			"keyword": "移速提升", "extra": {"value": 0.2}},
+		{"status": "aura_heal_received", "actor": G17_OURS_A0, "target": G17_OURS_A1, "landing": "A1",
+			"keyword": "受疗加成提升", "extra": {"value": 0.1}},
+		{"status": "damage_reduction", "actor": G17_OURS_A0, "target": G17_OURS_A1, "landing": "A1",
+			"keyword": "获得减伤", "extra": {"value": 0.2}},
+		{"status": "intent_reveal", "actor": G17_OURS_A0, "target": G17_ENEMY_B1, "landing": "B1",
+			"keyword": "意图被看破", "extra": {}},
+		{"status": "armor_break", "actor": G17_OURS_A0, "target": G17_ENEMY_B0, "landing": "B0",
+			"keyword": "被破甲", "extra": {"ratio": 0.3, "duration": 3.0}},
+		{"status": "shield", "actor": G17_OURS_A0, "target": G17_OURS_A1, "landing": "A1",
+			"keyword": "获得护盾", "extra": {"amount": 20.0}},
+		{"status": "taunt", "actor": G17_OURS_A1, "target": G17_ENEMY_B0, "landing": "B0",
+			"keyword": "被嘲讽", "extra": {"duration": 3.0}},
+		{"status": "atk_debuff", "actor": G17_OURS_A1, "target": G17_ENEMY_B1, "landing": "B1",
+			"keyword": "攻击被削弱", "extra": {"value": 0.2, "duration": 3.0}},
+		{"status": "hot", "actor": G17_OURS_A0, "target": G17_OURS_A1, "landing": "A1",
+			"keyword": "获得持续治疗", "extra": {"ratio": 0.1, "duration": 3.0}},
+	]
+
+
+## G17 合成 snapshot：我方 2 只 + 敌方 2 只。
+func _g17_snapshot() -> Dictionary:
+	return {
+		"round": 1,
+		"units_a": [
+			{"id": "A0", "cell": [0, 0], "hp": 100.0, "max_hp": 100.0, "name": "甲", "star": 1},
+			{"id": "A1", "cell": [1, 0], "hp": 100.0, "max_hp": 100.0, "name": "乙", "star": 1},
+		],
+		"units_b": [
+			{"id": "B0", "cell": [0, 0], "hp": 100.0, "max_hp": 100.0, "name": "丙", "star": 1},
+			{"id": "B1", "cell": [1, 0], "hp": 100.0, "max_hp": 100.0, "name": "丁", "star": 1},
+		],
+		"synergies": [],
+	}
+
+
+## G17 合成事件：基础三键 + actor/target 引用四字段 + 业务字段（对齐 core 侧 EventLog 口径）。
+func _g17_event(type: String, tick: int, time: float, actor: Array, target: Array = [],
+		extra: Dictionary = {}) -> Dictionary:
+	var ev := {"tick": tick, "time": time, "type": type}
+	var a: Array = actor
+	ev["actor"] = str(a[2])
+	ev["actor_side"] = int(a[0])
+	ev["actor_index"] = int(a[1])
+	ev["actor_cell"] = [int(a[3][0]), int(a[3][1])]
+	if not target.is_empty():
+		var t: Array = target
+		ev["target"] = str(t[2])
+		ev["target_side"] = int(t[0])
+		ev["target_index"] = int(t[1])
+		ev["target_cell"] = [int(t[3][0]), int(t[3][1])]
+	for k: Variant in extra.keys():
+		ev[str(k)] = extra[k]
+	return ev
+
+
+## G17 合成战场：{snapshot, result}。shield_units = {"side:index": 终态护盾}（缺省不写 shield 字段）。
+func _g17_battle(log: Array, shield_units: Dictionary = {}) -> Dictionary:
+	var snapshot := _g17_snapshot()
+	var table: Array = []
+	for side in 2:
+		var team: Array = snapshot["units_a"] if side == 0 else snapshot["units_b"]
+		for i in team.size():
+			var u: Dictionary = team[i]
+			var row := {
+				"id": str(u["id"]),
+				"side": side,
+				"index": i,
+				"cell": u["cell"],
+				"hp": float(u["hp"]),
+				"max_hp": float(u["max_hp"]),
+				"is_alive": true,
+			}
+			var key := "%d:%d" % [side, i]
+			if shield_units.has(key):
+				row["shield"] = float(shield_units[key])
+			table.append(row)
+	return {
+		"snapshot": snapshot,
+		"result": {"winner": 0, "log": log, "units": table, "replay_hash": "g17-synthetic"},
+	}
+
+
+func _g17_any_contains(texts: Array, needle: String) -> bool:
+	for t in texts:
+		if str(t).contains(needle):
+			return true
+	return false
+
+
+func _g17_shield_of(markers: Array, unit_id: String) -> float:
+	for m in markers:
+		var md: Dictionary = m
+		if str(md.get("id", "")) == unit_id:
+			return float(md.get("shield", 0.0))
+	return -1.0
+
+
+## G17 总入口（组内顺序固定）。
+func _g17_stage_performance() -> void:
+	_group = "G17"
+	if not _require([PATH_STAGE], []):
+		return
+	var stage_scene := load(PATH_STAGE) as PackedScene
+	_check("G17-1 battle_stage.tscn 可加载", stage_scene != null)
+	if stage_scene == null:
+		return
+	var stage = stage_scene.instantiate()
+	add_child(stage)
+	stage.call("set_turbo", true)
+	_g17_status_dispatch(stage)
+	_g17_cleanse(stage)
+	_g17_shield(stage)
+	_g17_skill_fields(stage)
+	_g17_contract(stage)
+	_g17_determinism(stage)
+	stage.queue_free()
+
+
+## G17-1：10 种 status 的演出落点（8 目标型 → target / 2 自身型 → actor）。
+func _g17_status_dispatch(stage: Object) -> void:
+	var cases := _g17_status_cases()
+	var log: Array = []
+	for i in cases.size():
+		var c: Dictionary = cases[i]
+		var extra: Dictionary = (c["extra"] as Dictionary).duplicate()
+		extra["status"] = str(c["status"])
+		log.append(_g17_event("status_applied", i, float(i) * 0.1, c["actor"], c["target"], extra))
+	var battle := _g17_battle(log)
+	stage.call("setup", battle["snapshot"], battle["result"])
+	stage.call("start_replay")
+	var landings: Array = stage.call("get_status_landings")
+	_check_eq("G17-1 10 种 status 各落一条演出记录", landings.size(), cases.size())
+	var wrong: Array[String] = []
+	var self_cases := 0
+	var target_cases := 0
+	for i in mini(landings.size(), cases.size()):
+		var c2: Dictionary = cases[i]
+		var l: Dictionary = landings[i]
+		var status := str(c2["status"])
+		if str(l.get("status", "")) != status:
+			wrong.append("%s 状态错位" % status)
+			continue
+		if str(l.get("landing_id", "")) != str(c2["landing"]):
+			wrong.append("%s 落在 %s（应 %s）" % [status, str(l.get("landing_id", "")), str(c2["landing"])])
+		if status == "self_atk_speed_buff" or status == "move_speed_buff":
+			self_cases += 1
+		else:
+			target_cases += 1
+	_check("G17-1 10 种 status 的演出落点全部正确", wrong.is_empty())
+	if not wrong.is_empty():
+		_check("G17-1 落点错误：" + "；".join(wrong), false)
+	_check_eq("G17-1 自身型 status 计数（落 actor）", self_cases, 2)
+	_check_eq("G17-1 目标型 status 计数（落 target）", target_cases, 8)
+	var markers: Array = stage.call("get_status_markers")
+	var marker_wrong: Array[String] = []
+	for c3 in cases:
+		var cd: Dictionary = c3
+		var found := false
+		for m in markers:
+			var md: Dictionary = m
+			if str(md.get("id", "")) == str(cd["landing"]):
+				var sts: Array = md.get("statuses", [])
+				if sts.has(str(cd["status"])):
+					found = true
+		if not found:
+			marker_wrong.append("%s 未落在 %s" % [str(cd["status"]), str(cd["landing"])])
+	_check("G17-1 每个 status 的标记都登记在落点单位身上", marker_wrong.is_empty())
+	if not marker_wrong.is_empty():
+		_check("G17-1 标记错误：" + "；".join(marker_wrong), false)
+	var tickers: Array = stage.call("get_ticker_history")
+	_check_eq("G17-1 每种 status 各出一条 ticker", tickers.size(), cases.size())
+	var atk_speed_hits := 0
+	var kw_wrong: Array[String] = []
+	for i2 in mini(tickers.size(), cases.size()):
+		var c4: Dictionary = cases[i2]
+		var text := str(tickers[i2])
+		if text.contains("攻速"):
+			atk_speed_hits += 1
+		if not text.contains(str(c4["keyword"])):
+			kw_wrong.append("%s 缺关键字「%s」（实际：%s）" % [str(c4["status"]), str(c4["keyword"]), text])
+	_check("G17-1 ticker 文案按 status 分派且各带关键字", kw_wrong.is_empty())
+	if not kw_wrong.is_empty():
+		_check("G17-1 ticker 文案错误：" + "；".join(kw_wrong), false)
+	_check_eq("G17-1 只有 self_atk_speed_buff 出现攻速文案（无「攻速↑」误报）", atk_speed_hits, 1)
+
+
+## G17-2：reason == "cleanse" 走驱散分支（不再落默认「状态结束」）。
+func _g17_cleanse(stage: Object) -> void:
+	var cases := [
+		{"status": "burn", "keyword": "驱散·灼烧"},
+		{"status": "atk_debuff", "keyword": "驱散·削弱"},
+		{"status": "armor_break", "keyword": "驱散·破甲"},
+		{"status": "taunt", "keyword": "驱散·嘲讽"},
+	]
+	var bad: Array[String] = []
+	for c in cases:
+		var cd: Dictionary = c
+		var status := str(cd["status"])
+		var log: Array = [
+			_g17_event("status_applied", 0, 0.0, G17_ENEMY_B0, G17_ENEMY_B0, {"status": status, "duration": 3.0}),
+			_g17_event("status_expired", 1, 0.5, G17_ENEMY_B0, [], {"reason": "cleanse", "status": status}),
+		]
+		var battle := _g17_battle(log)
+		stage.call("setup", battle["snapshot"], battle["result"])
+		stage.call("start_replay")
+		var tickers: Array = stage.call("get_ticker_history")
+		var text := ""
+		if tickers.size() > 0:
+			text = str(tickers[tickers.size() - 1])
+		if not text.contains(str(cd["keyword"])):
+			bad.append("%s 驱散文案错（实际：%s）" % [status, text])
+		if text.contains("状态结束"):
+			bad.append("%s 落到了默认「状态结束」" % status)
+		var landings: Array = stage.call("get_status_landings")
+		var last: Dictionary = {}
+		if landings.size() > 0:
+			last = landings[landings.size() - 1]
+		if str(last.get("reason", "")) != "cleanse" or str(last.get("status", "")) != status:
+			bad.append("%s 驱散落点记录不对" % status)
+		if str(last.get("landing_id", "")) != "B0":
+			bad.append("%s 驱散落点不是状态拥有者" % status)
+		var markers: Array = stage.call("get_status_markers")
+		var cleared := false
+		for m in markers:
+			var md: Dictionary = m
+			if str(md.get("id", "")) == "B0":
+				var sts: Array = md.get("statuses", [])
+				cleared = not sts.has(status)
+		if not cleared:
+			bad.append("%s 驱散后标记未清除" % status)
+	_check("G17-2 reason == cleanse 按被移除的 status 分派驱散文案并清标记", bad.is_empty())
+	if not bad.is_empty():
+		_check("G17-2 驱散分支错误：" + "；".join(bad), false)
+
+
+## G17-3：护盾增加 / 吸收减少 / 终态与 result.units[].shield 一致。
+func _g17_shield(stage: Object) -> void:
+	var log: Array = [
+		_g17_event("status_applied", 0, 0.0, G17_OURS_A0, G17_OURS_A1, {"status": "shield", "amount": 30.0}),
+		_g17_event("attack", 1, 0.5, G17_ENEMY_B0, G17_OURS_A1,
+			{"amount": 10.0, "absorbed": 12.0, "target_hp_after": 90.0, "target_max_hp": 100.0}),
+	]
+	var battle := _g17_battle(log)
+	stage.call("setup", battle["snapshot"], battle["result"])
+	stage.call("start_replay")
+	var markers: Array = stage.call("get_status_markers")
+	_check_num("G17-3 护盾：施加 30 − 吸收 12 = 18", _g17_shield_of(markers, "A1"), 18.0)
+	var b2 := _g17_battle(log, {"0:1": 5.0})
+	stage.call("setup", b2["snapshot"], b2["result"])
+	stage.call("skip")
+	var markers2: Array = stage.call("get_status_markers")
+	_check_num("G17-3 终态取 result.units[].shield 权威值", _g17_shield_of(markers2, "A1"), 5.0)
+	var b3 := _g17_battle(log)
+	stage.call("setup", b3["snapshot"], b3["result"])
+	stage.call("skip")
+	var markers3: Array = stage.call("get_status_markers")
+	_check_num("G17-3 result.units 无 shield 时回退到 log 推导账本", _g17_shield_of(markers3, "A1"), 18.0)
+
+
+## G17-4：shot / pierce / aoe / blink 分支 + 字段缺失不报错。
+func _g17_skill_fields(stage: Object) -> void:
+	var consts: Dictionary = stage.get_script().get_script_constant_map()
+	var names: Dictionary = consts.get("SKILL_EFFECT_NAMES", {})
+	_check_eq("G17-4 技能中文名表覆盖 10 种 effect_type", names.size(), 10)
+	var missing: Array[String] = []
+	for e in ["dash_damage", "blink_strike", "piercing_shot", "multi_shot",
+			"single_burst_armor_break", "aoe_magic_burn", "shield_and_cleanse",
+			"taunt_shield", "cleanse_allies_weaken_enemies", "heal_over_time"]:
+		if not names.has(str(e)) or str(names.get(str(e), "")) == "":
+			missing.append(str(e))
+	_check("G17-4 10 种 effect_type 都有中文名（无空项）", missing.is_empty())
+	if not missing.is_empty():
+		_check("G17-4 缺中文名：" + "、".join(missing), false)
+	var log: Array = [
+		_g17_event("skill", 0, 0.0, G17_OURS_A0, G17_ENEMY_B0, {"effect": "multi_shot", "amount": 5.0, "shot": 2}),
+		_g17_event("skill", 1, 0.2, G17_OURS_A0, G17_ENEMY_B0, {"effect": "piercing_shot", "amount": 5.0, "pierce": true}),
+		_g17_event("skill", 2, 0.4, G17_OURS_A0, G17_ENEMY_B0, {"effect": "aoe_magic_burn", "amount": 5.0, "aoe": true}),
+		_g17_event("move", 3, 0.6, G17_ENEMY_B0, [], {"from_cell": [0, 0], "to_cell": [1, 0], "blink": true}),
+	]
+	var battle := _g17_battle(log)
+	stage.call("setup", battle["snapshot"], battle["result"])
+	stage.call("start_replay")
+	var texts: Array = []
+	for t in stage.call("get_ticker_history"):
+		texts.append(str(t))
+	_check("G17-4 shot > 0 文案带发数", _g17_any_contains(texts, "第2发"))
+	_check("G17-4 pierce 画贯穿弹道（文案带贯穿）", _g17_any_contains(texts, "贯穿"))
+	_check("G17-4 aoe 画范围圈（文案带范围）", _g17_any_contains(texts, "范围"))
+	_check("G17-4 blink 走瞬闪分支（不滑动）", _g17_any_contains(texts, "瞬闪"))
+	var log2: Array = [
+		_g17_event("skill", 0, 0.0, G17_OURS_A1, G17_ENEMY_B1, {"effect": "piercing_shot", "amount": 5.0}),
+		_g17_event("move", 1, 0.2, G17_ENEMY_B1, [], {"from_cell": [1, 0], "to_cell": [0, 0]}),
+	]
+	var battle2 := _g17_battle(log2)
+	stage.call("setup", battle2["snapshot"], battle2["result"])
+	stage.call("start_replay")
+	var texts2: Array = []
+	for t2 in stage.call("get_ticker_history"):
+		texts2.append(str(t2))
+	_check("G17-4 缺 shot 字段时不出多发分支", not _g17_any_contains(texts2, "第"))
+	_check("G17-4 缺 pierce 字段时不出贯穿分支", not _g17_any_contains(texts2, "贯穿"))
+	_check("G17-4 缺 aoe 字段时不出范围分支", not _g17_any_contains(texts2, "范围"))
+	_check("G17-4 缺 blink 字段时走普通移动分支", not _g17_any_contains(texts2, "瞬闪"))
+	_check_eq("G17-4 字段缺失不产生未知事件类型", int(stage.call("get_unknown_type_count")), 0)
+
+
+## G17-5：G12-2 仍绿 + 真实对局的落点与事件口径逐条一致 + 未知 type 计数为 0。
+func _g17_contract(stage: Object) -> void:
+	var battles := _g12_collect_battles(MATCH_SEED)
+	_check("G17-5 收集到真实战斗（%d 场）" % battles.size(), battles.size() > 0)
+	if battles.is_empty():
+		return
+	var seen: Dictionary = {}
+	for b in battles:
+		var bd: Dictionary = b
+		var res: Dictionary = bd.get("result", {})
+		for e in res.get("log", []):
+			var ed: Dictionary = e
+			seen[str(ed.get("type", ""))] = true
+	var unknown: Array[String] = []
+	for t2 in seen.keys():
+		if not bool(stage.call("handles_event_type", str(t2))):
+			unknown.append(str(t2))
+	_check("G17-5 G12-2 仍绿：%d 类事件全部被回放器识别" % seen.size(), unknown.is_empty())
+	if unknown.size() > 0:
+		_check("G17-5 未识别事件类型：" + "、".join(unknown), false)
+	var bad: Array[String] = []
+	var status_seen: Dictionary = {}
+	var total_landings := 0
+	for b2 in battles:
+		var bd2: Dictionary = b2
+		var snap: Dictionary = bd2.get("snapshot", {})
+		var res2: Dictionary = bd2.get("result", {})
+		stage.call("setup", snap, res2)
+		stage.call("start_replay")
+		var landings: Array = stage.call("get_status_landings")
+		total_landings += landings.size()
+		var expected := 0
+		for e2 in res2.get("log", []):
+			var ed2: Dictionary = e2
+			var et2 := str(ed2.get("type", ""))
+			if et2 == "status_applied" or et2 == "status_expired":
+				expected += 1
+		if landings.size() != expected:
+			bad.append("落点记录 %d ≠ 状态事件 %d" % [landings.size(), expected])
+			continue
+		var li := 0
+		for e3 in res2.get("log", []):
+			var ed3: Dictionary = e3
+			var et3 := str(ed3.get("type", ""))
+			if et3 != "status_applied" and et3 != "status_expired":
+				continue
+			var l: Dictionary = landings[li]
+			li += 1
+			var status := str(ed3.get("status", ""))
+			status_seen[status] = true
+			var expect_id := ""
+			if et3 == "status_expired":
+				expect_id = str(ed3.get("actor", ""))
+			elif status == "self_atk_speed_buff" or status == "move_speed_buff":
+				expect_id = str(ed3.get("actor", ""))
+			else:
+				expect_id = str(ed3.get("target", ""))
+				if expect_id.is_empty():
+					expect_id = str(ed3.get("actor", ""))
+			if str(l.get("landing_id", "")) != expect_id:
+				bad.append("%s 落点 %s ≠ 期望 %s" % [status, str(l.get("landing_id", "")), expect_id])
+	_check("G17-5 真实对局的状态落点与事件口径逐条一致（%d 条落点）" % total_landings, bad.is_empty())
+	if not bad.is_empty():
+		_check("G17-5 落点差异：" + "；".join(bad.slice(0, 5)), false)
+	_check_eq("G17-5 未知事件类型计数仍为 0", int(stage.call("get_unknown_type_count")), 0)
+	var keys: Array = status_seen.keys()
+	keys.sort()
+	print("[INFO] G17 真实对局出现的 status：" + "、".join(keys))
+
+
+## G17-6：确定性（ticker 序列一致）与对账（skip 后终态一致）。
+func _g17_determinism(stage: Object) -> void:
+	var cases := _g17_status_cases()
+	var log: Array = []
+	for i in cases.size():
+		var c: Dictionary = cases[i]
+		var extra: Dictionary = (c["extra"] as Dictionary).duplicate()
+		extra["status"] = str(c["status"])
+		log.append(_g17_event("status_applied", i, float(i) * 0.1, c["actor"], c["target"], extra))
+	var battle := _g17_battle(log)
+	stage.call("setup", battle["snapshot"], battle["result"])
+	stage.call("start_replay")
+	var first_tickers: Array = stage.call("get_ticker_history")
+	var first_states: Array = stage.call("get_unit_states")
+	var first_landings: Array = stage.call("get_status_landings")
+	var first_markers: Array = stage.call("get_status_markers")
+	stage.call("setup", battle["snapshot"], battle["result"])
+	stage.call("start_replay")
+	var second_tickers: Array = stage.call("get_ticker_history")
+	var second_states: Array = stage.call("get_unit_states")
+	var second_landings: Array = stage.call("get_status_landings")
+	_check("G17-6 同 seed 两次回放的 ticker 序列一致", first_tickers == second_tickers)
+	_check("G17-6 同 seed 两次回放的落点记录一致", first_landings == second_landings)
+	_check("G17-6 同 seed 两次回放的终态一致", first_states == second_states)
+	stage.call("setup", battle["snapshot"], battle["result"])
+	stage.call("skip")
+	var skipped_states: Array = stage.call("get_unit_states")
+	var skipped_markers: Array = stage.call("get_status_markers")
+	_check("G17-6 skip() 后终态与完整回放终态一致", skipped_states == first_states)
+	_check_num("G17-6 skip() 后护盾与完整回放一致",
+		_g17_shield_of(skipped_markers, "A1"), _g17_shield_of(first_markers, "A1"))
