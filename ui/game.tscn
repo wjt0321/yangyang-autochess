@@ -126,6 +126,32 @@ label_settings = SubResource("LS_title")
 text = "羁绊 无"
 autowrap_mode = 3
 
+[node name="OpponentPreview" type="VBoxContainer" parent="Margin/VBox"]
+layout_mode = 2
+theme_override_constants/separation = 2
+
+[node name="Head" type="HBoxContainer" parent="Margin/VBox/OpponentPreview"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="Title" type="Label" parent="Margin/VBox/OpponentPreview/Head"]
+layout_mode = 2
+label_settings = SubResource("LS_title")
+text = "对手预览"
+
+[node name="SynergyLabel" type="Label" parent="Margin/VBox/OpponentPreview/Head"]
+layout_mode = 2
+size_flags_horizontal = 3
+label_settings = SubResource("LS_dim")
+text = ""
+
+[node name="Grid" type="GridContainer" parent="Margin/VBox/OpponentPreview"]
+layout_mode = 2
+size_flags_horizontal = 4
+theme_override_constants/h_separation = 2
+theme_override_constants/v_separation = 2
+columns = 5
+
 [node name="BoardTitle" type="Label" parent="Margin/VBox"]
 layout_mode = 2
 label_settings = SubResource("LS_title")
