@@ -251,17 +251,29 @@ static func _tick_move(unit: Dictionary, enemies: Array, units: Array, board: Di
 	var cfg: Dictionary = Effects.mechanics().get("move", {})
 	var interval := move_interval(unit)
 	var step_cells := maxi(1, int(cfg.get("cells_per_step", 1)))
-	unit["move_remaining"] = maxf(0.0, float(unit.get("move_remaining", 0.0)) - TICK_SECONDS)
-	if float(unit.get("move_remaining", 0.0)) > EPSILON:
+	# T13d A2b：移动计时改「累积余数」——计数不再钳到 0，负值 = 本 tick 的超出量（欠账）。
+	#   - 本 tick 开头计数已 ≤ EPS（本来就该动）→ 视为「准时」，不欠账；
+	#   - 越过零点才动（计数 > EPS）→ 把超出量并进下一轮间隔（+= interval），余数不丢；
+	#   - 本 tick 没移动（够得着 / 无敌可打 / 被挡）→ 计数归零，下 tick 立刻重试（不累积欠账）。
+	# 不变量：间隔恰为 tick 整数倍时（如 balance 的 0.5s ÷ 0.1s），逐 tick 行为与改动前完全一致；
+	# 间隔非整数倍时（如移速被动 0.5 ÷ 1.2 = 0.4167s），超出量带入下一轮 → 移速真正生效。
+	var remaining := float(unit.get("move_remaining", 0.0))
+	var ready_now := remaining <= EPSILON
+	remaining -= TICK_SECONDS
+	unit["move_remaining"] = remaining
+	if remaining > EPSILON:
 		return
 	if not _has_living(enemies):
+		unit["move_remaining"] = 0.0
 		return
 	# 够得着就不动（射程口径含技能位移格数，与 _tick_skill 一致）。
 	# T13d A1：尊重嘲讽——嘲讽者在射程外时也算「够不着」，照常向嘲讽者靠近。
 	if Targets.nearest_enemy(unit, enemies, _effective_reach(unit), true) != null:
+		unit["move_remaining"] = 0.0
 		return
 	var target: Variant = Targets.nearest_enemy(unit, enemies, INF, true)
 	if target == null:
+		unit["move_remaining"] = 0.0
 		return
 	var side := int(unit.get("side", 0))
 	var rows := maxi(1, int(board.get("rows", 2)))
@@ -276,9 +288,11 @@ static func _tick_move(unit: Dictionary, enemies: Array, units: Array, board: Di
 			break
 		to_cell = next_cell
 	if to_cell == from_cell:
+		unit["move_remaining"] = 0.0
 		return
 	unit["cell"] = to_cell
-	unit["move_remaining"] = interval
+	# 累积余数：超出量（欠账）带进下一轮；准时触发不欠账（与改动前逐 tick 一致）。
+	unit["move_remaining"] = interval if ready_now else remaining + interval
 	var fields := {}
 	fields.merge(EventLog.actor_fields(unit))
 	fields.merge(EventLog.move_fields(from_cell, to_cell))
@@ -620,7 +634,14 @@ static func _passive_on_skill_hit(unit: Dictionary, targets: Array, units: Array
 		return
 	var side := int(unit.get("side", 0))
 	var cfg: Dictionary = Effects.mechanics().get("burn_spread", {})
-	var radius := int(cfg.get("radius", 1))
+	# T13d A2b：被动路径专用半径 = 技能 AoE 半径 + 1（技能 AoE 圈内的目标都已被同来源灼烧，
+	# 半径等于 AoE 半径时几乎不存在合法传播目标）；radius_cells 缺省 → burn_spread.radius + 1。
+	# 羁绊路径（Mechanics.tick_spread）仍用 balance 的 burn_spread.radius，不受影响。
+	var radius := int(cfg.get("radius", 1)) + 1
+	var active: Dictionary = unit.get("skill_active", {})
+	var skill_params: Dictionary = active.get("params", {})
+	if skill_params.has("radius_cells"):
+		radius = int(skill_params.get("radius_cells", 0)) + 1
 	var ratio := float(cfg.get("dps_ratio", 0.5))
 	var duration := float(Effects.mechanics().get("burn", {}).get("duration", 3.0))
 	for t in targets:
