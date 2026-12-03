@@ -136,6 +136,8 @@ static func apply_auras(units: Array, effects: Array, camp_elements: Dictionary,
 			records.append({
 				"actor": str(unit.get("id", "")),
 				"actor_side": int(unit.get("side", 0)),
+				# T13a A1b：aura_applied 也带 actor（事件契约要求有 actor 必有 actor_index）。
+				"actor_index": int(unit.get("index", -1)),
 				"actor_cell": EventLog.cell_array(unit.get("cell", Vector2i.ZERO)),
 				"stat": stat,
 				"value": value,

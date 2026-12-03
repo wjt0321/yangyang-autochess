@@ -7,6 +7,9 @@ extends RefCounted
 ##   业务字段里的浮点一律按 4 位取整——模拟器侧与机制层共用这一套口径（原先两套不一致）。
 ## - `actor_fields()` / `target_fields()` 生成「单位引用」字段（id / side / 逻辑 cell），
 ##   供事件带上敌我归属与坐标——敌我可能抽到同一个角色 id，回放器必须按 (side, id) 定位。
+## - T13a A1b：单位引用追加**实例序号** `actor_index` / `target_index`（单位在 units_a /
+##   units_b 数组中的下标）——同侧可以同时上两张同名卡，(side, id) 仍不唯一，
+##   (side, index) 才是唯一键。纯新增字段：既有字段名与语义一律不动（A2 回放器按字段名读）。
 ## - 位移事件一律带 `from_cell` / `to_cell`（逻辑 cell，不做战场映射）。
 ## - 字段名不得与基础键 tick / time / type 冲突（写入会覆盖基础键），冲突时跳过并告警。
 ##
@@ -28,20 +31,25 @@ static func cell_array(cell: Vector2i) -> Array:
 	return [cell.x, cell.y]
 
 
-## 单位引用字段（事件里的 actor）：id + side + 当前逻辑格。
+## 单位引用字段（事件里的 actor）：id + side + 实例序号 + 当前逻辑格。
+## T13a A1b：`actor_index` = 单位在 units_a / units_b 数组中的下标（归一化时的 index），
+## 同侧同名多实例时靠它区分；缺字段时为 -1（未知）。
 static func actor_fields(unit: Dictionary) -> Dictionary:
 	return {
 		"actor": str(unit.get("id", "")),
 		"actor_side": int(unit.get("side", 0)),
+		"actor_index": int(unit.get("index", -1)),
 		"actor_cell": cell_array(unit.get("cell", Vector2i.ZERO)),
 	}
 
 
-## 目标引用字段（事件里的 target）：id + side + 当前逻辑格。
+## 目标引用字段（事件里的 target）：id + side + 实例序号 + 当前逻辑格。
+## T13a A1b：`target_index` 语义同 `actor_index`。
 static func target_fields(unit: Dictionary) -> Dictionary:
 	return {
 		"target": str(unit.get("id", "")),
 		"target_side": int(unit.get("side", 0)),
+		"target_index": int(unit.get("index", -1)),
 		"target_cell": cell_array(unit.get("cell", Vector2i.ZERO)),
 	}
 
