@@ -1,0 +1,349 @@
+[gd_scene load_steps=14 format=3]
+
+[ext_resource type="Script" path="res://ui/battle_stage.gd" id="1_stage"]
+
+[sub_resource type="LabelSettings" id="LS_title"]
+font_size = 15
+font_color = Color(0, 0.878431, 0.541176, 1)
+
+[sub_resource type="LabelSettings" id="LS_info"]
+font_size = 10
+font_color = Color(0.839216, 0.968627, 0.941176, 1)
+
+[sub_resource type="LabelSettings" id="LS_dim"]
+font_size = 10
+font_color = Color(0.498039, 0.658824, 0.619608, 1)
+
+[sub_resource type="LabelSettings" id="LS_overtime"]
+font_size = 13
+font_color = Color(1, 0.541176, 0.278431, 1)
+
+[sub_resource type="LabelSettings" id="LS_result"]
+font_size = 30
+font_color = Color(1, 0.85, 0.4, 1)
+outline_size = 6
+outline_color = Color(0, 0, 0, 0.85)
+
+[sub_resource type="StyleBoxFlat" id="SB_btn"]
+bg_color = Color(0.078431, 0.105882, 0.180392, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.117647, 0.227451, 0.290196, 1)
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
+
+[sub_resource type="StyleBoxFlat" id="SB_btn_hover"]
+bg_color = Color(0.117647, 0.164706, 0.254902, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0, 0.878431, 0.541176, 1)
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
+
+[sub_resource type="StyleBoxFlat" id="SB_btn_skip"]
+bg_color = Color(0.286275, 0.101961, 0.152941, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(1, 0.301961, 0.427451, 1)
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
+
+[sub_resource type="StyleBoxFlat" id="SB_bar_bg"]
+bg_color = Color(0.054902, 0.070588, 0.117647, 1)
+corner_radius_top_left = 2
+corner_radius_top_right = 2
+corner_radius_bottom_right = 2
+corner_radius_bottom_left = 2
+
+[sub_resource type="StyleBoxFlat" id="SB_bar_ours"]
+bg_color = Color(0, 0.878431, 0.541176, 1)
+corner_radius_top_left = 2
+corner_radius_top_right = 2
+corner_radius_bottom_right = 2
+corner_radius_bottom_left = 2
+
+[sub_resource type="StyleBoxFlat" id="SB_bar_enemy"]
+bg_color = Color(1, 0.301961, 0.427451, 1)
+corner_radius_top_left = 2
+corner_radius_top_right = 2
+corner_radius_bottom_right = 2
+corner_radius_bottom_left = 2
+
+[node name="BattleStage" type="CanvasLayer"]
+layer = 10
+script = ExtResource("1_stage")
+
+[node name="Root" type="Control" parent="."]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="Backdrop" type="ColorRect" parent="Root"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+color = Color(0.023529, 0.023529, 0.047059, 0.97)
+
+[node name="Header" type="Control" parent="Root"]
+layout_mode = 1
+anchor_right = 1.0
+offset_left = 8.0
+offset_top = 6.0
+offset_right = -8.0
+offset_bottom = 32.0
+grow_horizontal = 2
+mouse_filter = 2
+
+[node name="TitleLabel" type="Label" parent="Root/Header"]
+layout_mode = 1
+offset_right = 180.0
+offset_bottom = 26.0
+mouse_filter = 2
+label_settings = SubResource("LS_title")
+text = "战斗回放"
+
+[node name="RoundLabel" type="Label" parent="Root/Header"]
+layout_mode = 1
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -180.0
+offset_right = 0.0
+offset_bottom = 26.0
+grow_horizontal = 0
+mouse_filter = 2
+label_settings = SubResource("LS_info")
+text = ""
+horizontal_alignment = 2
+
+[node name="OvertimeLabel" type="Label" parent="Root"]
+layout_mode = 1
+anchor_left = 0.5
+anchor_right = 0.5
+offset_left = -120.0
+offset_top = 32.0
+offset_right = 120.0
+offset_bottom = 54.0
+grow_horizontal = 2
+mouse_filter = 2
+label_settings = SubResource("LS_overtime")
+text = "加时"
+horizontal_alignment = 1
+vertical_alignment = 1
+visible = false
+
+[node name="Field" type="Control" parent="Root"]
+layout_mode = 1
+offset_left = 8.0
+offset_top = 58.0
+offset_right = 352.0
+offset_bottom = 456.0
+mouse_filter = 2
+
+[node name="Grid" type="Control" parent="Root/Field"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="Units" type="Control" parent="Root/Field"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="Fx" type="Control" parent="Root/Field"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="ResultLabel" type="Label" parent="Root"]
+layout_mode = 1
+anchor_left = 0.5
+anchor_right = 0.5
+offset_left = -130.0
+offset_top = 200.0
+offset_right = 130.0
+offset_bottom = 264.0
+grow_horizontal = 2
+mouse_filter = 2
+label_settings = SubResource("LS_result")
+text = ""
+horizontal_alignment = 1
+vertical_alignment = 1
+visible = false
+
+[node name="TickerLabel" type="Label" parent="Root"]
+layout_mode = 1
+offset_left = 10.0
+offset_top = 462.0
+offset_right = 350.0
+offset_bottom = 484.0
+mouse_filter = 2
+label_settings = SubResource("LS_dim")
+text = ""
+horizontal_alignment = 1
+vertical_alignment = 1
+autowrap_mode = 3
+
+[node name="Summary" type="VBoxContainer" parent="Root"]
+layout_mode = 1
+offset_left = 12.0
+offset_top = 492.0
+offset_right = 348.0
+offset_bottom = 534.0
+mouse_filter = 2
+theme_override_constants/separation = 4
+
+[node name="OursRow" type="HBoxContainer" parent="Root/Summary"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 6
+
+[node name="OursLabel" type="Label" parent="Root/Summary/OursRow"]
+custom_minimum_size = Vector2(30, 0)
+layout_mode = 2
+mouse_filter = 2
+label_settings = SubResource("LS_dim")
+text = "我方"
+
+[node name="OursBar" type="ProgressBar" parent="Root/Summary/OursRow"]
+custom_minimum_size = Vector2(0, 10)
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+mouse_filter = 2
+theme_override_styles/background = SubResource("SB_bar_bg")
+theme_override_styles/fill = SubResource("SB_bar_ours")
+show_percentage = false
+
+[node name="OursValue" type="Label" parent="Root/Summary/OursRow"]
+custom_minimum_size = Vector2(52, 0)
+layout_mode = 2
+mouse_filter = 2
+label_settings = SubResource("LS_dim")
+text = "0"
+horizontal_alignment = 2
+
+[node name="EnemyRow" type="HBoxContainer" parent="Root/Summary"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 6
+
+[node name="EnemyLabel" type="Label" parent="Root/Summary/EnemyRow"]
+custom_minimum_size = Vector2(30, 0)
+layout_mode = 2
+mouse_filter = 2
+label_settings = SubResource("LS_dim")
+text = "敌方"
+
+[node name="EnemyBar" type="ProgressBar" parent="Root/Summary/EnemyRow"]
+custom_minimum_size = Vector2(0, 10)
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+mouse_filter = 2
+theme_override_styles/background = SubResource("SB_bar_bg")
+theme_override_styles/fill = SubResource("SB_bar_enemy")
+show_percentage = false
+
+[node name="EnemyValue" type="Label" parent="Root/Summary/EnemyRow"]
+custom_minimum_size = Vector2(52, 0)
+layout_mode = 2
+mouse_filter = 2
+label_settings = SubResource("LS_dim")
+text = "0"
+horizontal_alignment = 2
+
+[node name="Controls" type="HBoxContainer" parent="Root"]
+layout_mode = 1
+offset_left = 12.0
+offset_top = 560.0
+offset_right = 348.0
+offset_bottom = 592.0
+mouse_filter = 2
+theme_override_constants/separation = 6
+
+[node name="Speed1" type="Button" parent="Root/Controls"]
+custom_minimum_size = Vector2(76, 32)
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_styles/normal = SubResource("SB_btn")
+theme_override_styles/hover = SubResource("SB_btn_hover")
+theme_override_styles/pressed = SubResource("SB_btn_hover")
+text = "1×"
+
+[node name="Speed2" type="Button" parent="Root/Controls"]
+custom_minimum_size = Vector2(76, 32)
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_styles/normal = SubResource("SB_btn")
+theme_override_styles/hover = SubResource("SB_btn_hover")
+theme_override_styles/pressed = SubResource("SB_btn_hover")
+text = "2×"
+
+[node name="Speed4" type="Button" parent="Root/Controls"]
+custom_minimum_size = Vector2(76, 32)
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_styles/normal = SubResource("SB_btn")
+theme_override_styles/hover = SubResource("SB_btn_hover")
+theme_override_styles/pressed = SubResource("SB_btn_hover")
+text = "4×"
+
+[node name="SkipButton" type="Button" parent="Root/Controls"]
+custom_minimum_size = Vector2(76, 32)
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_styles/normal = SubResource("SB_btn_skip")
+theme_override_styles/hover = SubResource("SB_btn_hover")
+theme_override_styles/pressed = SubResource("SB_btn_hover")
+text = "跳过"
+
+[node name="HintLabel" type="Label" parent="Root"]
+layout_mode = 1
+offset_left = 12.0
+offset_top = 598.0
+offset_right = 348.0
+offset_bottom = 620.0
+mouse_filter = 2
+label_settings = SubResource("LS_dim")
+text = ""
+horizontal_alignment = 1
+
+[node name="PlayerTimer" type="Timer" parent="Root"]
+wait_time = 0.1
+one_shot = true
+
+[node name="BannerTimer" type="Timer" parent="Root"]
+wait_time = 0.9
+one_shot = true

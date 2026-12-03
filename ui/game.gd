@@ -21,6 +21,8 @@ extends Control
 
 const ShopCardScene := preload("res://ui/shop_card.tscn")
 const SettlementScene := preload("res://ui/settlement.tscn")
+# T13a A2-1：战斗回放舞台（独立 CanvasLayer 覆盖，不参与 VBox 布局预算）。
+const BattleStageScene := preload("res://ui/battle_stage.tscn")
 
 # --- 玄学赛博暗场色板（GDD 6.2）---
 const COLOR_BG := Color("#0A0A12")
@@ -30,6 +32,9 @@ const COLOR_ACCENT := Color("#00E08A")
 const COLOR_TEXT := Color("#D6E8FF")
 const COLOR_DIM := Color("#7FA89E")
 const COLOR_PIP_OFF := Color("#2A3440")
+const COLOR_ENEMY := Color("#FF4D6D")
+const COLOR_ENEMY_DIM := Color("#FF8A9E")
+const PREVIEW_CELL := 20          # 战前对手迷你棋盘的单格尺寸（2 行 × 5 列）
 
 const LONG_PRESS_SEC := 0.45
 const SMOKE_ARG := "--t5-smoke"
@@ -41,8 +46,13 @@ var cell_buttons: Dictionary = {}      # Vector2i -> Button
 var bench_buttons: Array[Button] = []
 var last_result: Dictionary = {}       # 最近一次 battle_finished.result
 var last_snapshot: Dictionary = {}     # 最近一次 battle_started.snapshot
+var battle_stage: Node = null         # T13a A2-1：战斗回放舞台（BattleStage 场景实例）
+var _opponent_cells: Array[Panel] = [] # 战前预览迷你棋盘的 10 个格子
+var _replay_active: bool = false       # 回放期间禁用商店 / 板凳 / 布阵 / 开战
+var _replay_states: Array = []         # 最近一次回放结束时的单位状态（对账用）
+var _stage_size: Vector2 = Vector2.ZERO
 var settlement: Control = null
-var _signal_counts: Dictionary = {"round_started": 0, "shop_refreshed": 0, "battle_started": 0, "battle_finished": 0, "match_finished": 0}
+var _signal_counts: Dictionary = {"round_started": 0, "shop_refreshed": 0, "battle_started": 0, "battle_finished": 0, "match_finished": 0, "opponent_ready": 0}
 var _flash_timer: Timer = null
 
 @onready var gold_label: Label = $Margin/VBox/HUD/GoldLabel
@@ -58,6 +68,9 @@ var _flash_timer: Timer = null
 @onready var lock_button: Button = $Margin/VBox/Controls/LockButton
 @onready var sell_button: Button = $Margin/VBox/Controls/SellButton
 @onready var battle_button: Button = $Margin/VBox/Controls/BattleButton
+@onready var opponent_preview: VBoxContainer = $Margin/VBox/OpponentPreview
+@onready var opponent_grid: GridContainer = $Margin/VBox/OpponentPreview/Grid
+@onready var opponent_synergy_label: Label = $Margin/VBox/OpponentPreview/Head/SynergyLabel
 
 
 func _ready() -> void:
@@ -65,8 +78,12 @@ func _ready() -> void:
 	_connect_contract_signals()
 	_build_board()
 	_build_bench()
+	_build_opponent_preview()
+	_create_battle_stage()
 	_connect_controls()
 	if SMOKE_ARG in OS.get_cmdline_user_args():
+		# 无头自检：回放立即播完（演出节奏不参与断言），但仍走完整事件流。
+		battle_stage.set_turbo(true)
 		_run_self_check()
 		return
 	controller.start_match()
@@ -79,6 +96,7 @@ func _connect_contract_signals() -> void:
 	controller.round_started.connect(_on_round_started)
 	controller.shop_refreshed.connect(_on_shop_refreshed)
 	controller.battle_started.connect(_on_battle_started)
+	controller.opponent_ready.connect(_on_opponent_ready)
 	controller.battle_finished.connect(_on_battle_finished)
 	controller.match_finished.connect(_on_match_finished)
 
@@ -119,9 +137,37 @@ func _update_footer() -> void:
 func _on_battle_finished(result: Dictionary) -> void:
 	_signal_counts["battle_finished"] += 1
 	last_result = result
-	# battle_finished 在 MatchController._settle 之前发出，此刻 controller.last_score
-	# 还是上一回合的分解；延到本帧末再读，才能拿到本回合分解（不依赖已废弃的 score_settled）。
-	call_deferred("_present_round_settlement", result)
+	# T13a A2-3：battle_finished 之后先播战斗回放，播完（或被跳过）才进结算。
+	# battle_finished 早于 MatchController._settle，此刻 controller.last_score 还是上一回合的分解；
+	# 结算面板改到回放结束后再 call_deferred（沿用既有约定读本回合分数分解）。
+	_start_replay(result)
+
+
+## T13a A2-3 / A2-4：进入战斗回放——回放期间禁用商店 / 板凳 / 布阵 / 开战。
+func _start_replay(result: Dictionary) -> void:
+	if battle_stage == null:
+		call_deferred("_present_round_settlement", result)
+		return
+	_replay_active = true
+	_replay_states = []
+	_set_prep_interactive(false)
+	_refresh_controls()
+	battle_stage.setup(last_snapshot, result)
+	var on_done := Callable(self, "_on_replay_finished")
+	if battle_stage.is_connected("replay_finished", on_done):
+		battle_stage.disconnect("replay_finished", on_done)
+	battle_stage.connect("replay_finished", on_done, CONNECT_ONE_SHOT)
+	battle_stage.start_replay()
+
+
+## 回放播完 / 被跳过：恢复交互并进回合结算（分数分解延到本帧末读）。
+func _on_replay_finished() -> void:
+	_replay_active = false
+	if battle_stage != null:
+		_replay_states = battle_stage.get_unit_states()
+	_set_prep_interactive(true)
+	_refresh_controls()
+	call_deferred("_present_round_settlement", last_result)
 
 
 func _on_match_finished(score: Dictionary) -> void:
@@ -158,6 +204,120 @@ func _build_bench() -> void:
 		bench_row.add_child(btn)
 		bench_buttons.append(btn)
 		_attach_press(btn)
+
+
+## T13a A2-2：战前对手预览——敌方 2×5 迷你棋盘（准备阶段显示在棋盘上方）。
+## 迷你棋盘只是 VBox 里的一个普通容器，占位尺寸计入布局预算（实测值见 _check_layout 打印）。
+func _build_opponent_preview() -> void:
+	for child in opponent_grid.get_children():
+		opponent_grid.remove_child(child)
+		child.queue_free()
+	_opponent_cells.clear()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(COLOR_ENEMY_DIM, 0.12)
+	sb.border_width_left = 1
+	sb.border_width_top = 1
+	sb.border_width_right = 1
+	sb.border_width_bottom = 1
+	sb.border_color = Color(COLOR_ENEMY, 0.55)
+	sb.corner_radius_top_left = 3
+	sb.corner_radius_top_right = 3
+	sb.corner_radius_bottom_right = 3
+	sb.corner_radius_bottom_left = 3
+	for i in 10:
+		var cell := Panel.new()
+		cell.name = "PreviewCell%d" % i
+		cell.custom_minimum_size = Vector2(PREVIEW_CELL, PREVIEW_CELL)
+		cell.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		cell.add_theme_stylebox_override("panel", sb)
+		var art := TextureRect.new()
+		art.name = "Art"
+		art.position = Vector2(2, 2)
+		art.size = Vector2(PREVIEW_CELL - 4, PREVIEW_CELL - 4)
+		art.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		cell.add_child(art)
+		opponent_grid.add_child(cell)
+		_opponent_cells.append(cell)
+
+
+## T13a A2-1：创建战斗回放舞台（独立 CanvasLayer 覆盖，不参与 VBox 布局预算）。
+func _create_battle_stage() -> void:
+	if battle_stage != null:
+		return
+	battle_stage = BattleStageScene.instantiate()
+	add_child(battle_stage)
+	_stage_size = battle_stage.get_stage_size()
+
+
+## T13a A2-2：对手预生成信号（MatchController.opponent_ready）——准备阶段展示敌方阵容与站位。
+func _on_opponent_ready(snapshot: Dictionary) -> void:
+	_signal_counts["opponent_ready"] += 1
+	_fill_opponent_preview(snapshot.get("units_b", []), snapshot.get("synergies_b", []))
+
+
+## 填充敌方迷你棋盘：显示行 0 = 敌方后排（逻辑 y=1），显示行 1 = 敌方前排（逻辑 y=0）。
+func _fill_opponent_preview(units_b: Array, synergies_b: Array) -> void:
+	for cell in _opponent_cells:
+		var art: TextureRect = cell.get_node("Art")
+		art.texture = null
+	for u in units_b:
+		var raw: Dictionary = u
+		var cell_data: Array = raw.get("cell", [0, 0])
+		if cell_data.size() < 2:
+			continue
+		var x := int(cell_data[0])
+		var y := int(cell_data[1])
+		var display_row := 1 - y
+		var index := display_row * 5 + x
+		if index < 0 or index >= _opponent_cells.size():
+			continue
+		var cell: Panel = _opponent_cells[index]
+		var art: TextureRect = cell.get_node("Art")
+		var asset_id := _asset_id_for_char(str(raw.get("id", "")))
+		if not asset_id.is_empty():
+			art.texture = AssetResolver.resolve(asset_id)
+			art.modulate = AssetResolver.tint_for(asset_id)
+	var names: Array[String] = []
+	for s in synergies_b:
+		var syn: Dictionary = s
+		names.append("%s×%d" % [str(syn.get("name", "")), int(syn.get("count", 0))])
+	var shown: Array[String] = []
+	var extra := 0
+	for i in names.size():
+		if i < 3:
+			shown.append(names[i])
+		else:
+			extra += 1
+	if extra > 0:
+		shown.append("等%d个" % extra)
+	opponent_synergy_label.text = ("敌方羁绊 " + "、".join(shown)) if shown.size() > 0 else ""
+
+
+## T13a A2-3：回放期间禁用商店 / 板凳 / 布阵（棋盘格 + 板凳位 + 商店卡）。
+func _set_prep_interactive(enabled: bool) -> void:
+	for btn in bench_buttons:
+		btn.disabled = not enabled
+	for cell in cell_buttons:
+		var btn: Button = cell_buttons[cell]
+		btn.disabled = not enabled
+	for child in shop_row.get_children():
+		var card := child as Button
+		if card != null:
+			card.disabled = not enabled
+
+
+## 棋盘精灵资产编号（战前预览用；只经 AssetResolver.resolve / tint_for，禁直连资源路径）。
+func _asset_id_for_char(char_id: String) -> String:
+	if char_id.is_empty():
+		return ""
+	var chara: Dictionary = DataRegistry.get_character(char_id)
+	var assets: Dictionary = chara.get("assets", {})
+	var asset_id := str(assets.get("sprite_sheet", ""))
+	if asset_id.is_empty():
+		asset_id = char_id
+	return asset_id
 
 
 ## 棋盘格（64×64）：卡面/精灵图 + 名称 + 星级槽，全部为引擎叠加层。
@@ -245,6 +405,8 @@ func _apply_slot_styles(btn: Button, selected: bool) -> void:
 	btn.add_theme_stylebox_override("hover", normal)
 	btn.add_theme_stylebox_override("pressed", normal)
 	btn.add_theme_stylebox_override("focus", normal)
+	# 回放期间禁用棋盘 / 板凳格：禁用态沿用同一外观，避免视觉跳变。
+	btn.add_theme_stylebox_override("disabled", normal)
 
 
 # --- 刷新 ---
@@ -280,6 +442,13 @@ func _refresh_synergy_label() -> void:
 
 
 func _refresh_controls() -> void:
+	if _replay_active:
+		# T13a A2-3：回放期间商店 / 锁店 / 卖出 / 开战全部禁用。
+		refresh_button.disabled = true
+		lock_button.disabled = true
+		sell_button.disabled = true
+		battle_button.disabled = true
+		return
 	var preparing: bool = controller.fsm.current == MatchStateMachine.State.SHOP \
 		or controller.fsm.current == MatchStateMachine.State.PREP
 	var refresh_cost := int(DataRegistry.balance.get("economy", {}).get("refresh_cost", 2))
@@ -482,6 +651,8 @@ func _place_bench_unit(cell: Vector2i) -> void:
 # --- 按钮回调 ---
 
 func _on_card_clicked(index: int) -> void:
+	if _replay_active:
+		return
 	if controller.buy_offer(index):
 		_refresh_all()
 	else:
@@ -662,16 +833,23 @@ func _run_self_check() -> void:
 		# 开战
 		controller.enter_prep()
 		controller.start_battle()
-		await _await_until(func() -> bool: return settlement != null, 10)
+		await _await_until(func() -> bool: return settlement != null, 60)
 		_check(failures, controller.fsm.current == MatchStateMachine.State.SETTLE, "R%d 战斗后进入 SETTLE" % r)
 		_check(failures, settlement != null, "R%d 回合结算面板弹出" % r)
+		# T13a A2-6：回放播完后的单位 HP / 存活 / 坐标必须与 result.units 一致。
+		var units_table: Array = controller.last_result.get("units", [])
+		_check(failures, _replay_states.size() == units_table.size(),
+			"R%d 回放单位数 == 终态表单位数（%d / %d）" % [r, _replay_states.size(), units_table.size()])
+		var mismatches := _replay_mismatches(_replay_states, units_table)
+		_check(failures, mismatches.is_empty(),
+			"R%d 回放终态与 result.units 一致%s" % [r, ("｜" + "；".join(mismatches)) if mismatches.size() > 0 else ""])
 		if settlement != null:
 			var breakdown: Dictionary = controller.last_score
 			_check(failures, breakdown.has("hp_term") and breakdown.has("synergy_term") and breakdown.has("star_term"),
 				"R%d 分数分解字段齐备" % r)
 		# 下一回合
 		_on_settlement_next_round()
-		await _await_until(func() -> bool: return settlement != null, 10)
+		await _await_until(func() -> bool: return settlement != null, 30)
 
 	_check(failures, _signal_counts["round_started"] == 10, "round_started ×10（实际 %d）" % _signal_counts["round_started"])
 	_check(failures, _signal_counts["battle_started"] == 10, "battle_started ×10（实际 %d）" % _signal_counts["battle_started"])
@@ -711,6 +889,34 @@ func _await_until(cond: Callable, max_frames: int) -> bool:
 	return bool(cond.call())
 
 
+## 回放终态与 result.units 的逐项对账（HP / 血量上限 / 存活 / 坐标）。
+func _replay_mismatches(states: Array, table: Array) -> Array[String]:
+	var out: Array[String] = []
+	var count := mini(states.size(), table.size())
+	for i in count:
+		var a: Dictionary = states[i]
+		var b: Dictionary = table[i]
+		var uid := str(a.get("id", ""))
+		if uid != str(b.get("id", "")):
+			out.append("单位%d id %s≠%s" % [i, uid, str(b.get("id", ""))])
+			continue
+		if int(a.get("side", -1)) != int(b.get("side", -2)):
+			out.append("单位%s side 不符" % uid)
+			continue
+		var ac: Array = a.get("cell", [0, 0])
+		var bc: Array = b.get("cell", [0, 0])
+		if ac.size() < 2 or bc.size() < 2 or int(ac[0]) != int(bc[0]) or int(ac[1]) != int(bc[1]):
+			out.append("单位%s 坐标 %s≠%s" % [uid, str(ac), str(bc)])
+			continue
+		if absf(float(a.get("hp", 0.0)) - float(b.get("hp", 0.0))) > 0.01:
+			out.append("单位%s 血量 %.4f≠%.4f" % [uid, float(a.get("hp", 0.0)), float(b.get("hp", 0.0))])
+		if absf(float(a.get("max_hp", 0.0)) - float(b.get("max_hp", 0.0))) > 0.01:
+			out.append("单位%s 血量上限 %.4f≠%.4f" % [uid, float(a.get("max_hp", 0.0)), float(b.get("max_hp", 0.0))])
+		if bool(a.get("is_alive", false)) != bool(b.get("is_alive", false)):
+			out.append("单位%s 存活不符" % uid)
+	return out
+
+
 ## 第一个可布阵的空格（row-major）。
 func _first_free_cell() -> Vector2i:
 	for y in controller.board.rows:
@@ -723,6 +929,16 @@ func _first_free_cell() -> Vector2i:
 func _check_layout(failures: Array[String]) -> void:
 	var vbox: VBoxContainer = $Margin/VBox
 	var min_size := vbox.get_combined_minimum_size()
+	# T13a A2-5：布局实测值常驻打印（便于 PR 附实测数据），断言本身不变。
+	var preview_min := opponent_preview.get_combined_minimum_size()
+	if battle_stage != null:
+		_stage_size = battle_stage.get_stage_size()
+	print("[LAYOUT] vbox_min=%.1fx%.1f board=%.1f bench=%.1f shop=%.1f preview=%.1fx%.1f stage=%.1fx%.1f" % [
+		min_size.x, min_size.y,
+		board_grid.size.x, bench_row.size.x, shop_row.size.x,
+		preview_min.x, preview_min.y,
+		_stage_size.x, _stage_size.y,
+	])
 	_check(failures, min_size.x <= 360.0, "纵向布局宽度 %.1f ≤ 360" % min_size.x)
 	_check(failures, min_size.y <= 640.0, "纵向布局高度 %.1f ≤ 640" % min_size.y)
 	_check(failures, board_grid.size.x <= 344.0, "棋盘宽度 %.1f ≤ 344" % board_grid.size.x)
