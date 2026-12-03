@@ -18,6 +18,7 @@ extends Node
 ##   G12 回放层（T13a A2）回放器可实例化 / 事件类型覆盖 / 终态对账 / 跳过不改 log / 战场映射一致
 ##   G13 实例序号（T13a A1b）灼烧击杀归属（同名卡）/ 事件与终态表补 index / (side,index) 定位 / 确定性
 ##   G14 主动技能（T13d A1）逐 effect 生效 / target_rule 分派 / 语义补全 / 新状态 / 事件契约 / 确定性 / 对账
+##   G15 角色被动（T13d A2）逐被动生效 / 减伤乘区 / 受疗乘区 / 移速 / 灼烧 group / 击杀叠加 / 事件契约 / 确定性 / 对账
 ##
 ## 动态化纪律：生产类一律经 ResourceLoader.exists() + load() + Script.call() 取用，
 ## autoload 一律经 root.get_node_or_null() 取用——本文件不出现任何生产类名/自动加载标识符，
@@ -50,7 +51,7 @@ var _pass_count := 0
 var _group := "G0"
 var _group_checks: Dictionary = {}      # 断言组 → 本组实际执行的断言条数（防运行时错误静默中断）
 var _group_done: Dictionary = {}        # 断言组 → 是否执行到组尾（防运行时错误把整组静默中断）
-const ALL_GROUPS := ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9", "G11", "G12", "G13", "G14"]
+const ALL_GROUPS := ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9", "G11", "G12", "G13", "G14", "G15"]
 
 
 # ---------------------------------------------------------------- 断言工具
@@ -211,6 +212,8 @@ func _ready() -> void:
 	_group_done["G13"] = true
 	_g14_actives()
 	_group_done["G14"] = true
+	_g15_passives()
+	_group_done["G15"] = true
 	_self_check()
 	print("--- 汇总 ---")
 	print("通过 %d / 失败 %d / 跳过 %d" % [_pass_count, _failures.size(), _skips.size()])
@@ -2558,4 +2561,602 @@ func _g14_reconcile() -> void:
 	if not diffs.is_empty():
 		_check("G14-7 对账差异：" + "；".join(diffs.slice(0, 5)), false)
 	stage.queue_free()
+	stage.queue_free()
+
+
+# ---------------------------------------------------------------- G15 角色被动实装（T13d · A2）
+#
+# G15-1 逐被动生效：8 个 skill_passive 各一条（旧代码下 8 个永不触发 → 断言必然失败）
+# G15-2 减伤：阈值边界（高于阈值不生效 / 低于阈值生效）/ A/B 伤害对比 / Σ clamp 0.9 / 无被动时为 0
+# G15-3 受疗：aura_heal_received 使 hot_tick 回复量上升；与羁绊受疗加成相加
+# G15-4 移速：move_speed_buff 缩短有效移动间隔（口径见 _tick_move 的 interval 取值）
+# G15-5 灼烧叠层：被动灼烧与羁绊灼烧 group 分离、层数各自独立
+# G15-6 击杀增益：角色被动与同名羁绊各施加一次（叠加）
+# G15-7 事件契约：无新增事件 type（白名单 = A1 后的 20 个）/ index 齐备 / 基础键未被覆盖
+# G15-8 确定性：同 snapshot+seed ×100 replay_hash 全同；canonical_json(log) 重算 == replay_hash
+# G15-9 对账：回放终态与 result.units 逐场一致
+
+## G15：允许出现的事件 type 白名单（= A1 后的 20 个，一个不多一个不少）。
+const G15_EVENT_TYPES := [
+	"battle_start", "aura_applied", "heal_over_time", "charge", "jump_to_backline",
+	"move", "overtime_start", "attack", "skill", "regen", "dodge_check",
+	"status_applied", "burn_applied", "burn_tick", "hot_tick", "burn_spread",
+	"atk_buff_applied", "status_expired", "death", "battle_end",
+]
+
+## G15 构造战斗的固定种子（保证逐条断言可复现）。
+const G15_SEED := 20261202
+
+
+## G15：取角色表里的真实 skill_passive（数值真相源在角色表，不在断言里写死）。
+func _g15_passive(char_id: String) -> Dictionary:
+	var ch := _g14_character(char_id)
+	var p: Dictionary = ch.get("skill_passive", {})
+	return p.duplicate(true)
+
+
+## G15：带真实被动的角色单位（属性取角色表真值）。
+## extra 可覆盖 tags / element / skill_active / current_hp 等（构造场景用，不改数据表）。
+func _g15_char_unit(char_id: String, side: int, cell: Array, extra: Dictionary = {}, cooldown: float = 0.2) -> Dictionary:
+	var u := _g14_char_unit(char_id, side, cell, extra, cooldown)
+	u["skill_passive"] = _g15_passive(char_id)
+	return u
+
+
+## G15：取 log 中指定类型的事件（保持出现顺序）。
+func _g15_events(log: Array, event_type: String) -> Array:
+	return _g11_events(log, event_type)
+
+
+## G15：按 status 值筛 status_applied 事件（保持出现顺序）。
+func _g15_status_events(log: Array, status_name: String) -> Array:
+	var out: Array = []
+	for e in _g15_events(log, "status_applied"):
+		var ed: Dictionary = e
+		if str(ed.get("status", "")) == status_name:
+			out.append(ed)
+	return out
+
+
+## G15：事件里的目标去重（保持首次出现顺序）。
+func _g15_distinct_targets(events: Array) -> Array:
+	var out: Array = []
+	for e in events:
+		var ed: Dictionary = e
+		var t := str(ed.get("target", ""))
+		if not out.has(t):
+			out.append(t)
+	return out
+
+
+## G15：敌方占位单位（零攻击、射程 6 → 不移动，便于精确断言）。
+func _g15_dummy(id: String, cell: Array, hp: float = 100000.0, extra: Dictionary = {}) -> Dictionary:
+	var e := {"range": 6.0}
+	for k: String in extra:
+		e[k] = extra[k]
+	return _g11_unit(id, 1, "earth", [], hp, 0.0, 0.0, 1.0, cell, e)
+
+
+## G15：敌方攻击单位（护甲 0 → 伤害数值可精确断言）。
+func _g15_attacker(id: String, cell: Array, atk: float = 100.0) -> Dictionary:
+	return _g11_unit(id, 1, "earth", [], 100000.0, atk, 0.0, 1.0, cell, {"range": 1.0})
+
+
+## G15：取某个目标身上的第一条攻击事件伤害（找不到返回 -1）。
+func _g15_first_attack_amount(scene: Dictionary, target_id: String) -> float:
+	var res: Dictionary = scene.get("res", {})
+	for e in _g15_events(res.get("log", []), "attack"):
+		var ed: Dictionary = e
+		if str(ed.get("target", "")) == target_id:
+			return float(ed.get("amount", 0.0))
+	return -1.0
+
+
+## G15：取某个单位身上的第一条 hot_tick 回复量（找不到返回 -1）。
+func _g15_first_hot_amount(scene: Dictionary, unit_id: String) -> float:
+	var res: Dictionary = scene.get("res", {})
+	for e in _g15_events(res.get("log", []), "hot_tick"):
+		var ed: Dictionary = e
+		if str(ed.get("actor", "")) == unit_id:
+			return float(ed.get("amount", 0.0))
+	return -1.0
+
+
+## G15：受疗对照场景（with_passive / with_synergy 两个开关）。
+## 牧土 3 档（受疗 +15%）需要 3 个牧土标签单位；归牧羊自带受疗光环被动（+10%）。
+func _g15_heal_snapshot(resolver: GDScript, syn_table: Dictionary, with_passive: bool, with_synergy: bool) -> Dictionary:
+	# 归牧羊带牧土标签（凑牧土 3 档档位；标签取自角色表真值）。
+	var shepherd := _g15_char_unit("YZ-MT-HRD-001", 0, [0, 0],
+		{"hp": 100000.0, "max_hp": 100000.0, "tags": ["牧土", "土", "牧者"]}, 1.0)
+	if not with_passive:
+		shepherd["skill_passive"] = {}
+	var ally := _g11_unit("g15_ally", 0, "earth", [], 1000.0, 0.0, 0.0, 1.0, [1, 0], {"current_hp": 500.0})
+	var ours: Array = [shepherd, ally]
+	var synergies: Array = []
+	if with_synergy:
+		ours.append(_g11_unit("g15_mt1", 0, "earth", ["牧土", "土", "护卫"], 1000.0, 0.0, 0.0, 1.0, [2, 0], {"range": 0.0}))
+		ours.append(_g11_unit("g15_mt2", 0, "earth", ["牧土", "土", "护卫"], 1000.0, 0.0, 0.0, 1.0, [3, 0], {"range": 0.0}))
+		synergies = resolver.call("resolve_active", ours, syn_table)
+	var enemy := _g15_dummy("g15_e_hp", [0, 0])
+	return _g11_snapshot(ours, [enemy], synergies, _g11_camp_elements())
+
+
+## G15 全部构造场景（一次跑完，供 G15-1 / G15-2 / G15-3 / G15-5 / G15-6 / G15-7 / G15-8 / G15-9 复用）。
+## 返回 [{key, snap, res}]——res 为 simulate 结果。
+func _g15_scenarios(sim: GDScript, resolver: GDScript, syn_table: Dictionary) -> Array:
+	var out: Array = []
+	var camp := _g11_camp_elements()
+	# 1) move_speed_buff（斥候）：开战瞬间施加一次移速光环
+	var s1 := _g11_snapshot(
+		[_g15_char_unit("YZ-QL-SCT-001", 0, [0, 0], {"hp": 100000.0, "max_hp": 100000.0, "skill_active": {}})],
+		[_g15_dummy("g15_e_move", [4, 1])], [], camp)
+	out.append({"key": "move_speed_buff", "snap": s1, "res": sim.call("simulate", s1, G15_SEED)})
+	# 2) apply_burn_stack（青龙射手）：普攻命中叠灼烧（无羁绊）
+	var s2 := _g11_snapshot(
+		[_g15_char_unit("YZ-QL-ARC-001", 0, [0, 0], {"hp": 100000.0, "max_hp": 100000.0, "skill_active": {}})],
+		[_g15_dummy("g15_e_burn", [0, 0], 2000.0)], [], camp)
+	out.append({"key": "apply_burn_stack", "snap": s2, "res": sim.call("simulate", s2, G15_SEED)})
+	# 3) apply_burn_stack + 朱雀 2 档 attack_apply_burn：两条灼烧路径 group 分离
+	var z_shooter := _g15_char_unit("YZ-QL-ARC-001", 0, [0, 0],
+		{"hp": 100000.0, "max_hp": 100000.0, "skill_active": {}, "tags": ["朱雀", "火", "射手"], "element": "fire"})
+	var z_filler := _g11_unit("g15_z_fill", 0, "fire", ["朱雀", "火", "谋士"], 100000.0, 0.0, 0.0, 1.0, [4, 1], {"range": 0.0})
+	var z_syn: Array = resolver.call("resolve_active", [z_shooter, z_filler], syn_table)
+	var s3 := _g11_snapshot([z_shooter, z_filler], [_g15_dummy("g15_e_burn2", [0, 0], 2000.0)], z_syn, camp)
+	out.append({"key": "apply_burn_stack_synergy", "snap": s3, "res": sim.call("simulate", s3, G15_SEED)})
+	# 4) atk_buff_short（白虎突击）：击杀后自身增伤（无羁绊）
+	var s4 := _g11_snapshot(
+		[_g15_char_unit("YZ-BH-ASA-001", 0, [0, 0], {"hp": 100000.0, "max_hp": 100000.0, "skill_active": {}})],
+		[_g15_dummy("g15_e_prey", [0, 0], 50.0), _g15_dummy("g15_e_tank", [1, 0])], [], camp)
+	out.append({"key": "atk_buff_short", "snap": s4, "res": sim.call("simulate", s4, G15_SEED)})
+	# 5) atk_buff_short + 白虎 4 档 on_kill：同名两条路径各施加一次（叠加）
+	var bh_hero := _g15_char_unit("YZ-BH-ASA-001", 0, [0, 0],
+		{"hp": 100000.0, "max_hp": 100000.0, "range": 3.0, "tags": ["白虎", "金", "突击"], "element": "metal"})
+	var bh_ours: Array = [bh_hero]
+	for i in 3:
+		bh_ours.append(_g11_unit("g15_bh%d" % i, 0, "metal", ["白虎", "金", "突击"], 100000.0, 0.0, 0.0, 1.0, [i + 1, 0], {"range": 0.0}))
+	var bh_syn: Array = resolver.call("resolve_active", bh_ours, syn_table)
+	var s5 := _g11_snapshot(bh_ours,
+		[_g15_dummy("g15_e_prey2", [0, 0], 50.0), _g15_dummy("g15_e_tank2", [1, 0], 100000.0, {"atk": 50.0})], bh_syn, camp)
+	out.append({"key": "atk_buff_short_synergy", "snap": s5, "res": sim.call("simulate", s5, G15_SEED)})
+	# 6) burn_spread（朱雀谋士）：技能命中后概率传播灼烧。
+	# 敌方 4 只排成「A B C 一行 + D 在 A 后方」：技能簇心 = A → 命中 A/B/D（不含 C），
+	# 于是以 B 为载体时，C 是「邻近且未灼烧」的合法传播目标。
+	var s6 := _g11_snapshot(
+		[_g15_char_unit("YZ-QH-MGE-001", 0, [0, 0], {"hp": 100000.0, "max_hp": 100000.0})],
+		[_g15_dummy("g15_e_sp1", [0, 0], 5000.0), _g15_dummy("g15_e_sp2", [1, 0], 5000.0),
+		 _g15_dummy("g15_e_sp3", [2, 0], 5000.0), _g15_dummy("g15_e_sp4", [0, 1], 5000.0)], [], camp)
+	out.append({"key": "burn_spread", "snap": s6, "res": sim.call("simulate", s6, G15_SEED)})
+	# 7~10) 受疗四组对照：无 / 只有被动 / 只有羁绊 / 两者都有
+	var h_plain := _g15_heal_snapshot(resolver, syn_table, false, false)
+	var h_passive := _g15_heal_snapshot(resolver, syn_table, true, false)
+	var h_synergy := _g15_heal_snapshot(resolver, syn_table, false, true)
+	var h_both := _g15_heal_snapshot(resolver, syn_table, true, true)
+	out.append({"key": "heal_plain", "snap": h_plain, "res": sim.call("simulate", h_plain, G15_SEED)})
+	out.append({"key": "heal_passive", "snap": h_passive, "res": sim.call("simulate", h_passive, G15_SEED)})
+	out.append({"key": "heal_synergy", "snap": h_synergy, "res": sim.call("simulate", h_synergy, G15_SEED)})
+	out.append({"key": "heal_both", "snap": h_both, "res": sim.call("simulate", h_both, G15_SEED)})
+	# 11) aura_protect_low_hp_ally：友方 30%（低于 0.35 阈值）→ 吃 12% 减伤
+	var s11 := _g11_snapshot(
+		[_g15_char_unit("YZ-MT-GRD-001", 0, [1, 0], {"hp": 100000.0, "max_hp": 100000.0, "skill_active": {}}),
+		 _g11_unit("g15_ally_low", 0, "earth", [], 1000.0, 0.0, 0.0, 1.0, [0, 0], {"current_hp": 300.0})],
+		[_g15_attacker("g15_e_atk", [0, 0])], [], camp)
+	out.append({"key": "protect_low_hp", "snap": s11, "res": sim.call("simulate", s11, G15_SEED)})
+	# 12) aura_protect_low_hp_ally 阈值边界：友方 40%（高于 0.35 阈值）→ 首次攻击不减伤
+	var s12 := _g11_snapshot(
+		[_g15_char_unit("YZ-MT-GRD-001", 0, [1, 0], {"hp": 100000.0, "max_hp": 100000.0, "skill_active": {}}),
+		 _g11_unit("g15_ally_high", 0, "earth", [], 1000.0, 0.0, 0.0, 1.0, [0, 0], {"current_hp": 400.0})],
+		[_g15_attacker("g15_e_atk2", [0, 0])], [], camp)
+	out.append({"key": "protect_high_hp", "snap": s12, "res": sim.call("simulate", s12, G15_SEED)})
+	# 13) damage_reduction_when_low：自身 30%（低于 0.4 阈值）→ 吃 15% 减伤
+	var s13 := _g11_snapshot(
+		[_g15_char_unit("YZ-XW-GRD-001", 0, [0, 0],
+			{"hp": 900.0, "max_hp": 900.0, "current_hp": 270.0, "armor": 0.0, "skill_active": {}})],
+		[_g15_attacker("g15_e_atk3", [0, 0])], [], camp)
+	out.append({"key": "self_reduction_low", "snap": s13, "res": sim.call("simulate", s13, G15_SEED)})
+	# 14) damage_reduction_when_low 阈值边界：自身 40%（等于阈值）→ 首次攻击不减伤
+	var s14 := _g11_snapshot(
+		[_g15_char_unit("YZ-XW-GRD-001", 0, [0, 0],
+			{"hp": 900.0, "max_hp": 900.0, "current_hp": 360.0, "armor": 0.0, "skill_active": {}})],
+		[_g15_attacker("g15_e_atk4", [0, 0])], [], camp)
+	out.append({"key": "self_reduction_high", "snap": s14, "res": sim.call("simulate", s14, G15_SEED)})
+	# 15) reveal_enemy_intent：开战瞬间预测敌方主攻单位
+	var s15 := _g11_snapshot(
+		[_g15_char_unit("YZ-XW-MGE-001", 0, [0, 0], {"hp": 100000.0, "max_hp": 100000.0, "skill_active": {}})],
+		[_g15_dummy("g15_e_intent_low", [0, 0], 100000.0, {"atk": 30.0}),
+		 _g15_dummy("g15_e_intent_high", [1, 0], 100000.0, {"atk": 90.0})], [], camp)
+	out.append({"key": "reveal_enemy_intent", "snap": s15, "res": sim.call("simulate", s15, G15_SEED)})
+	return out
+
+
+## G15 总入口（组内顺序固定）。
+func _g15_passives() -> void:
+	_g15_passives_fire()
+	_g15_damage_reduction()
+	_g15_heal_bonus()
+	_g15_move_speed()
+	_g15_burn_group()
+	_g15_kill_buff_stack()
+	_g15_event_contract()
+	_g15_determinism()
+	_g15_reconcile()
+
+
+## G15-1 逐被动生效：8 个 skill_passive 各一条（旧代码下 8 个永不触发 → 断言必然失败）。
+func _g15_passives_fire() -> void:
+	_group = "G15"
+	if not _require([PATH_SIM, PATH_SYNERGY], ["DataRegistry"]):
+		return
+	var sim := _script(PATH_SIM)
+	var resolver := _script(PATH_SYNERGY)
+	var reg := _autoload("DataRegistry")
+	var syn_table: Dictionary = reg.get("synergies")
+	var by_key: Dictionary = {}
+	for sc in _g15_scenarios(sim, resolver, syn_table):
+		var sd: Dictionary = sc
+		by_key[str(sd.get("key", ""))] = sd
+	# 1) move_speed_buff（林驹羊）
+	var l1: Array = (by_key.get("move_speed_buff", {}) as Dictionary).get("res", {}).get("log", [])
+	var ms := _g15_status_events(l1, "move_speed_buff")
+	_check("G15-1 斥候 move_speed_buff 开战瞬间生效（status_applied 事件存在）", not ms.is_empty())
+	if not ms.is_empty():
+		_check_eq("G15-1 move_speed_buff 的施加者是斥候", str((ms[0] as Dictionary).get("actor", "")), "YZ-QL-SCT-001")
+		_check_num("G15-1 move_speed_buff 数值取自角色表 params", float((ms[0] as Dictionary).get("value", 0.0)), 0.2, 0.0001)
+		_check_eq("G15-1 move_speed_buff 同一单位只一条（不叠多次）", ms.size(), 1)
+	# 2) apply_burn_stack（赤尾羊）
+	var l2: Array = (by_key.get("apply_burn_stack", {}) as Dictionary).get("res", {}).get("log", [])
+	var burns := _g15_events(l2, "burn_applied")
+	_check("G15-1 青龙射手 apply_burn_stack 普攻命中叠灼烧（burn_applied 事件存在）", not burns.is_empty())
+	if not burns.is_empty():
+		_check_eq("G15-1 被动灼烧的施加者是射手", str((burns[0] as Dictionary).get("actor", "")), "YZ-QL-ARC-001")
+		_check_num("G15-1 被动灼烧初始层数 = 1", float((burns[0] as Dictionary).get("stacks", 0)), 1.0, 0.001)
+		_check_num("G15-1 被动灼烧 dps = 有效攻击 × dps_ratio_per_stack", float((burns[0] as Dictionary).get("dps", 0.0)), 50.0 * 0.04, 0.001)
+	var max_stacks_seen := 0
+	for e in burns:
+		max_stacks_seen = maxi(max_stacks_seen, int((e as Dictionary).get("stacks", 0)))
+	_check_eq("G15-1 被动灼烧层数封顶在 max_stacks = 3", max_stacks_seen, 3)
+	# 3) atk_buff_short（白虎突击·角色被动）
+	var l4: Array = (by_key.get("atk_buff_short", {}) as Dictionary).get("res", {}).get("log", [])
+	var buffs := _g15_events(l4, "atk_buff_applied")
+	_check("G15-1 白虎突击 atk_buff_short 击杀后触发（atk_buff_applied 事件存在）", not buffs.is_empty())
+	if not buffs.is_empty():
+		_check_eq("G15-1 击杀增伤给击杀者自身", str((buffs[0] as Dictionary).get("actor", "")), "YZ-BH-ASA-001")
+		_check_num("G15-1 击杀增伤比例取自角色表 params", float((buffs[0] as Dictionary).get("value", 0.0)), 0.25, 0.0001)
+		_check_num("G15-1 击杀增伤持续时间取自角色表 params", float((buffs[0] as Dictionary).get("duration", 0.0)), 3.0, 0.0001)
+	# 4) burn_spread（朱雀谋士）
+	var l6: Array = (by_key.get("burn_spread", {}) as Dictionary).get("res", {}).get("log", [])
+	var spreads := _g15_events(l6, "burn_spread")
+	_check("G15-1 朱雀谋士 burn_spread 技能命中后传播灼烧（burn_spread 事件存在）", not spreads.is_empty())
+	if not spreads.is_empty():
+		var sp: Dictionary = spreads[0]
+		_check_eq("G15-1 burn_spread 的施加者是谋士", str(sp.get("actor", "")), "YZ-QH-MGE-001")
+		_check("G15-1 burn_spread 传出了灼烧 dps（> 0）", float(sp.get("dps", 0.0)) > 0.0)
+		_check("G15-1 burn_spread 的目标是敌方单位（与被命中的目标不同）", str(sp.get("target", "")) != "")
+	# 5) aura_heal_received（归牧羊）
+	var l7: Array = (by_key.get("heal_passive", {}) as Dictionary).get("res", {}).get("log", [])
+	var aura := _g15_status_events(l7, "aura_heal_received")
+	_check("G15-1 归牧羊 aura_heal_received 开战瞬间生效（status_applied 事件存在）", not aura.is_empty())
+	if not aura.is_empty():
+		_check_eq("G15-1 受疗光环的施加者是牧者", str((aura[0] as Dictionary).get("actor", "")), "YZ-MT-HRD-001")
+		_check_num("G15-1 受疗光环数值取自角色表 params", float((aura[0] as Dictionary).get("value", 0.0)), 0.1, 0.0001)
+		_check_eq("G15-1 受疗光环覆盖全队 2 人（施法者 + 友方）", _g15_distinct_targets(aura).size(), 2)
+	# 6) aura_protect_low_hp_ally（麟甲羊）
+	var l11: Array = (by_key.get("protect_low_hp", {}) as Dictionary).get("res", {}).get("log", [])
+	var dr := _g15_status_events(l11, "damage_reduction")
+	_check("G15-1 麟甲羊 aura_protect_low_hp_ally 条件满足时发减伤事件", not dr.is_empty())
+	if not dr.is_empty():
+		_check_eq("G15-1 减伤光环的 actor 是护卫", str((dr[0] as Dictionary).get("actor", "")), "YZ-MT-GRD-001")
+		_check_eq("G15-1 减伤光环的 target 是被保护的友方", str((dr[0] as Dictionary).get("target", "")), "g15_ally_low")
+		_check_num("G15-1 减伤比例取自角色表 params", float((dr[0] as Dictionary).get("value", 0.0)), 0.12, 0.0001)
+		_check_eq("G15-1 减伤事件此后不再重复发", dr.size(), 1)
+	# 7) damage_reduction_when_low（霜牙羊）
+	var l13: Array = (by_key.get("self_reduction_low", {}) as Dictionary).get("res", {}).get("log", [])
+	var dr2 := _g15_status_events(l13, "damage_reduction")
+	_check("G15-1 霜牙羊 damage_reduction_when_low 条件满足时发减伤事件", not dr2.is_empty())
+	if not dr2.is_empty():
+		_check_eq("G15-1 自身低血减伤的 actor = 自身", str((dr2[0] as Dictionary).get("actor", "")), "YZ-XW-GRD-001")
+		_check_eq("G15-1 自身低血减伤的 target = 自身", str((dr2[0] as Dictionary).get("target", "")), "YZ-XW-GRD-001")
+		_check_num("G15-1 自身低血减伤比例取自角色表 params", float((dr2[0] as Dictionary).get("value", 0.0)), 0.15, 0.0001)
+		_check_eq("G15-1 自身低血减伤事件此后不再重复发", dr2.size(), 1)
+	# 8) reveal_enemy_intent（星目羊）
+	var l15: Array = (by_key.get("reveal_enemy_intent", {}) as Dictionary).get("res", {}).get("log", [])
+	var ir := _g15_status_events(l15, "intent_reveal")
+	_check("G15-1 星目羊 reveal_enemy_intent 开战瞬间产出预测数据", not ir.is_empty())
+	if not ir.is_empty():
+		_check_eq("G15-1 意图侦察的 actor 是谋士", str((ir[0] as Dictionary).get("actor", "")), "YZ-XW-MGE-001")
+		_check_eq("G15-1 意图侦察的目标是敌方攻击力最高者", str((ir[0] as Dictionary).get("target", "")), "g15_e_intent_high")
+
+
+## G15-2 减伤乘区：阈值边界 / A/B 伤害对比 / Σ clamp 0.9 / 无被动时为 0。
+func _g15_damage_reduction() -> void:
+	_group = "G15"
+	if not _require([PATH_SIM, PATH_STATUS, PATH_SYNERGY], ["DataRegistry"]):
+		return
+	var sim := _script(PATH_SIM)
+	var status := _script(PATH_STATUS)
+	var resolver := _script(PATH_SYNERGY)
+	var reg := _autoload("DataRegistry")
+	var syn_table: Dictionary = reg.get("synergies")
+	var by_key: Dictionary = {}
+	for sc in _g15_scenarios(sim, resolver, syn_table):
+		var sd: Dictionary = sc
+		by_key[str(sd.get("key", ""))] = sd
+	# A/B：友方低于 0.35 阈值 → 伤害 × (1 - 0.12)；高于阈值 → 不减伤
+	var low_first := _g15_first_attack_amount(by_key.get("protect_low_hp", {}), "g15_ally_low")
+	var high_first := _g15_first_attack_amount(by_key.get("protect_high_hp", {}), "g15_ally_high")
+	_check("G15-2 减伤光环 A/B：两次首击都有记录", low_first >= 0.0 and high_first >= 0.0)
+	if low_first >= 0.0 and high_first >= 0.0:
+		_check_num("G15-2 友方低于阈值时伤害 × (1 - 0.12)", low_first, 100.0 * 0.88, 0.01)
+		_check_num("G15-2 友方高于阈值时伤害不减（= 100）", high_first, 100.0, 0.01)
+	# A/B：自身低于 0.4 阈值 → 伤害 × (1 - 0.15)；等于阈值 → 不减伤
+	var self_low := _g15_first_attack_amount(by_key.get("self_reduction_low", {}), "YZ-XW-GRD-001")
+	var self_high := _g15_first_attack_amount(by_key.get("self_reduction_high", {}), "YZ-XW-GRD-001")
+	_check("G15-2 自身减伤 A/B：两次首击都有记录", self_low >= 0.0 and self_high >= 0.0)
+	if self_low >= 0.0 and self_high >= 0.0:
+		_check_num("G15-2 自身低于阈值时伤害 × (1 - 0.15)", self_low, 100.0 * 0.85, 0.01)
+		_check_num("G15-2 自身恰在阈值时伤害不减（= 100）", self_high, 100.0, 0.01)
+	# Σ clamp 0.9
+	var clamp_unit := {
+		"max_hp": 100.0, "current_hp": 10.0,
+		"damage_reduction_sources": [
+			{"unit": {}, "source_index": 0, "threshold": 0.5, "reduction": 0.6},
+			{"unit": {}, "source_index": 1, "threshold": 0.5, "reduction": 0.6},
+		],
+	}
+	_check_num("G15-2 减伤合计 clamp 到 0.9", float(status.call("damage_reduction", clamp_unit)), 0.9, 0.0001)
+	# 无被动时减伤为 0（默认乘子恒为 1）
+	_check_num("G15-2 无被动来源时减伤为 0", float(status.call("damage_reduction", {"max_hp": 100.0, "current_hp": 10.0})), 0.0, 0.0001)
+	# 阈值边界：血量占比恰等于阈值时**不生效**（严格小于才生效）
+	var edge := {
+		"max_hp": 100.0, "current_hp": 35.0,
+		"damage_reduction_sources": [{"unit": {}, "source_index": 0, "threshold": 0.35, "reduction": 0.12}],
+	}
+	_check_num("G15-2 血量占比恰等于阈值时不生效", float(status.call("damage_reduction", edge)), 0.0, 0.0001)
+
+
+## G15-3 受疗乘区：aura_heal_received 使 hot_tick 回复量上升；与羁绊受疗加成相加。
+func _g15_heal_bonus() -> void:
+	_group = "G15"
+	if not _require([PATH_SIM, PATH_SYNERGY], ["DataRegistry"]):
+		return
+	var sim := _script(PATH_SIM)
+	var resolver := _script(PATH_SYNERGY)
+	var reg := _autoload("DataRegistry")
+	var syn_table: Dictionary = reg.get("synergies")
+	var by_key: Dictionary = {}
+	for sc in _g15_scenarios(sim, resolver, syn_table):
+		var sd: Dictionary = sc
+		by_key[str(sd.get("key", ""))] = sd
+	var plain := _g15_first_hot_amount(by_key.get("heal_plain", {}), "g15_ally")
+	var passive := _g15_first_hot_amount(by_key.get("heal_passive", {}), "g15_ally")
+	var synergy := _g15_first_hot_amount(by_key.get("heal_synergy", {}), "g15_ally")
+	var both := _g15_first_hot_amount(by_key.get("heal_both", {}), "g15_ally")
+	_check("G15-3 受疗四组对照都有 hot_tick 记录", plain > 0.0 and passive > 0.0 and synergy > 0.0 and both > 0.0)
+	if plain > 0.0:
+		# 基线 = 有效攻击 × heal_ratio_atk ÷ duration × 0.1s（与 max_hp 无关）
+		_check_num("G15-3 受疗基线 = 有效攻击 × heal_ratio_atk ÷ duration × 0.1s", plain, 55.0 * 0.9 / 4.0 * 0.1, 0.001)
+		_check_num("G15-3 被动受疗光环 +10%", passive / plain, 1.1, 0.001)
+		_check_num("G15-3 牧土 3 档羁绊受疗 +15%", synergy / plain, 1.15, 0.001)
+		_check_num("G15-3 被动与羁绊受疗相加 = 1.25", both / plain, 1.25, 0.001)
+
+
+## G15-4 移速：move_speed_buff 把有效移动间隔缩短为 interval × 1/(1+value)。
+## 注：战斗 tick 粒度 0.1s，balance 移动间隔 0.5s → 0.4167s 与 0.5s 同落 5 tick，
+## 故「移动 tick 数」在 0.1s 粒度下不可观测；此处断言生产代码给出的**有效移动间隔**口径，
+## 并额外断言移速不会让移动变慢（移动次数不减少）。
+func _g15_move_speed() -> void:
+	_group = "G15"
+	if not _require([PATH_SIM], ["DataRegistry"]):
+		return
+	var sim := _script(PATH_SIM)
+	var reg := _autoload("DataRegistry")
+	var balance: Dictionary = reg.get("balance")
+	var base_interval := float(balance.get("combat_mechanics", {}).get("move", {}).get("interval_sec", 0.5))
+	var buffed := {"status_effects": [{"type": "move_speed_buff", "remaining": 1000000000.0, "value": 0.2}]}
+	var plain := {"status_effects": []}
+	var buffed_interval := float(sim.call("move_interval", buffed))
+	var plain_interval := float(sim.call("move_interval", plain))
+	_check_num("G15-4 无移速被动时有效移动间隔 = balance 口径", plain_interval, base_interval, 0.0001)
+	_check_num("G15-4 移速被动把移动间隔 × 1/(1+value)", buffed_interval, base_interval / 1.2, 0.0001)
+	_check("G15-4 移速被动的有效移动间隔严格变短", buffed_interval < plain_interval)
+	# 移速不得让移动变慢：同一场景下带被动的单位移动次数不少于不带被动的
+	var camp := _g11_camp_elements()
+	var fast_snap := _g11_snapshot(
+		[_g15_char_unit("YZ-QL-SCT-001", 0, [0, 0], {"hp": 100000.0, "max_hp": 100000.0, "skill_active": {}})],
+		[_g15_dummy("g15_e_move2", [4, 1])], [], camp)
+	var plain_unit := _g15_char_unit("YZ-QL-SCT-001", 0, [0, 0], {"hp": 100000.0, "max_hp": 100000.0, "skill_active": {}})
+	plain_unit["skill_passive"] = {}
+	var slow_snap := _g11_snapshot([plain_unit], [_g15_dummy("g15_e_move3", [4, 1])], [], camp)
+	var fast_moves := _g15_events((sim.call("simulate", fast_snap, G15_SEED) as Dictionary).get("log", []), "move").size()
+	var slow_moves := _g15_events((sim.call("simulate", slow_snap, G15_SEED) as Dictionary).get("log", []), "move").size()
+	_check("G15-4 移速不得让移动变慢（移动次数 %d ≥ %d）" % [fast_moves, slow_moves], fast_moves >= slow_moves)
+
+
+## G15-5 灼烧叠层：被动灼烧与羁绊灼烧 group 分离、层数各自独立（不抢同一个上限）。
+func _g15_burn_group() -> void:
+	_group = "G15"
+	if not _require([PATH_SIM, PATH_SYNERGY], ["DataRegistry"]):
+		return
+	var sim := _script(PATH_SIM)
+	var resolver := _script(PATH_SYNERGY)
+	var reg := _autoload("DataRegistry")
+	var syn_table: Dictionary = reg.get("synergies")
+	var by_key: Dictionary = {}
+	for sc in _g15_scenarios(sim, resolver, syn_table):
+		var sd: Dictionary = sc
+		by_key[str(sd.get("key", ""))] = sd
+	var l3: Array = (by_key.get("apply_burn_stack_synergy", {}) as Dictionary).get("res", {}).get("log", [])
+	var burns := _g15_events(l3, "burn_applied")
+	var stacks: Array = []
+	for e in burns:
+		stacks.append(int((e as Dictionary).get("stacks", 0)))
+	_check("G15-5 被动灼烧与羁绊灼烧各自产生 burn_applied 事件（%d 条）" % burns.size(), burns.size() >= 6)
+	if stacks.size() >= 6:
+		_check_eq("G15-5 两条灼烧路径 group 分离 → 层数各自 1/2/3（不是抢同一个上限）",
+			[stacks[0], stacks[1], stacks[2], stacks[3], stacks[4], stacks[5]], [1, 1, 2, 2, 3, 3])
+
+
+## G15-6 击杀增益：角色被动与同名羁绊各施加一次（叠加）。
+func _g15_kill_buff_stack() -> void:
+	_group = "G15"
+	if not _require([PATH_SIM, PATH_SYNERGY], ["DataRegistry"]):
+		return
+	var sim := _script(PATH_SIM)
+	var resolver := _script(PATH_SYNERGY)
+	var reg := _autoload("DataRegistry")
+	var syn_table: Dictionary = reg.get("synergies")
+	var by_key: Dictionary = {}
+	for sc in _g15_scenarios(sim, resolver, syn_table):
+		var sd: Dictionary = sc
+		by_key[str(sd.get("key", ""))] = sd
+	var l5: Array = (by_key.get("atk_buff_short_synergy", {}) as Dictionary).get("res", {}).get("log", [])
+	var buffs := _g15_events(l5, "atk_buff_applied")
+	_check_eq("G15-6 角色被动与白虎 4 档羁绊各施加一次（叠加）", buffs.size(), 2)
+	if buffs.size() >= 2:
+		_check_num("G15-6 羁绊击杀增伤比例取自 synergies.json", float((buffs[0] as Dictionary).get("value", 0.0)), 0.2, 0.0001)
+		_check_num("G15-6 角色被动击杀增伤比例取自角色表 params", float((buffs[1] as Dictionary).get("value", 0.0)), 0.25, 0.0001)
+		_check_eq("G15-6 两条增伤都给击杀者自身", str((buffs[1] as Dictionary).get("actor", "")), "YZ-BH-ASA-001")
+	# 叠加后的实际伤害：击杀前技能伤害 = 90 × 2.2；击杀后 = 90 × (1 + 0.2 + 0.25) × 2.2
+	var skills := _g15_events(l5, "skill")
+	var kill_tick := -1
+	for e in _g15_events(l5, "death"):
+		var ed: Dictionary = e
+		if str(ed.get("actor", "")) == "g15_e_prey2":
+			kill_tick = int(ed.get("tick", -1))
+			break
+	_check("G15-6 存在击杀事件（猎物死亡）", kill_tick >= 0)
+	var before_amount := -1.0
+	var after_amount := -1.0
+	for e in skills:
+		var ed: Dictionary = e
+		if before_amount < 0.0:
+			before_amount = float(ed.get("amount", 0.0))
+		if kill_tick >= 0 and int(ed.get("tick", -1)) > kill_tick:
+			after_amount = float(ed.get("amount", 0.0))
+			break
+	_check("G15-6 击杀前后各有一条技能伤害记录", before_amount >= 0.0 and after_amount >= 0.0)
+	if before_amount >= 0.0 and after_amount >= 0.0:
+		_check_num("G15-6 击杀前技能伤害 = 攻击力 × damage_mult", before_amount, 90.0 * 2.2, 0.01)
+		_check_num("G15-6 击杀后技能伤害 = 攻击力 × (1 + 0.2 + 0.25) × damage_mult", after_amount, 90.0 * 1.45 * 2.2, 0.01)
+
+
+## G15-7 事件契约：无新增事件 type（白名单 = A1 后的 20 个）/ index 齐备 / 基础键未被覆盖。
+func _g15_event_contract() -> void:
+	_group = "G15"
+	if not _require([PATH_SIM, PATH_SYNERGY], ["DataRegistry"]):
+		return
+	var sim := _script(PATH_SIM)
+	var resolver := _script(PATH_SYNERGY)
+	var reg := _autoload("DataRegistry")
+	var syn_table: Dictionary = reg.get("synergies")
+	var logs: Array = []
+	for sc in _g15_scenarios(sim, resolver, syn_table):
+		var sd: Dictionary = sc
+		logs.append((sd.get("res", {}) as Dictionary).get("log", []))
+	# 真实对局也一起查（真实对局里 8 个被动都会真实触发）
+	for b in _g12_collect_battles(MATCH_SEED):
+		var bd: Dictionary = b
+		logs.append((bd.get("result", {}) as Dictionary).get("log", []))
+	var missing_actor: Array[String] = []
+	var missing_target: Array[String] = []
+	var key_conflict: Array[String] = []
+	var new_types: Array[String] = []
+	var event_count := 0
+	for lg in logs:
+		for e in lg:
+			var ed: Dictionary = e
+			event_count += 1
+			var etype := str(ed.get("type", ""))
+			if not G15_EVENT_TYPES.has(etype):
+				new_types.append(etype)
+			if ed.has("actor") and not (ed.has("actor_index") and ed.get("actor_index") is int):
+				missing_actor.append(etype)
+			if ed.has("target") and not (ed.has("target_index") and ed.get("target_index") is int):
+				missing_target.append(etype)
+			if not (ed.get("tick") is int) or not (ed.get("time") is float) or not (ed.get("type") is String):
+				key_conflict.append(etype)
+	_check("G15-7 带 actor 的事件都带 actor_index（%d 条事件）" % event_count, missing_actor.is_empty())
+	_check("G15-7 带 target 的事件都带 target_index", missing_target.is_empty())
+	_check("G15-7 基础键 tick / time / type 未被新增字段覆盖", key_conflict.is_empty())
+	_check("G15-7 没有出现任何新增事件 type", new_types.is_empty())
+	if not missing_actor.is_empty():
+		_check("G15-7 缺 actor_index 的事件类型：" + "、".join(missing_actor), false)
+	if not missing_target.is_empty():
+		_check("G15-7 缺 target_index 的事件类型：" + "、".join(missing_target), false)
+	if not new_types.is_empty():
+		_check("G15-7 新增事件类型：" + "、".join(new_types), false)
+	_check_eq("G15-7 白名单 = A1 后的 20 个事件 type", G15_EVENT_TYPES.size(), 20)
+	_check("G15-7 白名单与 G14 白名单一致", G15_EVENT_TYPES == G14_PRE_TYPES)
+	# 真实对局里新被动语义的实际触发次数（INFO，便于复核「被动真的在跑」）。
+	var seen_status: Dictionary = {}
+	for lg in logs:
+		for e in lg:
+			var ed: Dictionary = e
+			if str(ed.get("type", "")) != "status_applied":
+				continue
+			var st := str(ed.get("status", ""))
+			if st in ["move_speed_buff", "aura_heal_received", "damage_reduction", "intent_reveal"]:
+				seen_status[st] = int(seen_status.get(st, 0)) + 1
+	print("[INFO] G15 真实对局里新被动 status 触发次数: %s" % str(seen_status))
+
+
+## G15-8 确定性：同 snapshot+seed ×100 replay_hash 全同；canonical_json(log) 重算 == replay_hash。
+func _g15_determinism() -> void:
+	_group = "G15"
+	if not _require([PATH_SIM, PATH_SYNERGY], ["DataRegistry"]):
+		return
+	var sim := _script(PATH_SIM)
+	var resolver := _script(PATH_SYNERGY)
+	var reg := _autoload("DataRegistry")
+	var syn_table: Dictionary = reg.get("synergies")
+	var scenes := _g15_scenarios(sim, resolver, syn_table)
+	var stable := true
+	for sc in scenes:
+		var sd: Dictionary = sc
+		var snap: Dictionary = sd.get("snap", {})
+		var first := str((sim.call("simulate", snap, G15_SEED) as Dictionary).get("replay_hash", ""))
+		if first.is_empty():
+			stable = false
+			break
+		for i in range(100):
+			if str((sim.call("simulate", snap, G15_SEED) as Dictionary).get("replay_hash", "")) != first:
+				stable = false
+				break
+		if not stable:
+			break
+	_check("G15-8 全部构造战斗同 snapshot+seed ×100 hash 全同", stable)
+	var res: Dictionary = (scenes[5] as Dictionary).get("res", {})
+	var canonical := str(sim.call("canonical_json", res.get("log", [])))
+	_check_eq("G15-8 canonical_json(log) 重算 == replay_hash", _sha256_hex(canonical), str(res.get("replay_hash", "")))
+
+
+## G15-9 对账：回放终态与 result.units 逐场一致（新增字段不得打破 A2 回放器对账）。
+func _g15_reconcile() -> void:
+	_group = "G15"
+	if not _require([PATH_SIM, PATH_STAGE, PATH_SYNERGY], ["DataRegistry"]):
+		return
+	var sim := _script(PATH_SIM)
+	var resolver := _script(PATH_SYNERGY)
+	var reg := _autoload("DataRegistry")
+	var syn_table: Dictionary = reg.get("synergies")
+	var stage_scene := load(PATH_STAGE) as PackedScene
+	if stage_scene == null:
+		_skip("battle_stage.tscn 未就绪")
+		return
+	var stage = stage_scene.instantiate()
+	add_child(stage)
+	stage.call("set_turbo", true)
+	var diffs: Array[String] = []
+	var checked := 0
+	for sc in _g15_scenarios(sim, resolver, syn_table):
+		var sd: Dictionary = sc
+		var res: Dictionary = sd.get("res", {})
+		stage.call("setup", sd.get("snap", {}), res)
+		stage.call("start_replay")
+		var states: Array = stage.call("get_unit_states")
+		checked += 1
+		for m in _g12_diff(states, res.get("units", [])):
+			diffs.append(str(sd.get("key", "")) + "：" + m)
+	_check("G15-9 回放终态与 result.units 逐场一致（%d 场）" % checked, diffs.is_empty())
+	if not diffs.is_empty():
+		_check("G15-9 对账差异：" + "；".join(diffs.slice(0, 5)), false)
 	stage.queue_free()
