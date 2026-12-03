@@ -22,6 +22,7 @@ extends Node
 ##   G16 零收益被动修正（T13d A2b）移速累积余数（逐 tick 回归 + 少用 tick）/ 被动传播半径 / 事件契约 / 确定性 / 对账
 ##   G17 回放器演出（T13d A3）10 种 status 落点分派 / 驱散分支 / 护盾条 / shot-pierce-aoe-blink / 事件契约 / 确定性
 ##   G18 玩家血量（T13b）配置面 / 初始血量 / 赢回合扣 0 / 扣血公式逐项 / Boss 乘区 / 淘汰终局 / clamp 0 / 基线不淘汰 / 确定性
+##   G10 难度曲线（T11）基线胜率区间 / Boss 可胜 / 新 seed 分布 / 未淘汰回归闸 / 确定性
 ##   G19 对手成长（T13c-1）配置面 / 默认等价 / 星级·费用·属性乘数生效 / Boss 覆盖 / 确定性 / 敌方羁绊 / 事件契约
 ##
 ## 动态化纪律：生产类一律经 ResourceLoader.exists() + load() + Script.call() 取用，
@@ -47,7 +48,14 @@ const SHOP_TOLERANCE := 0.03      # ±3 个百分点
 const MATCH_SEED := 20261202
 const MECH_SEED := 20261202
 const BASELINE_ARG := "--baseline"          # A1-9 基线表模式：-- --baseline
+const G10_ARG := "--g10"                      # T11 标定探针模式：-- --g10（只跑 G10 难度曲线组）
 const BASELINE_SEEDS := [20261202, 20261203, 20261204, 20261205, 20261206]
+const G10_DISTRIBUTION_SEEDS := [20261207, 20261208, 20261209, 20261210, 20261211]  # T11 分布验证新 seed
+const G10_BASE_WIN_MIN := 0.6    # 基线 5 seed 胜率下限（60%）
+const G10_BASE_WIN_MAX := 0.8    # 基线 5 seed 胜率上限（80%）
+const G10_NEW_WIN_MIN := 0.4     # 新 5 seed 胜率下限（40%）
+const G10_NEW_WIN_MAX := 0.9     # 新 5 seed 胜率上限（90%）
+const G10_BOSS_MIN_WINS := 2     # 基线 5 seed 中 Boss 回合最少胜场
 
 var _failures: Array[String] = []
 var _skips: Array[String] = []
@@ -55,7 +63,7 @@ var _pass_count := 0
 var _group := "G0"
 var _group_checks: Dictionary = {}      # 断言组 → 本组实际执行的断言条数（防运行时错误静默中断）
 var _group_done: Dictionary = {}        # 断言组 → 是否执行到组尾（防运行时错误把整组静默中断）
-const ALL_GROUPS := ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9", "G11", "G12", "G13", "G14", "G15", "G16", "G17", "G18", "G19"]
+const ALL_GROUPS := ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9", "G10", "G11", "G12", "G13", "G14", "G15", "G16", "G17", "G18", "G19"]
 
 
 # ---------------------------------------------------------------- 断言工具
@@ -189,6 +197,15 @@ func _ready() -> void:
 	if BASELINE_ARG in OS.get_cmdline_user_args():
 		_dump_baseline()
 		return
+	# T11 标定探针模式：只跑 G10 难度曲线组（标定迭代用；跑法 Godot --headless --path . tests/smoke.tscn -- --g10）。
+	if G10_ARG in OS.get_cmdline_user_args():
+		_g10_difficulty()
+		print("--- G10 探针汇总 ---")
+		print("通过 %d / 失败 %d / 跳过 %d" % [_pass_count, _failures.size(), _skips.size()])
+		for f in _failures:
+			print("  FAILED -> " + f)
+		get_tree().quit(0 if _failures.is_empty() else 1)
+		return
 	print("=== T8 SMOKE START ===")
 	_g1_data()
 	_group_done["G1"] = true
@@ -226,6 +243,9 @@ func _ready() -> void:
 	_group_done["G18"] = true
 	_g19_opponent_config()
 	_group_done["G19"] = true
+	# G10 难度曲线标定（T11）：须在 G19 之后（balance.opponent 已复原为出厂标定值）。
+	_g10_difficulty()
+	_group_done["G10"] = true
 	_self_check()
 	print("--- 汇总 ---")
 	print("通过 %d / 失败 %d / 跳过 %d" % [_pass_count, _failures.size(), _skips.size()])
@@ -4285,6 +4305,56 @@ func _g19_build(round_num: int, unit_cap: int, rng: RandomNumberGenerator) -> Ar
 	return out
 
 
+## G19-2 配置锁：把 balance.opponent 的进度档与 Boss 档临时钉到「等价于改动前硬编码行为」的等价档
+## （R1–R9 全 1★ / R10 全 2★ / 费用档沿用玩家商店当回合概率 / 属性乘数 1.0），
+## 使「配置驱动实现 == 改动前硬编码参考实现 + 黄金值」这条等价性断言与出厂数值标定解耦。
+## 返回被覆盖的原值（用于原样还原）。
+func _g19_pin_equivalent_config(stages: Array, boss: Dictionary) -> Dictionary:
+	var saved := {"stages": [], "boss": {}}
+	for st in stages:
+		var sd: Dictionary = st
+		saved["stages"].append({
+			"star_weights": sd.get("star_weights", {}),
+			"cost_odds": sd.get("cost_odds", null),
+			"hp_mult": sd.get("hp_mult", 1.0),
+			"atk_mult": sd.get("atk_mult", 1.0),
+		})
+		sd["star_weights"] = {"1": 100, "2": 0, "3": 0}
+		sd["cost_odds"] = null
+		sd["hp_mult"] = 1.0
+		sd["atk_mult"] = 1.0
+	saved["boss"] = {
+		"star_weights": boss.get("star_weights", {}),
+		"cost_odds": boss.get("cost_odds", null),
+		"hp_mult": boss.get("hp_mult", 1.0),
+		"atk_mult": boss.get("atk_mult", 1.0),
+	}
+	boss["star_weights"] = {"1": 0, "2": 100, "3": 0}
+	boss["cost_odds"] = null
+	boss["hp_mult"] = 1.0
+	boss["atk_mult"] = 1.0
+	return saved
+
+
+## G19-2 配置锁还原：按 saved 原样写回 balance.opponent 的进度档与 Boss 档。
+func _g19_restore_config(stages: Array, boss: Dictionary, saved: Dictionary) -> void:
+	var saved_stages: Array = saved.get("stages", [])
+	for i in stages.size():
+		if i >= saved_stages.size():
+			break
+		var sd: Dictionary = stages[i]
+		var sv: Dictionary = saved_stages[i]
+		sd["star_weights"] = sv.get("star_weights", {})
+		sd["cost_odds"] = sv.get("cost_odds", null)
+		sd["hp_mult"] = sv.get("hp_mult", 1.0)
+		sd["atk_mult"] = sv.get("atk_mult", 1.0)
+	var sb: Dictionary = saved.get("boss", {})
+	boss["star_weights"] = sb.get("star_weights", {})
+	boss["cost_odds"] = sb.get("cost_odds", null)
+	boss["hp_mult"] = sb.get("hp_mult", 1.0)
+	boss["atk_mult"] = sb.get("atk_mult", 1.0)
+
+
 ## G19 总入口（对手成长配置面：配置存在 / 默认等价 / 配置生效 / Boss 覆盖 / 确定性 / 羁绊 / 事件契约）。
 func _g19_opponent_config() -> void:
 	_group = "G19"
@@ -4330,6 +4400,10 @@ func _g19_opponent_config() -> void:
 	_check_eq("G19-1 Boss 回合 = 10", int(boss.get("round", -1)), 10)
 
 	# --- G19-2 默认配置等价性（参考实现 = 改动前的硬编码算法） ---
+	# T11 起出厂默认档已按难度曲线标定（不再等于改动前行为），故本组先把 opponent 段临时钉回
+	# 「等价于改动前硬编码行为」的等价档（R1–R9 全 1★ / R10 全 2★ / 费用档沿用商店概率 /
+	# 属性乘数 1.0）再跑等价性断言，断言后原样还原出厂值（口径同 G18-2 的 min_loss 锁）。
+	var g19_pin_saved := _g19_pin_equivalent_config(stages, boss)
 	var caps: Array = balance.get("match_structure", {}).get("unit_cap_by_round", [])
 	var rng_ref := RandomNumberGenerator.new()
 	var rng_new := RandomNumberGenerator.new()
@@ -4489,6 +4563,9 @@ func _g19_opponent_config() -> void:
 	var expect_syn: Array = resolver.call("resolve_snapshot", enemy_units, syn_table, balance).get("active", [])
 	_check("G19-6 敌方羁绊与阵容一致（synergies_b == 独立解析结果）", str(expect_syn) == str(enemy_syn))
 	p1["cost_odds"] = saved_cost
+	# 还原出厂标定值：G19 全组（G19-2 等价性 / G19-3 乘数比例）都跑在临时钉住的等价档上，
+	# 组末原样写回出厂标定值，后续断言组（G10）看到的即出厂值。
+	_g19_restore_config(stages, boss, g19_pin_saved)
 
 	# --- G19-7 G12-2 仍绿：未知事件 type 计数为 0 ---
 	if not _require([PATH_STAGE], []):
@@ -4513,3 +4590,192 @@ func _g19_opponent_config() -> void:
 	_check("G19-7 G12-2 仍绿：%d 类事件全部被回放器识别" % seen_types.size(), unknown.is_empty())
 	_check_eq("G19-7 未知事件 type 计数 = 0", unknown.size(), 0)
 	stage.queue_free()
+
+# ---------------------------------------------------------------- G10 难度曲线标定（T11）
+#
+# G10-1 基线 5 seed 胜率区间（60%~80% = 6~8 胜 / 10 回合；区间断言，不锁死单局胜负）
+# G10-2 Boss 回合可胜：5 个基线 seed 中 Boss 胜场 ≥ 2（不要求全胜，避免把 Boss 调成送分机）
+# G10-3 分布不极端：另 5 个新 seed 胜率落在 40%~90%（无全胜、无全负）
+# G10-4 回归闸：5 个基线 seed 跑满 10 回合 + 未淘汰 + 剩余血量 > 0（与 G18-6 同口径）
+# G10-5 确定性：同 seed 两次对局胜率一致 + 逐回合 replay_hash 一致
+
+
+## G10 专用整局驱动：动作序列与 _run_match / _g18_drive 一致（买首个买得起的卡 → row-major 上架 → 开战 → 下一回合）。
+## 额外收集逐回合胜负 / replay_hash / 扣血 / 余血；血尽淘汰即中断（不把末回合结果重复计入）。
+func _g10_drive(seed_value: int) -> Dictionary:
+	var ctrl_script := _script(PATH_CONTROLLER)
+	if ctrl_script == null:
+		return {}
+	var mc = ctrl_script.new()
+	var holder := {"round_started": 0, "finished": {}}
+	mc.round_started.connect(func(_r: int) -> void: holder["round_started"] = int(holder["round_started"]) + 1)
+	mc.match_finished.connect(func(s: Dictionary) -> void: holder["finished"] = s)
+	mc.start_match(seed_value)
+	var hp_seq: Array = []
+	var losses: Array = []
+	var wins_seq: Array = []
+	var hashes: Array = []
+	var rounds_played := 0
+	for r in range(1, mc.total_rounds() + 1):
+		var bought := true
+		while bought:
+			bought = false
+			for i in mc.shop_offers.size():
+				if mc.gold >= int(mc.shop_offers[i].get("cost", 1)):
+					if mc.buy_offer(i):
+						bought = true
+					break
+		while mc.bench.units.size() > 0:
+			var placed := false
+			for y in range(mc.board.rows):
+				for x in range(mc.board.cols):
+					if mc.board.can_place(Vector2i(x, y)):
+						placed = mc.place_from_bench(0, Vector2i(x, y))
+						break
+				if placed:
+					break
+			if not placed:
+				break
+		mc.enter_prep()
+		mc.start_battle()
+		rounds_played = r
+		hp_seq.append(int(mc.player_hp))
+		losses.append(int(mc.last_hp_loss))
+		wins_seq.append(bool(mc.last_score.get("win", false)))
+		hashes.append(str(mc.last_result.get("replay_hash", "")))
+		mc.next_round()
+		if bool(mc.eliminated):
+			break
+	var win_count := 0
+	for wv in wins_seq:
+		if bool(wv):
+			win_count += 1
+	return {
+		"hp_seq": hp_seq, "losses": losses, "wins_seq": wins_seq, "hashes": hashes,
+		"wins": win_count, "rounds_played": rounds_played, "hp": int(mc.player_hp),
+		"eliminated": bool(mc.eliminated), "total": int(mc.total_score),
+		"finished": holder["finished"], "round_started": int(holder["round_started"]),
+	}
+
+
+## G10 专用：逐回合胜负标记串（胜 W / 负 L），用于基线证据表。
+func _g10_round_flags(run: Dictionary) -> String:
+	var seq: Array = run.get("wins_seq", [])
+	var parts := PackedStringArray()
+	for v in seq:
+		parts.append("W" if bool(v) else "L")
+	return " ".join(parts)
+
+
+## G10 专用：逐回合 replay_hash 前 8 位串（与基线表口径一致）。
+func _g10_hash_heads(run: Dictionary) -> String:
+	var heads := PackedStringArray()
+	for h in run.get("hashes", []):
+		heads.append(str(h).substr(0, 8))
+	return " ".join(heads)
+
+
+## G10 专用：Boss 回合（末回合）胜负标记。
+func _g10_boss_flag(run: Dictionary) -> String:
+	var seq: Array = run.get("wins_seq", [])
+	if seq.size() < 10:
+		return "-"
+	return "胜" if bool(seq[9]) else "负"
+
+
+## G10 总入口（难度曲线标定；T11）。
+func _g10_difficulty() -> void:
+	_group = "G10"
+	if not _require([PATH_CONTROLLER], ["DataRegistry"]):
+		return
+	var base_runs: Array = []
+	for seed_value in BASELINE_SEEDS:
+		base_runs.append(_g10_drive(int(seed_value)))
+	var new_runs: Array = []
+	for seed_value in G10_DISTRIBUTION_SEEDS:
+		new_runs.append(_g10_drive(int(seed_value)))
+
+	# --- G10-1 基线 5 seed 胜率区间（60%~80%） ---
+	var base_all_ok := true
+	for i in BASELINE_SEEDS.size():
+		var seed_value := int(BASELINE_SEEDS[i])
+		var run: Dictionary = base_runs[i] if i < base_runs.size() else {}
+		var rounds := int(run.get("rounds_played", 0))
+		var wins := int(run.get("wins", 0))
+		var ratio := 0.0
+		if rounds > 0:
+			ratio = float(wins) / float(rounds)
+		var ok := rounds > 0 and ratio >= G10_BASE_WIN_MIN - 0.001 and ratio <= G10_BASE_WIN_MAX + 0.001
+		if not ok:
+			base_all_ok = false
+		_check("G10-1 seed %d 胜率落在 60%%~80%%（%d/%d）" % [seed_value, wins, rounds], ok)
+	_check("G10-1 5 个基线 seed 胜率全部落在 60%~80%", base_all_ok)
+
+	# --- G10-2 Boss 回合可胜：基线 5 seed 中 Boss 胜场 ≥ 2 ---
+	var boss_wins := 0
+	for i in base_runs.size():
+		var run: Dictionary = base_runs[i]
+		var seq: Array = run.get("wins_seq", [])
+		if seq.size() >= 10 and bool(seq[9]):
+			boss_wins += 1
+	_check("G10-2 基线 5 seed 的 Boss 回合胜场 ≥ 2（实际 %d）" % boss_wins, boss_wins >= G10_BOSS_MIN_WINS)
+
+	# --- G10-3 分布不极端：新 5 seed 胜率落在 40%~90% ---
+	var new_all_ok := true
+	for i in G10_DISTRIBUTION_SEEDS.size():
+		var seed_value := int(G10_DISTRIBUTION_SEEDS[i])
+		var run: Dictionary = new_runs[i] if i < new_runs.size() else {}
+		var rounds := int(run.get("rounds_played", 0))
+		var wins := int(run.get("wins", 0))
+		var ratio := 0.0
+		if rounds > 0:
+			ratio = float(wins) / float(rounds)
+		var ok := rounds > 0 and ratio >= G10_NEW_WIN_MIN - 0.001 and ratio <= G10_NEW_WIN_MAX + 0.001
+		if not ok:
+			new_all_ok = false
+		_check("G10-3 seed %d 胜率落在 40%%~90%%（%d/%d）" % [seed_value, wins, rounds], ok)
+	_check("G10-3 5 个新 seed 胜率全部落在 40%~90%（无全胜、无全负）", new_all_ok)
+
+	# --- G10-4 回归闸：5 个基线 seed 跑满 10 回合 + 未淘汰 + 剩余血量 > 0（与 G18-6 同口径） ---
+	var base_hp_ok := true
+	for i in BASELINE_SEEDS.size():
+		var seed_value := int(BASELINE_SEEDS[i])
+		var run: Dictionary = base_runs[i] if i < base_runs.size() else {}
+		var rounds := int(run.get("rounds_played", 0))
+		var eliminated := bool(run.get("eliminated", true))
+		var hp := int(run.get("hp", -1))
+		var ok := rounds == 10 and not eliminated and hp > 0
+		if not ok:
+			base_hp_ok = false
+		_check("G10-4 seed %d 跑满 10 回合 + 未淘汰 + 剩余血量 > 0（回合 %d / 淘汰 %s / 余血 %d）" % [seed_value, rounds, str(eliminated), hp], ok)
+	_check("G10-4 5 个基线 seed 全部未被淘汰", base_hp_ok)
+
+	# --- G10-5 确定性：同 seed 两次对局胜率一致 + 逐回合 replay_hash 一致 ---
+	var det_seed := int(BASELINE_SEEDS[0])
+	var det_a := _g10_drive(det_seed)
+	var det_b := _g10_drive(det_seed)
+	_check("G10-5 同 seed 两次对局胜率一致（seed %d：%d vs %d）" % [det_seed, int(det_a.get("wins", -1)), int(det_b.get("wins", -2))],
+		int(det_a.get("wins", -1)) == int(det_b.get("wins", -2)))
+	var hash_a: Array = det_a.get("hashes", [])
+	var hash_b: Array = det_b.get("hashes", [])
+	var det_hash_same := hash_a.size() == hash_b.size()
+	if det_hash_same:
+		for i in hash_a.size():
+			if str(hash_a[i]) != str(hash_b[i]):
+				det_hash_same = false
+				break
+	_check("G10-5 同 seed 两次对局逐回合 replay_hash 一致（%d 回合）" % hash_a.size(), det_hash_same)
+
+	# 基线证据表（INFO，不参与断言）
+	for i in base_runs.size():
+		var br: Dictionary = base_runs[i]
+		print("[INFO] G10 基线 seed %d | 胜率 %d/%d | 总分 %d | Boss %s | 余血 %d | 逐回合 %s | 扣血 %s | hashes %s" % [
+			int(BASELINE_SEEDS[i]), int(br.get("wins", 0)), int(br.get("rounds_played", 0)),
+			int(br.get("total", 0)), _g10_boss_flag(br), int(br.get("hp", 0)),
+			_g10_round_flags(br), str(br.get("losses", [])), _g10_hash_heads(br)])
+	for i in new_runs.size():
+		var nr: Dictionary = new_runs[i]
+		print("[INFO] G10 新 seed %d | 胜率 %d/%d | 总分 %d | Boss %s | 余血 %d | 逐回合 %s | 扣血 %s | hashes %s" % [
+			int(G10_DISTRIBUTION_SEEDS[i]), int(nr.get("wins", 0)), int(nr.get("rounds_played", 0)),
+			int(nr.get("total", 0)), _g10_boss_flag(nr), int(nr.get("hp", 0)),
+			_g10_round_flags(nr), str(nr.get("losses", [])), _g10_hash_heads(nr)])
