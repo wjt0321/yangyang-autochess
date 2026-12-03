@@ -49,7 +49,7 @@
     "bench_slots": 6
   },
   "opponent": {
-    "_comment": "T13c-1 对手成长配置面（主会话裁决 R2/R3）：星级权重 / 费用档权重 / 敌方属性乘数 / Boss 覆盖全部在本段，代码不硬编码成长数值。默认配置等价于改动前的硬编码行为（R1-R9 全 1★、R10 全 2★、费用档沿用玩家商店当回合概率、属性乘数 1.0）；数值标定归 T11。",
+    "_comment": "对手成长配置面（T13c-1 交付结构 / T11 标定数值）：星级权重 / 费用档权重 / 敌方属性乘数 / Boss 覆盖全部在本段，代码不硬编码成长数值。T11 难度曲线标定（待主会话裁决）：R1-R2 教学档 hp/atk 0.95、R3-R6 基准档 1.0、R7-R8 加压档 1.45、R9 收官档 1.5、Boss 保持 2★ 精英队但属性回调到可胜区间（hp 0.40 / atk 0.50）。星级权重与费用档权重本轮未改（单值权重不消耗随机数，敌方阵容与改动前逐位一致，基线差异全部来自属性乘数）。标定依据：5 个基线 seed 胜率 60%~80%、Boss 回合胜场 >= 2、5 个基线 seed 跑满 10 回合且不淘汰、另 5 个新 seed 胜率 40%~90%。",
     "_semantics": {
       "star_weights": "星级权重表 {星级: 权重}；只有一项权重 > 0 时为确定性取值且不消耗随机数——这是默认配置下 rng 调用次数与顺序与改动前逐次一致的前提。",
       "cost_odds": "费用档权重 [1费, 2费, 3费]；null = 沿用玩家商店当回合概率（balance.shop.odds_by_progress）。",
@@ -60,8 +60,8 @@
         "stage": "P1", "rounds": [1, 2],
         "star_weights": { "1": 100, "2": 0, "3": 0 },
         "cost_odds": null,
-        "hp_mult": 1.0,
-        "atk_mult": 1.0
+        "hp_mult": 0.95,
+        "atk_mult": 0.95
       },
       {
         "stage": "P2", "rounds": [3, 4],
@@ -81,15 +81,15 @@
         "stage": "P4", "rounds": [7, 8],
         "star_weights": { "1": 100, "2": 0, "3": 0 },
         "cost_odds": null,
-        "hp_mult": 1.0,
-        "atk_mult": 1.0
+        "hp_mult": 1.45,
+        "atk_mult": 1.45
       },
       {
         "stage": "P5", "rounds": [9, 10],
         "star_weights": { "1": 100, "2": 0, "3": 0 },
         "cost_odds": null,
-        "hp_mult": 1.0,
-        "atk_mult": 1.0
+        "hp_mult": 1.5,
+        "atk_mult": 1.5
       }
     ],
     "boss": {
@@ -97,8 +97,8 @@
       "round": 10,
       "star_weights": { "1": 0, "2": 100, "3": 0 },
       "cost_odds": null,
-      "hp_mult": 1.0,
-      "atk_mult": 1.0
+      "hp_mult": 0.4,
+      "atk_mult": 0.5
     }
   },
   "star_growth_default": {
