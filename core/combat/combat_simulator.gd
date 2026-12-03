@@ -81,6 +81,8 @@ static func simulate(snapshot: Dictionary, seed: int) -> Dictionary:
 
 	# T10：开战瞬间的 mechanic / event（牧者回合开始治疗、冲锋突进、斥候跳后排）。
 	Mechanics.apply_battle_start(units, all_mechanics, camp_elements, board, log)
+	# T13d A2：角色被动开战瞬间生效（移速光环 / 受疗光环 / 意图侦察 / 减伤来源登记）。
+	_apply_passive_battle_start(units, log)
 
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed
@@ -247,7 +249,7 @@ static func _tick_move(unit: Dictionary, enemies: Array, units: Array, board: Di
 	if not bool(unit.get("is_alive", false)):
 		return
 	var cfg: Dictionary = Effects.mechanics().get("move", {})
-	var interval := maxf(0.05, float(cfg.get("interval_sec", 0.5)))
+	var interval := move_interval(unit)
 	var step_cells := maxi(1, int(cfg.get("cells_per_step", 1)))
 	unit["move_remaining"] = maxf(0.0, float(unit.get("move_remaining", 0.0)) - TICK_SECONDS)
 	if float(unit.get("move_remaining", 0.0)) > EPSILON:
@@ -283,6 +285,15 @@ static func _tick_move(unit: Dictionary, enemies: Array, units: Array, board: Di
 	_record(log, tick, elapsed, "move", fields)
 
 
+## T13d A2：有效移动间隔（秒）= balance move.interval_sec ÷ 移速被动倍率。
+## 移速被动（move_speed_buff）语义：移动间隔 × 1/(1+value)。
+## 无移速被动时与改动前完全一致（倍率恒为 1）。
+static func move_interval(unit: Dictionary) -> float:
+	var cfg: Dictionary = Effects.mechanics().get("move", {})
+	var interval := maxf(0.05, float(cfg.get("interval_sec", 0.5)))
+	return maxf(0.05, interval / Status.move_speed_multiplier(unit))
+
+
 ## 有效射程：普攻射程 + 技能位移格数（口径同 _tick_skill 的 dash_damage）。
 static func _effective_reach(unit: Dictionary) -> float:
 	var stats: Dictionary = unit.get("stats", {})
@@ -314,6 +325,8 @@ static func _tick_attack(unit: Dictionary, enemies: Array, tick: int, elapsed: f
 		var gen_bonus := Effects.generating_bonus(unit, element_mods)
 		var ov_bonus := Effects.overcoming_bonus(unit, target, element_mods)
 		var raw_damage := _effective_atk(unit) * float(modifiers.damage) * (1.0 + gen_bonus) * (1.0 + ov_bonus)
+		# T13d A2：减伤乘区（目标身上生效的减伤；无被动来源时乘子恒为 1 → 既有数值不变）。
+		raw_damage *= Mechanics.damage_reduction_multiplier(target, log, tick, elapsed)
 		# T13d A1：有效破甲 = 攻击方 armor_pen + 目标破甲合计（clamp 0~0.9）。
 		var hit := Damage.apply_detailed(target, raw_damage, false, _effective_pen(unit, target))
 		var hp_damage := float(hit.get("hp_damage", 0.0))
@@ -326,7 +339,7 @@ static func _tick_attack(unit: Dictionary, enemies: Array, tick: int, elapsed: f
 		fields["target_hp_after"] = _round4(float(target.get("current_hp", 0.0)))
 		fields["target_max_hp"] = _round4(float(target.get("max_hp", 0.0)))
 		_record(log, tick, elapsed, "attack", fields)
-		_apply_on_hit(unit, tick, elapsed, log)
+		_apply_on_hit(unit, target, tick, elapsed, log)
 		# T10：攻击附灼烧（朱雀 2 档）——命中后施加，敌方受灼烧 DoT。
 		Mechanics.on_attack_hit(unit, target, mechanic_effects, camp_elements, log, tick, elapsed)
 		_record_death(target, unit, tick, elapsed, log, mechanic_effects, camp_elements, "attack")
@@ -346,7 +359,8 @@ static func _tick_regen(unit: Dictionary, tick: int, elapsed: float, log: Array,
 	if rate <= 0.0 or not bool(unit.get("is_alive", false)):
 		return
 	var heal := float(unit.max_hp) * rate * TICK_SECONDS
-	var heal_received := 1.0 + float(unit.get("heal_received", 0.0))
+	# T13d A2：受疗乘区 = 1 + (羁绊受疗加成 + 被动受疗光环 aura_heal_received)。
+	var heal_received := 1.0 + Status.heal_bonus(unit)
 	var gen_bonus := Effects.generating_bonus(unit, element_mods)
 	var final_heal := heal * heal_received * (1.0 + gen_bonus) * float(modifiers.healing)
 	if final_heal <= 0.0:
@@ -382,11 +396,25 @@ static func _roll_dodge(target: Dictionary, tick: int, elapsed: float, log: Arra
 	return dodged
 
 
-static func _apply_on_hit(unit: Dictionary, tick: int, elapsed: float, log: Array) -> void:
+## T13d A2：普攻命中后的被动分派（condition = on_hit）。
+## - self_atk_speed_buff：既有口径（攻击者自身攻速增益）——字段与事件一字未改。
+## - apply_burn_stack：给命中目标叠一层灼烧（group 与羁绊灼烧分开）。
+static func _apply_on_hit(unit: Dictionary, target: Dictionary, tick: int, elapsed: float, log: Array) -> void:
 	var passive: Dictionary = unit.get("skill_passive", {})
-	if passive.get("condition", "") != "on_hit" or passive.get("effect", "") != "self_atk_speed_buff":
+	if passive.is_empty():
+		return
+	if str(passive.get("condition", "")) != "on_hit":
 		return
 	var params: Dictionary = passive.get("params", {})
+	match str(passive.get("effect", "")):
+		"self_atk_speed_buff":
+			_apply_self_atk_speed_buff(unit, params, tick, elapsed, log)
+		"apply_burn_stack":
+			_apply_passive_burn_stack(unit, target, params, tick, elapsed, log)
+
+
+## 既有口径：攻击者自身攻速增益（单位字段 + status_applied 事件，语义与改动前一致）。
+static func _apply_self_atk_speed_buff(unit: Dictionary, params: Dictionary, tick: int, elapsed: float, log: Array) -> void:
 	var max_stacks := maxi(0, int(params.get("max_stacks", 0)))
 	if max_stacks <= 0:
 		return
@@ -400,6 +428,237 @@ static func _apply_on_hit(unit: Dictionary, tick: int, elapsed: float, log: Arra
 	fields["stacks"] = stacks
 	fields["duration"] = _round4(float(unit.buff_remaining))
 	_record(log, tick, elapsed, "status_applied", fields)
+
+
+## T13d A2：apply_burn_stack（赤尾羊）——普攻命中后给目标叠一层灼烧。
+## dps_per_stack = 有效攻击 × params.dps_ratio_per_stack；持续时间取 balance 灼烧口径；
+## group 与羁绊灼烧**分开**（Mechanics.GROUP_BURN_PASSIVE），事件走既有 burn_applied。
+static func _apply_passive_burn_stack(unit: Dictionary, target: Dictionary, params: Dictionary, tick: int, elapsed: float, log: Array) -> void:
+	if target.is_empty() or not bool(target.get("is_alive", false)):
+		return
+	var ratio := float(params.get("dps_ratio_per_stack", 0.0))
+	if ratio <= 0.0:
+		return
+	var cfg: Dictionary = Effects.mechanics().get("burn", {})
+	var duration := float(cfg.get("duration", 3.0))
+	if duration <= 0.0:
+		return
+	var max_stacks := maxi(1, int(params.get("max_stacks", 1)))
+	var dps_per_stack := _effective_atk(unit) * ratio
+	Mechanics.apply_passive_burn(unit, target, dps_per_stack, duration, max_stacks, log, tick, elapsed)
+
+
+# ---------------------------------------------------------------- T13d A2 角色被动
+#
+# 8 个 `skill_passive` 的实装入口（每个单位只有一个被动，按 effect 分派）。
+# - 事件契约：**不新增事件 type**——新语义挂在既有 type 上
+#   （`status_applied` 的新 status 值：move_speed_buff / aura_heal_received /
+#   damage_reduction / intent_reveal；既有 burn_applied / burn_spread / atk_buff_applied）。
+# - 确定性：无 time / os 熵；RNG 只用于 burn_spread 的概率判定（消耗顺序按技能目标数组序）；
+#   遍历一律按数组序；并列取数组序第一个。
+
+## 开战瞬间的一次性被动（condition = always / battle_start）。
+## - move_speed_buff：自身移动间隔 ÷ (1+value)（同一条只施加一次）。
+## - aura_heal_received：全队受疗加成 +value（与牧土羁绊受疗加成相加）。
+## - aura_protect_low_hp_ally：登记减伤来源（友方血量低于阈值时吃减伤）。
+## - damage_reduction_when_low：登记自身减伤来源（血量低于阈值时吃减伤）。
+## - reveal_enemy_intent：产出「敌方主攻单位」预测数据（显示留给 A3）。
+static func _apply_passive_battle_start(units: Array, log: Array) -> void:
+	for unit: Dictionary in units:
+		var passive: Dictionary = unit.get("skill_passive", {})
+		if passive.is_empty():
+			continue
+		var condition := str(passive.get("condition", ""))
+		var effect := str(passive.get("effect", ""))
+		var params: Dictionary = passive.get("params", {})
+		if effect == "move_speed_buff" and condition == "always":
+			_apply_move_speed_buff(unit, params, log)
+		elif effect == "aura_heal_received" and condition == "always":
+			_apply_aura_heal_received(unit, units, params, log)
+		elif effect == "aura_protect_low_hp_ally" and condition == "always":
+			_setup_protect_low_hp_ally(unit, units, params)
+		elif effect == "damage_reduction_when_low" and condition == "on_hurt":
+			_setup_self_damage_reduction(unit, params)
+		elif effect == "reveal_enemy_intent" and condition == "battle_start":
+			_apply_reveal_enemy_intent(unit, units, log)
+
+
+## 移速被动（斥候）：移动间隔 × 1/(1+value)。同一单位只一条，不叠多次。
+static func _apply_move_speed_buff(unit: Dictionary, params: Dictionary, log: Array) -> void:
+	var value := float(params.get("value", 0.0))
+	if value <= 0.0:
+		return
+	if not Status.add_move_speed_buff(unit, value):
+		return
+	var fields := {}
+	fields.merge(EventLog.actor_fields(unit))
+	fields["status"] = "move_speed_buff"
+	fields["value"] = value
+	_record(log, 0, 0.0, "status_applied", fields)
+
+
+## 受疗光环被动（牧者）：全队受疗加成 +value（与牧土羁绊受疗加成相加）。
+static func _apply_aura_heal_received(unit: Dictionary, units: Array, params: Dictionary, log: Array) -> void:
+	var value := float(params.get("value", 0.0))
+	if value <= 0.0:
+		return
+	var radius := str(params.get("radius", "team"))
+	var side := int(unit.get("side", 0))
+	for other: Dictionary in units:
+		if int(other.get("side", 0)) != side:
+			continue
+		if radius != "team" and int(other.get("index", -1)) != int(unit.get("index", -1)):
+			continue
+		Status.add_aura_heal_received(other, value)
+		var fields := {}
+		fields.merge(EventLog.actor_fields(unit))
+		fields.merge(EventLog.target_fields(other))
+		fields["status"] = "aura_heal_received"
+		fields["value"] = value
+		_record(log, 0, 0.0, "status_applied", fields)
+
+
+## 减伤光环被动（牧土护卫）：登记「友方血量低于阈值时吃减伤」的来源条目。
+## 阈值在每次伤害结算时判定（不落状态条目）。
+static func _setup_protect_low_hp_ally(unit: Dictionary, units: Array, params: Dictionary) -> void:
+	var threshold := clampf(float(params.get("hp_threshold", 0.0)), 0.0, 1.0)
+	var reduction := clampf(float(params.get("damage_reduction", 0.0)), 0.0, 0.9)
+	if reduction <= 0.0:
+		return
+	var side := int(unit.get("side", 0))
+	for other: Dictionary in units:
+		if int(other.get("side", 0)) != side:
+			continue
+		_add_damage_reduction_source(other, unit, threshold, reduction)
+
+
+## 自身低血减伤被动（玄武护卫）：登记自身减伤来源（血量低于阈值时吃减伤）。
+static func _setup_self_damage_reduction(unit: Dictionary, params: Dictionary) -> void:
+	var threshold := clampf(float(params.get("hp_threshold", 0.0)), 0.0, 1.0)
+	var reduction := clampf(float(params.get("reduction", 0.0)), 0.0, 0.9)
+	if reduction <= 0.0:
+		return
+	_add_damage_reduction_source(unit, unit, threshold, reduction)
+
+
+## 登记一条减伤来源（护卫 → 被保护单位）。
+static func _add_damage_reduction_source(target: Dictionary, protector: Dictionary, threshold: float, reduction: float) -> void:
+	var sources: Array = target.get("damage_reduction_sources", [])
+	sources.append({
+		"unit": protector,
+		"source_index": int(protector.get("index", -1)),
+		"threshold": threshold,
+		"reduction": reduction,
+	})
+	target["damage_reduction_sources"] = sources
+
+
+## 意图侦察被动（玄武谋士）：开战瞬间产出「敌方主攻单位」预测（战斗层只出数据，显示留给 A3）。
+## 目标 = 敌方 stats.atk 最高者（并列取单位数组序第一个）；无敌方则不发。
+static func _apply_reveal_enemy_intent(unit: Dictionary, units: Array, log: Array) -> void:
+	var side := int(unit.get("side", 0))
+	var best: Dictionary = {}
+	var best_atk := -INF
+	for other: Dictionary in units:
+		if int(other.get("side", 0)) == side:
+			continue
+		if not bool(other.get("is_alive", false)):
+			continue
+		var ostats: Dictionary = other.get("stats", {})
+		var oatk := float(ostats.get("atk", 0.0))
+		if oatk > best_atk:
+			best_atk = oatk
+			best = other
+	if best.is_empty():
+		return
+	var fields := {}
+	fields.merge(EventLog.actor_fields(unit))
+	fields.merge(EventLog.target_fields(best))
+	fields["status"] = "intent_reveal"
+	_record(log, 0, 0.0, "status_applied", fields)
+
+
+## 击杀被动（白虎突击）：击杀者自身获得短时攻击增益。
+## 与白虎 4 档羁绊**同名但独立**——羁绊走 Mechanics.on_kill，本条读 killer.skill_passive，
+## 两者各施加一次（叠加）。
+static func _apply_passive_on_kill(killer: Dictionary, log: Array, tick: int, elapsed: float) -> void:
+	var passive: Dictionary = killer.get("skill_passive", {})
+	if passive.is_empty():
+		return
+	if str(passive.get("condition", "")) != "on_kill":
+		return
+	if str(passive.get("effect", "")) != "atk_buff_short":
+		return
+	var params: Dictionary = passive.get("params", {})
+	var value := float(params.get("value", 0.0))
+	var duration := float(params.get("duration", 0.0))
+	if value <= 0.0 or duration <= 0.0:
+		return
+	Status.add_atk_buff(killer, value, duration)
+	var fields := {}
+	fields.merge(EventLog.actor_fields(killer))
+	fields["value"] = value
+	fields["duration"] = duration
+	_record(log, tick, elapsed, "atk_buff_applied", fields)
+
+
+## 技能命中被动（朱雀谋士 burn_spread）：技能命中后按 spread_chance 概率，
+## 把该目标身上的灼烧传播给邻近敌方（max_targets = 1）。
+## 与朱雀 4 档羁绊的 burn_spread_on_tick（每 tick 触发）是**两条独立路径**，不合并。
+## RNG 消耗顺序固定：按技能目标数组序（每个敌方目标消耗一次）。
+static func _passive_on_skill_hit(unit: Dictionary, targets: Array, units: Array, log: Array, tick: int, elapsed: float, rng: RandomNumberGenerator) -> void:
+	var passive: Dictionary = unit.get("skill_passive", {})
+	if passive.is_empty():
+		return
+	if str(passive.get("condition", "")) != "on_skill_hit":
+		return
+	if str(passive.get("effect", "")) != "burn_spread":
+		return
+	var params: Dictionary = passive.get("params", {})
+	var chance := clampf(float(params.get("spread_chance", 0.0)), 0.0, 1.0)
+	if chance <= 0.0:
+		return
+	var side := int(unit.get("side", 0))
+	var cfg: Dictionary = Effects.mechanics().get("burn_spread", {})
+	var radius := int(cfg.get("radius", 1))
+	var ratio := float(cfg.get("dps_ratio", 0.5))
+	var duration := float(Effects.mechanics().get("burn", {}).get("duration", 3.0))
+	for t in targets:
+		var target: Dictionary = t
+		if int(target.get("side", 0)) == side:
+			continue
+		# RNG 消耗顺序固定（按技能目标数组序）：无论后续是否传播都先消耗一次。
+		var roll := rng.randf()
+		if roll >= chance:
+			continue
+		if not bool(target.get("is_alive", false)):
+			continue
+		var burn := _first_burn(target)
+		if burn.is_empty():
+			continue
+		var source := str(burn.get("source", ""))
+		var source_index := int(burn.get("source_index", -1))
+		for spread_target: Dictionary in Mechanics._spread_targets(target, units, source, radius, 1):
+			var spread_dps := float(burn.get("dps", 0.0)) * ratio
+			Status.add_burn(spread_target, source, source + Mechanics.GROUP_SPREAD,
+				spread_dps, duration, 1, false, false, source_index)
+			Status.mark_spread_source(spread_target, source)
+			var fields := {}
+			fields.merge(EventLog.actor_fields(unit))
+			fields.merge(EventLog.target_fields(spread_target))
+			fields["source"] = source
+			fields["source_index"] = source_index
+			fields["dps"] = spread_dps
+			_record(log, tick, elapsed, "burn_spread", fields)
+
+
+## 目标身上第一条灼烧条目（数组序；没有则返回空字典）。
+static func _first_burn(target: Dictionary) -> Dictionary:
+	for st in Status.statuses(target):
+		var sd: Dictionary = st
+		if str(sd.get("type", "")) == Status.TYPE_BURN:
+			return sd
+	return {}
 
 
 ## T13d A1：主动技能实装。
@@ -453,6 +712,9 @@ static func _tick_skill(unit: Dictionary, enemies: Array, units: Array, board: D
 			_skill_cleanse_weaken(unit, targets, params, tick, elapsed, log)
 		"heal_over_time":
 			_skill_heal_over_time(unit, targets, params, tick, elapsed, log)
+	# T13d A2：技能命中后的被动（burn_spread，condition = on_skill_hit）——
+	# RNG 消耗顺序按技能目标数组序（固定，不依赖 Dictionary 迭代序）。
+	_passive_on_skill_hit(unit, targets, units, log, tick, elapsed, rng)
 
 
 ## 技能目标选取（8 种 target_rule；并列一律取单位数组序第一个）。
@@ -612,7 +874,10 @@ static func _effective_pen(attacker: Dictionary, target: Dictionary) -> float:
 
 
 ## 技能伤害结算（物理吃破甲 / 魔法吃魔抗）。
-static func _skill_apply_damage(unit: Dictionary, target: Dictionary, raw: float, is_magic: bool) -> Dictionary:
+static func _skill_apply_damage(unit: Dictionary, target: Dictionary, raw: float, is_magic: bool,
+		log: Array, tick: int, elapsed: float) -> Dictionary:
+	# T13d A2：减伤乘区（先减伤、再护甲/魔抗/护盾；无被动来源时乘子恒为 1 → 既有数值不变）。
+	raw *= Mechanics.damage_reduction_multiplier(target, log, tick, elapsed)
 	if is_magic:
 		return Damage.apply_detailed(target, raw, true, 0.0)
 	return Damage.apply_detailed(target, raw, false, _effective_pen(unit, target))
@@ -644,7 +909,7 @@ static func _skill_dash(unit: Dictionary, target: Dictionary, units: Array, boar
 		mechanic_effects: Array, camp_elements: Dictionary) -> void:
 	_dash_towards(unit, target, maxi(0, int(params.get("dash_cells", 0.0))), units, board, tick, elapsed, log)
 	var raw := _skill_raw_damage(unit, target, params, modifiers, element_mods)
-	var hit := _skill_apply_damage(unit, target, raw, false)
+	var hit := _skill_apply_damage(unit, target, raw, false, log, tick, elapsed)
 	_record_skill_hit(unit, target, "dash_damage", hit, log, tick, elapsed)
 	_record_death(target, unit, tick, elapsed, log, mechanic_effects, camp_elements, "skill")
 
@@ -691,7 +956,7 @@ static func _skill_blink(unit: Dictionary, target: Dictionary, units: Array, boa
 		fields["blink"] = true
 		_record(log, tick, elapsed, "move", fields)
 	var raw := _skill_raw_damage(unit, target, params, modifiers, element_mods)
-	var hit := _skill_apply_damage(unit, target, raw, false)
+	var hit := _skill_apply_damage(unit, target, raw, false, log, tick, elapsed)
 	_record_skill_hit(unit, target, "blink_strike", hit, log, tick, elapsed)
 	_record_death(target, unit, tick, elapsed, log, mechanic_effects, camp_elements, "skill")
 
@@ -738,7 +1003,7 @@ static func _skill_pierce(unit: Dictionary, target: Dictionary, enemies: Array, 
 		tick: int, elapsed: float, log: Array, modifiers: Dictionary, element_mods: Dictionary,
 		mechanic_effects: Array, camp_elements: Dictionary) -> void:
 	var raw := _skill_raw_damage(unit, target, params, modifiers, element_mods)
-	var hit := _skill_apply_damage(unit, target, raw, false)
+	var hit := _skill_apply_damage(unit, target, raw, false, log, tick, elapsed)
 	_record_skill_hit(unit, target, "piercing_shot", hit, log, tick, elapsed)
 	_record_death(target, unit, tick, elapsed, log, mechanic_effects, camp_elements, "skill")
 	var secondary: Variant = _pierce_secondary(unit, target, enemies)
@@ -746,7 +1011,7 @@ static func _skill_pierce(unit: Dictionary, target: Dictionary, enemies: Array, 
 		return
 	var sec: Dictionary = secondary
 	var raw2 := _skill_raw_damage(unit, sec, params, modifiers, element_mods)
-	var hit2 := _skill_apply_damage(unit, sec, raw2, false)
+	var hit2 := _skill_apply_damage(unit, sec, raw2, false, log, tick, elapsed)
 	_record_skill_hit(unit, sec, "piercing_shot", hit2, log, tick, elapsed, 0, true)
 	_record_death(sec, unit, tick, elapsed, log, mechanic_effects, camp_elements, "skill")
 
@@ -785,7 +1050,7 @@ static func _skill_multi_shot(unit: Dictionary, target: Dictionary, params: Dict
 		if _roll_dodge(target, tick, elapsed, log, rng):
 			continue
 		var raw := _skill_raw_damage(unit, target, params, modifiers, element_mods, "damage_mult_per_shot")
-		var hit := _skill_apply_damage(unit, target, raw, false)
+		var hit := _skill_apply_damage(unit, target, raw, false, log, tick, elapsed)
 		_record_skill_hit(unit, target, "multi_shot", hit, log, tick, elapsed, shot)
 		_record_death(target, unit, tick, elapsed, log, mechanic_effects, camp_elements, "skill")
 
@@ -795,7 +1060,7 @@ static func _skill_burst_break(unit: Dictionary, target: Dictionary, params: Dic
 		tick: int, elapsed: float, log: Array, modifiers: Dictionary, element_mods: Dictionary,
 		mechanic_effects: Array, camp_elements: Dictionary) -> void:
 	var raw := _skill_raw_damage(unit, target, params, modifiers, element_mods)
-	var hit := _skill_apply_damage(unit, target, raw, false)
+	var hit := _skill_apply_damage(unit, target, raw, false, log, tick, elapsed)
 	_record_skill_hit(unit, target, "single_burst_armor_break", hit, log, tick, elapsed)
 	_record_death(target, unit, tick, elapsed, log, mechanic_effects, camp_elements, "skill")
 	if not bool(target.get("is_alive", false)):
@@ -826,7 +1091,7 @@ static func _skill_aoe_burn(unit: Dictionary, targets: Array, params: Dictionary
 		if not bool(target.get("is_alive", false)):
 			continue
 		var raw := _skill_raw_damage(unit, target, params, modifiers, element_mods)
-		var hit := _skill_apply_damage(unit, target, raw, true)
+		var hit := _skill_apply_damage(unit, target, raw, true, log, tick, elapsed)
 		_record_skill_hit(unit, target, "aoe_magic_burn", hit, log, tick, elapsed, 0, false, true)
 		_record_death(target, unit, tick, elapsed, log, mechanic_effects, camp_elements, "skill")
 		if not bool(target.get("is_alive", false)):
@@ -964,6 +1229,8 @@ static func _record_death(target: Dictionary, killer: Dictionary, tick: int, ela
 	_record(log, tick, elapsed, "death", fields)
 	if not killer.is_empty():
 		Mechanics.on_kill(killer, mechanic_effects, camp_elements, log, tick, elapsed)
+		# T13d A2：角色自带的 on_kill 被动（与同名羁绊各施加一次 → 叠加）。
+		_apply_passive_on_kill(killer, log, tick, elapsed)
 
 
 ## 按 (side, index) 或 (side, id) 找单位（灼烧致死的击杀归属用）；找不到返回空字典。
