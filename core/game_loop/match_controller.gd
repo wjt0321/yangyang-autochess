@@ -14,6 +14,8 @@ signal opponent_ready(snapshot: Dictionary)
 signal battle_started(snapshot: Dictionary)
 signal battle_finished(result: Dictionary)
 signal match_finished(score: Dictionary)
+# T13b（additive，不改既有信号名与签名）：玩家血量变化通知（hp = 变化后血量，loss = 本回合扣血）。
+signal player_hp_changed(hp: int, loss: int, round: int)
 # D2 收紧（2026-12-02，T5 迁移完成后主会话执行）：deprecated 信号 round_advanced/gold_changed/score_settled 已移除。
 
 var fsm := MatchStateMachine.new()
@@ -37,10 +39,15 @@ var last_score: Dictionary = {}       # 当回合分数分解（ScoreCalculator�
 var round_scores: Array[Dictionary] = []
 var total_score: int = 0
 var last_battle_won: bool = false
+# T13b 玩家血量与淘汰（R1/R2）：初始取 balance.player_hp.initial，血尽即淘汰（复用 FINISHED 态，R4）。
+var player_hp: int = 100
+var last_hp_loss: int = 0
+var eliminated: bool = false
 
 func _init() -> void:
 	var eco: Dictionary = DataRegistry.balance.get("economy", {})
 	gold = int(eco.get("start_gold", 5))
+	player_hp = int(DataRegistry.balance.get("player_hp", {}).get("initial", 100))
 	var b: Dictionary = DataRegistry.balance.get("board", {})
 	var rows := int(b.get("rows", 2))
 	var cols := int(b.get("cols", 5))
@@ -75,6 +82,10 @@ func start_match(seed_value: int = -1) -> void:
 	last_score = {}
 	total_score = 0
 	last_battle_won = false
+	# T13b：每局重置玩家血量与淘汰标记（初始值取 balance.player_hp.initial）。
+	player_hp = int(DataRegistry.balance.get("player_hp", {}).get("initial", 100))
+	last_hp_loss = 0
+	eliminated = false
 	refresh_shop(true)
 	_prepare_opponent()
 	round_started.emit(round_num)
@@ -337,17 +348,73 @@ func _settle(result: Dictionary) -> void:
 	)
 	round_scores.append(last_score)
 	total_score += int(last_score.get("total", 0))
+	# T13b：战斗结果已定，按 R2 口径扣玩家血量（血尽即淘汰）。
+	_apply_player_hp_loss(result)
+
+## --- 玩家血量与淘汰（T13b · R1/R2）---
+
+## 玩家血量配置段（balance.player_hp）。
+func _player_hp_config() -> Dictionary:
+	return DataRegistry.balance.get("player_hp", {})
+
+## 战斗结算后扣玩家血量（R2 口径）：
+## 仅未获胜回合扣血（winner != 0，含平局）；赢回合扣 0。
+## loss = max(min_loss, round_num × loss_base_per_round + Σ存活敌方(loss_per_enemy_alive + loss_per_enemy_star × star))
+## Boss 回合整体 × boss_multiplier；血量下限 clamp 0，血尽即淘汰（eliminated）。
+func _apply_player_hp_loss(result: Dictionary) -> void:
+	last_hp_loss = 0
+	if not last_battle_won:
+		last_hp_loss = _player_hp_loss(result)
+		player_hp = maxi(0, player_hp - last_hp_loss)
+		if player_hp <= 0:
+			eliminated = true
+	player_hp_changed.emit(player_hp, last_hp_loss, round_num)
+
+## 本回合玩家扣血量（R2 公式；min_loss 兜底在乘 boss_multiplier 之前）。
+func _player_hp_loss(result: Dictionary) -> int:
+	var cfg := _player_hp_config()
+	var per_alive := int(cfg.get("loss_per_enemy_alive", 2))
+	var per_star := int(cfg.get("loss_per_enemy_star", 1))
+	var total := round_num * int(cfg.get("loss_base_per_round", 1))
+	for star in _enemy_alive_stars(result):
+		total += per_alive + per_star * star
+	var loss := maxi(int(cfg.get("min_loss", 1)), total)
+	if is_boss_round():
+		loss = int(roundf(float(loss) * float(cfg.get("boss_multiplier", 1.0))))
+	return loss
+
+## 存活敌方棋子的星级列表（R2 的 Σ 项）。
+## 终态表 result.units 的 side==1 行与 battle_started.snapshot.units_b 同序，
+## 也即 enemy_board.all_units() 的 row-major 序；缺终态表时按「无存活敌方」处理。
+func _enemy_alive_stars(result: Dictionary) -> Array[int]:
+	var stars: Array[int] = []
+	var enemies := enemy_board.all_units()
+	var alive_flags: Array[bool] = []
+	for row in result.get("units", []):
+		var rd: Dictionary = row
+		if int(rd.get("side", -1)) != 1:
+			continue
+		alive_flags.append(bool(rd.get("is_alive", false)))
+	for i in mini(enemies.size(), alive_flags.size()):
+		if alive_flags[i]:
+			stars.append(int(enemies[i].star))
+	return stars
 
 func next_round() -> void:
 	if fsm.current != MatchStateMachine.State.SETTLE:
 		return
-	if round_num >= total_rounds():
+	# T13b R4：淘汰复用 FINISHED 态（不新增状态机状态）；淘汰路径不发收入、不进下一回合、不发 round_started。
+	if eliminated or round_num >= total_rounds():
 		fsm.transition(MatchStateMachine.State.FINISHED)
 		match_finished.emit({
 			"total": total_score,
 			"rounds": round_scores.duplicate(true),
 			"seed": match_seed,
 			"final_win": last_battle_won,
+			# T13b R5：只增不改——既有键 total / rounds / seed / final_win 语义与类型不变。
+			"eliminated": eliminated,
+			"player_hp": player_hp,
+			"rounds_played": round_scores.size(),
 		})
 		return
 	var eco: Dictionary = DataRegistry.balance.get("economy", {})
