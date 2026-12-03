@@ -17,6 +17,7 @@ extends Node
 ##   G11 可见化（T13a A1）事件契约 / 移动回归 / 战场映射 / 敌方羁绊 / 羁绊去重 / 确定性 / 对账 / 零战斗
 ##   G12 回放层（T13a A2）回放器可实例化 / 事件类型覆盖 / 终态对账 / 跳过不改 log / 战场映射一致
 ##   G13 实例序号（T13a A1b）灼烧击杀归属（同名卡）/ 事件与终态表补 index / (side,index) 定位 / 确定性
+##   G14 主动技能（T13d A1）逐 effect 生效 / target_rule 分派 / 语义补全 / 新状态 / 事件契约 / 确定性 / 对账
 ##
 ## 动态化纪律：生产类一律经 ResourceLoader.exists() + load() + Script.call() 取用，
 ## autoload 一律经 root.get_node_or_null() 取用——本文件不出现任何生产类名/自动加载标识符，
@@ -49,7 +50,7 @@ var _pass_count := 0
 var _group := "G0"
 var _group_checks: Dictionary = {}      # 断言组 → 本组实际执行的断言条数（防运行时错误静默中断）
 var _group_done: Dictionary = {}        # 断言组 → 是否执行到组尾（防运行时错误把整组静默中断）
-const ALL_GROUPS := ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9", "G11", "G12", "G13"]
+const ALL_GROUPS := ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9", "G11", "G12", "G13", "G14"]
 
 
 # ---------------------------------------------------------------- 断言工具
@@ -208,6 +209,8 @@ func _ready() -> void:
 	_group_done["G12"] = true
 	_g13_instance_index()
 	_group_done["G13"] = true
+	_g14_actives()
+	_group_done["G14"] = true
 	_self_check()
 	print("--- 汇总 ---")
 	print("通过 %d / 失败 %d / 跳过 %d" % [_pass_count, _failures.size(), _skips.size()])
@@ -1874,4 +1877,685 @@ func _g13_replay_intact() -> void:
 	_check("G13-5 回放终态仍与 result.units 逐场一致", diffs.is_empty())
 	if not diffs.is_empty():
 		_check("G13-5 对账差异：" + "；".join(diffs.slice(0, 5)), false)
+
+# ---------------------------------------------------------------- G14 主动技能实装（T13d · A1）
+#
+# G14-1 逐 effect 生效：10 只羊的主动技能各释放一次并产生预期事件（旧代码下 7 个 effect 永不释放）
+# G14-2 target_rule 分派：8 种规则各一条，选中目标符合规则（且要与 nearest_enemy 能区分）
+# G14-3 语义补全：dash 位移 / blink 闪现（blink: true）/ piercing 次级目标（pierce: true）
+# G14-4 新状态：护盾吸收 / 破甲降护甲 / 攻击削弱降伤 / 驱散（不动 hot 与护盾）/ 嘲讽到期
+# G14-5 事件契约：actor_index / target_index 齐备；无新增事件 type；基础键未被覆盖
+# G14-6 确定性：同 snapshot+seed ×100 hash 全同；canonical_json(log) 重算 == replay_hash
+# G14-7 对账：回放终态与 result.units 逐场一致
+
+## G14：改动前就存在的全部事件 type（白名单）——用于证明「没有新增事件 type」。
+const G14_PRE_TYPES := [
+	"battle_start", "aura_applied", "heal_over_time", "charge", "jump_to_backline",
+	"move", "overtime_start", "attack", "skill", "regen", "dodge_check",
+	"status_applied", "burn_applied", "burn_tick", "hot_tick", "burn_spread",
+	"atk_buff_applied", "status_expired", "death", "battle_end",
+]
+
+## G14 构造战斗的固定种子（保证逐条断言可复现）。
+const G14_SEED := 20261202
+
+
+## G14：取角色表真值（DataRegistry）。
+func _g14_character(char_id: String) -> Dictionary:
+	var reg := _autoload("DataRegistry")
+	if reg == null:
+		return {}
+	var ch: Variant = reg.call("get_character", char_id)
+	return ch if ch is Dictionary else {}
+
+
+## G14：取角色表里的真实 skill_active，冷却压到短值（其余字段是真值）。
+## 真实冷却由 G1 数据组保证；这里压短只为让技能在短战斗里释放，便于断言。
+func _g14_skill(char_id: String, cooldown: float = 0.2) -> Dictionary:
+	var active: Dictionary = _g14_character(char_id).get("skill_active", {})
+	var out: Dictionary = active.duplicate(true)
+	out["cooldown"] = cooldown
+	return out
+
+
+## G14 专用单位：属性取角色表真值（hp / atk / armor / magic_resist / range / atk_interval），
+## 位置与血量可覆盖；skill_active 取角色表真值。
+func _g14_char_unit(char_id: String, side: int, cell: Array, extra: Dictionary = {}, cooldown: float = 0.2) -> Dictionary:
+	var ch := _g14_character(char_id)
+	var stats: Dictionary = ch.get("stats", {})
+	var u := {
+		"id": str(ch.get("id", char_id)), "name": char_id, "side": side, "star": 1, "cell": cell,
+		"hp": float(stats.get("hp", 100.0)), "max_hp": float(stats.get("hp", 100.0)),
+		"atk": float(stats.get("atk", 0.0)), "armor": float(stats.get("armor", 0.0)),
+		"magic_resist": float(stats.get("magic_resist", 0.0)),
+		"atk_interval": float(stats.get("atk_interval", 1.0)), "range": float(stats.get("range", 1.0)),
+		"skill_mult": 1.0,
+		"skill_active": _g14_skill(char_id, cooldown),
+		"skill_passive": {},
+		"tags": [], "camp": "", "element": "earth",
+	}
+	for k: String in extra:
+		u[k] = extra[k]
+	return u
+
+
+## G14 敌方占位单位（默认血厚、零攻击、射程 6 → 不移动，便于精确断言技能语义）。
+func _g14_dummy(id: String, side: int, cell: Array, hp: float = 100000.0, atk: float = 0.0,
+		armor: float = 0.0, reach: float = 6.0, interval: float = 1.0, extra: Dictionary = {}) -> Dictionary:
+	var e := {"range": reach, "magic_resist": 0.0}
+	for k: String in extra:
+		e[k] = extra[k]
+	return _g11_unit(id, side, "earth", [], hp, atk, armor, interval, cell, e)
+
+
+## G14 构造快照（双方无羁绊；element_mods 留空 → 相生相克乘区为 1）。
+func _g14_snapshot(units_a: Array, units_b: Array) -> Dictionary:
+	return {
+		"version": 1, "round": 1, "is_boss_round": false,
+		"board": {"rows": 2, "cols": 5},
+		"units_a": units_a, "units_b": units_b,
+		"synergies": [], "synergies_b": [],
+		"element_mods": {},
+		"camp_elements": _g11_camp_elements(),
+	}
+
+
+## G14：取 log 中指定类型的事件（保持出现顺序）。
+func _g14_events(log: Array, event_type: String) -> Array:
+	return _g11_events(log, event_type)
+
+
+## G14：事件里的目标去重（保持首次出现顺序）——技能会反复施放，计数须按目标去重。
+func _g14_distinct_targets(events: Array) -> Array:
+	var out: Array = []
+	for e in events:
+		var ed: Dictionary = e
+		var t := str(ed.get("target", ""))
+		if not out.has(t):
+			out.append(t)
+	return out
+
+
+## G14：字符串数组去重（保持首次出现顺序）。
+func _g14_distinct_strings(values: Array) -> Array:
+	var out: Array = []
+	for v in values:
+		var s := str(v)
+		if not out.has(s):
+			out.append(s)
+	return out
+
+
+## G14：全部构造场景（一次跑完，供 G14-1 / G14-2 / G14-4 / G14-5 / G14-7 复用）。
+## 返回 [{key, snap, res}]——res 为 simulate 结果。
+func _g14_scenarios(sim: GDScript) -> Array:
+	var out: Array = []
+	# 1) 冲锋 dash_damage：目标斜前方一格 → 冲刺（move）+ 伤害（skill）
+	var s1 := _g14_snapshot(
+		[_g14_char_unit("YZ-QL-CHG-001", 0, [0, 0], {"hp": 100000.0, "max_hp": 100000.0})],
+		[_g14_dummy("g14_e_chg", 1, [3, 0], 100000.0, 0.0, 0.0, 1.0)])
+	out.append({"key": "dash_damage", "snap": s1, "res": sim.call("simulate", s1, G14_SEED)})
+	# 2) 斥候 blink_strike：敌方后排两个（血量不同）→ 闪现 + 突袭后排最低血
+	var s2 := _g14_snapshot(
+		[_g14_char_unit("YZ-QL-SCT-001", 0, [0, 0], {"hp": 100000.0, "max_hp": 100000.0})],
+		[_g14_dummy("g14_e_blink_hi", 1, [2, 1], 100000.0), _g14_dummy("g14_e_blink_lo", 1, [3, 1], 50000.0)])
+	out.append({"key": "blink_strike", "snap": s2, "res": sim.call("simulate", s2, G14_SEED)})
+	# 3) 射手 piercing_shot：主目标正前方 + 后排同列 → 穿透次级目标
+	var s3 := _g14_snapshot(
+		[_g14_char_unit("YZ-QH-ARC-002", 0, [0, 0], {"hp": 100000.0, "max_hp": 100000.0})],
+		[_g14_dummy("g14_e_pierce_main", 1, [0, 0]), _g14_dummy("g14_e_pierce_back", 1, [0, 1])])
+	out.append({"key": "piercing_shot", "snap": s3, "res": sim.call("simulate", s3, G14_SEED)})
+	# 4) 射手 multi_shot：同一目标连射 3 发（带 shot 序号）
+	var s4 := _g14_snapshot(
+		[_g14_char_unit("YZ-QL-ARC-001", 0, [0, 0], {"hp": 100000.0, "max_hp": 100000.0})],
+		[_g14_dummy("g14_e_multi", 1, [0, 0])])
+	out.append({"key": "multi_shot", "snap": s4, "res": sim.call("simulate", s4, G14_SEED)})
+	# 5) 突击 single_burst_armor_break：单体爆发 + 破甲
+	var s5 := _g14_snapshot(
+		[_g14_char_unit("YZ-BH-ASA-001", 0, [0, 0], {"hp": 100000.0, "max_hp": 100000.0})],
+		[_g14_dummy("g14_e_burst", 1, [0, 0], 100000.0, 0.0, 50.0)])
+	out.append({"key": "single_burst_armor_break", "snap": s5, "res": sim.call("simulate", s5, G14_SEED)})
+	# 6) 谋士 aoe_magic_burn：敌方 4 只 → 最密集 3 只受魔法伤害 + 灼烧
+	var s6 := _g14_snapshot(
+		[_g14_char_unit("YZ-QH-MGE-001", 0, [0, 0], {"hp": 100000.0, "max_hp": 100000.0})],
+		[_g14_dummy("g14_e_aoe1", 1, [0, 0]), _g14_dummy("g14_e_aoe2", 1, [1, 0]),
+		 _g14_dummy("g14_e_aoe3", 1, [2, 0]), _g14_dummy("g14_e_aoe4", 1, [4, 0])])
+	out.append({"key": "aoe_magic_burn", "snap": s6, "res": sim.call("simulate", s6, G14_SEED)})
+	# 7) 谋士 cleanse_allies_weaken_enemies：全体敌方被削弱、友方被驱散
+	var s7 := _g14_snapshot(
+		[_g14_char_unit("YZ-XW-MGE-001", 0, [0, 0], {"hp": 100000.0, "max_hp": 100000.0}),
+		 _g11_unit("g14_ally_xw", 0, "earth", [], 500.0, 0.0, 0.0, 1.0, [1, 0])],
+		[_g14_dummy("g14_e_weak1", 1, [0, 0]), _g14_dummy("g14_e_weak2", 1, [1, 0])])
+	out.append({"key": "cleanse_allies_weaken_enemies", "snap": s7, "res": sim.call("simulate", s7, G14_SEED)})
+	# 8) 护卫 shield_and_cleanse：给血量最低友方加护盾
+	var s8 := _g14_snapshot(
+		[_g14_char_unit("YZ-MT-GRD-001", 0, [0, 0], {"hp": 100000.0, "max_hp": 100000.0}),
+		 _g11_unit("g14_ally_low", 0, "earth", [], 1000.0, 0.0, 0.0, 1.0, [1, 0], {"current_hp": 400.0})],
+		[_g14_dummy("g14_e_shield", 1, [1, 0], 100000.0, 50.0, 0.0, 1.0)])
+	out.append({"key": "shield_and_cleanse", "snap": s8, "res": sim.call("simulate", s8, G14_SEED)})
+	# 9) 护卫 taunt_shield：嘲讽身边敌人 + 自身护盾
+	var s9 := _g14_snapshot(
+		[_g14_char_unit("YZ-XW-GRD-001", 0, [0, 0], {"hp": 100000.0, "max_hp": 100000.0})],
+		[_g14_dummy("g14_e_taunt_near", 1, [0, 0]), _g14_dummy("g14_e_taunt_far", 1, [3, 0])])
+	out.append({"key": "taunt_shield", "snap": s9, "res": sim.call("simulate", s9, G14_SEED)})
+	# 10) 牧者 heal_over_time（技能版）：全体友方挂持续治疗
+	# 牧者保留角色表真血量（max_hp=750）——持续治疗比例断言按真值算。
+	var s10 := _g14_snapshot(
+		[_g14_char_unit("YZ-MT-HRD-001", 0, [0, 0]),
+		 _g11_unit("g14_ally_hrd", 0, "earth", [], 800.0, 0.0, 0.0, 1.0, [1, 0])],
+		[_g14_dummy("g14_e_hrd", 1, [0, 0])])
+	out.append({"key": "heal_over_time", "snap": s10, "res": sim.call("simulate", s10, G14_SEED)})
+	# 11) target_rule=enemy_highest_atk 分派（射程放宽到 3，好让「攻击力最高」≠「最近」）
+	var s11 := _g14_snapshot(
+		[_g14_char_unit("YZ-BH-ASA-001", 0, [0, 0], {"hp": 100000.0, "max_hp": 100000.0, "range": 3.0})],
+		[_g14_dummy("g14_e_atk_near", 1, [0, 0], 100000.0, 10.0), _g14_dummy("g14_e_atk_high", 1, [2, 0], 100000.0, 100.0)])
+	out.append({"key": "rule_enemy_highest_atk", "snap": s11, "res": sim.call("simulate", s11, G14_SEED)})
+	return out
+
+
+## G14 总入口（组内顺序固定）。
+func _g14_actives() -> void:
+	_g14_effects_fire()
+	_g14_target_rules()
+	_g14_new_statuses()
+	_g14_event_contract()
+	_g14_determinism()
+	_g14_reconcile()
+
+
+## G14-1 逐 effect 生效：10 只羊的主动技能各释放一次并产生预期事件。
+func _g14_effects_fire() -> void:
+	_group = "G14"
+	if not _require([PATH_SIM], ["DataRegistry"]):
+		return
+	var sim := _script(PATH_SIM)
+	var scenes := _g14_scenarios(sim)
+	var by_key: Dictionary = {}
+	for sc in scenes:
+		var sd: Dictionary = sc
+		by_key[str(sd.get("key", ""))] = sd
+	# 1) dash_damage：技能 + 位移
+	var s1: Dictionary = by_key.get("dash_damage", {})
+	var l1: Array = (s1.get("res", {}) as Dictionary).get("log", [])
+	var sk1 := _g14_events(l1, "skill")
+	_check("G14-1 冲锋 dash_damage 释放（skill 事件存在）", not sk1.is_empty())
+	if not sk1.is_empty():
+		_check_eq("G14-1 dash_damage 的 effect 字段正确", str((sk1[0] as Dictionary).get("effect", "")), "dash_damage")
+		var dash_tick := int((sk1[0] as Dictionary).get("tick", -1))
+		var dash_move := false
+		for e in _g14_events(l1, "move"):
+			var ed: Dictionary = e
+			if int(ed.get("tick", -1)) == dash_tick and ed.get("from_cell", []) != ed.get("to_cell", []):
+				dash_move = true
+				break
+		_check("G14-3 dash_damage 同 tick 产生位移（move 事件）", dash_move)
+	# 2) blink_strike：闪现 + 后排最低血
+	var s2: Dictionary = by_key.get("blink_strike", {})
+	var l2: Array = (s2.get("res", {}) as Dictionary).get("log", [])
+	var sk2 := _g14_events(l2, "skill")
+	_check("G14-1 斥候 blink_strike 释放（skill 事件存在）", not sk2.is_empty())
+	var blink_move := false
+	for e in _g14_events(l2, "move"):
+		var ed: Dictionary = e
+		if bool(ed.get("blink", false)):
+			blink_move = true
+			break
+	_check("G14-3 blink_strike 产生闪现位移（move 事件带 blink: true）", blink_move)
+	if not sk2.is_empty():
+		_check_eq("G14-1 blink_strike 的 effect 字段正确", str((sk2[0] as Dictionary).get("effect", "")), "blink_strike")
+	# 3) piercing_shot：主目标 + 次级目标
+	var s3: Dictionary = by_key.get("piercing_shot", {})
+	var l3: Array = (s3.get("res", {}) as Dictionary).get("log", [])
+	var sk3 := _g14_events(l3, "skill")
+	_check("G14-1 射手 piercing_shot 释放（skill 事件存在）", not sk3.is_empty())
+	var pierce_hit := false
+	for e in _g14_events(l3, "skill"):
+		var ed: Dictionary = e
+		if bool(ed.get("pierce", false)):
+			pierce_hit = true
+			break
+	_check("G14-3 piercing_shot 产生次级目标（skill 事件带 pierce: true）", pierce_hit)
+	# 4) multi_shot：3 发带 shot 序号
+	var s4: Dictionary = by_key.get("multi_shot", {})
+	var l4: Array = (s4.get("res", {}) as Dictionary).get("log", [])
+	var sk4 := _g14_events(l4, "skill")
+	var shots: Array = []
+	for e in sk4:
+		var ed: Dictionary = e
+		if str(ed.get("effect", "")) == "multi_shot":
+			shots.append(int(ed.get("shot", 0)))
+	_check("G14-1 multi_shot 释放 3 发", shots.size() >= 3)
+	if shots.size() >= 3:
+		_check_eq("G14-1 multi_shot 的 shot 序号为 1/2/3", [shots[0], shots[1], shots[2]], [1, 2, 3])
+	# 5) single_burst_armor_break：爆发 + 破甲
+	var s5: Dictionary = by_key.get("single_burst_armor_break", {})
+	var l5: Array = (s5.get("res", {}) as Dictionary).get("log", [])
+	var sk5 := _g14_events(l5, "skill")
+	_check("G14-1 突击 single_burst_armor_break 释放（skill 事件存在）", not sk5.is_empty())
+	var ab := false
+	for e in _g14_events(l5, "status_applied"):
+		var ed: Dictionary = e
+		if str(ed.get("status", "")) == "armor_break":
+			ab = true
+			_check_num("G14-1 破甲比例取自角色表 params", float(ed.get("ratio", 0.0)), 0.3, 0.0001)
+			_check_num("G14-1 破甲持续时间取自角色表 params", float(ed.get("duration", 0.0)), 4.0, 0.0001)
+			break
+	_check("G14-1 single_burst_armor_break 施加破甲状态", ab)
+	# 6) aoe_magic_burn：魔法 AoE + 灼烧
+	var s6: Dictionary = by_key.get("aoe_magic_burn", {})
+	var l6: Array = (s6.get("res", {}) as Dictionary).get("log", [])
+	var aoe_hits: Array = []
+	for e in _g14_events(l6, "skill"):
+		var ed: Dictionary = e
+		if str(ed.get("effect", "")) == "aoe_magic_burn":
+			aoe_hits.append(ed)
+	_check_eq("G14-1 谋士 aoe_magic_burn 命中 3 个目标（密集簇）", _g14_distinct_targets(aoe_hits).size(), 3)
+	var aoe_flag := true
+	for e in aoe_hits:
+		if not bool((e as Dictionary).get("aoe", false)):
+			aoe_flag = false
+	_check("G14-1 AoE 伤害事件带 aoe: true", aoe_flag)
+	var burns := _g14_events(l6, "burn_applied")
+	_check("G14-1 aoe_magic_burn 附加灼烧（burn_applied 事件存在）", not burns.is_empty())
+	if not burns.is_empty():
+		_check_num("G14-1 灼烧 dps = 有效攻击 × burn_dps_ratio", float((burns[0] as Dictionary).get("dps", 0.0)), 6.0, 0.01)
+	# 7) cleanse_allies_weaken_enemies：敌方被削弱
+	var s7: Dictionary = by_key.get("cleanse_allies_weaken_enemies", {})
+	var l7: Array = (s7.get("res", {}) as Dictionary).get("log", [])
+	var debuffs: Array = []
+	for e in _g14_events(l7, "status_applied"):
+		var ed: Dictionary = e
+		if str(ed.get("status", "")) == "atk_debuff":
+			debuffs.append(ed)
+	_check_eq("G14-1 谋士 cleanse_allies_weaken_enemies 削弱 2 个敌方", _g14_distinct_targets(debuffs).size(), 2)
+	if not debuffs.is_empty():
+		_check_num("G14-1 攻击削弱比例取自角色表 params", float((debuffs[0] as Dictionary).get("value", 0.0)), 0.2, 0.0001)
+		_check_num("G14-1 攻击削弱持续时间取自角色表 params", float((debuffs[0] as Dictionary).get("duration", 0.0)), 4.0, 0.0001)
+	# 8) shield_and_cleanse：护盾
+	var s8: Dictionary = by_key.get("shield_and_cleanse", {})
+	var l8: Array = (s8.get("res", {}) as Dictionary).get("log", [])
+	var shields: Array = []
+	for e in _g14_events(l8, "status_applied"):
+		var ed: Dictionary = e
+		if str(ed.get("status", "")) == "shield":
+			shields.append(ed)
+	_check("G14-1 护卫 shield_and_cleanse 施加护盾", not shields.is_empty())
+	if not shields.is_empty():
+		_check_num("G14-1 护盾量 = 目标 max_hp × shield_ratio_max_hp", float((shields[0] as Dictionary).get("amount", 0.0)), 200.0, 0.01)
+	# 9) taunt_shield：嘲讽 + 自身护盾
+	var s9: Dictionary = by_key.get("taunt_shield", {})
+	var l9: Array = (s9.get("res", {}) as Dictionary).get("log", [])
+	var taunts: Array = []
+	var self_shield := false
+	for e in _g14_events(l9, "status_applied"):
+		var ed: Dictionary = e
+		if str(ed.get("status", "")) == "taunt":
+			taunts.append(ed)
+		if str(ed.get("status", "")) == "shield":
+			self_shield = true
+	_check("G14-1 护卫 taunt_shield 嘲讽周围敌人", not taunts.is_empty())
+	if not taunts.is_empty():
+		_check_num("G14-1 嘲讽持续时间取自角色表 params", float((taunts[0] as Dictionary).get("duration", 0.0)), 3.0, 0.0001)
+	_check("G14-1 taunt_shield 自身获得护盾", self_shield)
+	# 10) heal_over_time（技能版）：全体友方持续治疗
+	var s10: Dictionary = by_key.get("heal_over_time", {})
+	var l10: Array = (s10.get("res", {}) as Dictionary).get("log", [])
+	var hots: Array = []
+	for e in _g14_events(l10, "status_applied"):
+		var ed: Dictionary = e
+		if str(ed.get("status", "")) == "hot":
+			hots.append(ed)
+	_check_eq("G14-1 牧者 heal_over_time 给 2 个友方挂持续治疗", _g14_distinct_targets(hots).size(), 2)
+	if not hots.is_empty():
+		_check_num("G14-1 持续治疗比例 = 总量 /(max_hp × duration)", float((hots[0] as Dictionary).get("ratio", 0.0)), 49.5 / (750.0 * 4.0), 0.0001)
+		_check_num("G14-1 持续治疗持续时间取自角色表 params", float((hots[0] as Dictionary).get("duration", 0.0)), 4.0, 0.0001)
+	# 全量效果覆盖：6 种伤害型 effect_type 出现在 skill 事件；
+	# 4 种辅助型 effect_type 按任务书 A1-3 以 status_applied 的 status 值承载。
+	var seen_effects: Dictionary = {}
+	var seen_status: Dictionary = {}
+	for sc in scenes:
+		var sd: Dictionary = sc
+		var lg: Array = (sd.get("res", {}) as Dictionary).get("log", [])
+		for e in _g14_events(lg, "skill"):
+			var ed: Dictionary = e
+			seen_effects[str(ed.get("effect", ""))] = true
+		for e in _g14_events(lg, "status_applied"):
+			var ed: Dictionary = e
+			seen_status[str(ed.get("status", ""))] = true
+	_check_eq("G14-1 6 种伤害型 effect_type 全部出现在 skill 事件", seen_effects.size(), 6)
+	var support_ok := true
+	for st in ["shield", "taunt", "atk_debuff", "hot"]:
+		if not seen_status.has(st):
+			support_ok = false
+	_check("G14-1 4 种辅助型 effect_type 全部以 status_applied 承载（shield / taunt / atk_debuff / hot）", support_ok)
+
+
+## G14-2 target_rule 分派：8 种规则各一条，选中目标符合规则。
+func _g14_target_rules() -> void:
+	_group = "G14"
+	if not _require([PATH_SIM], ["DataRegistry"]):
+		return
+	var sim := _script(PATH_SIM)
+	var scenes := _g14_scenarios(sim)
+	var by_key: Dictionary = {}
+	for sc in scenes:
+		var sd: Dictionary = sc
+		by_key[str(sd.get("key", ""))] = sd
+	# nearest_enemy：主目标是最近的（穿透场景：正前方 e1 比后排 e2 近）
+	var l3: Array = (by_key.get("piercing_shot", {}) as Dictionary).get("res", {}).get("log", [])
+	var main3 := {}
+	for e in _g14_events(l3, "skill"):
+		var ed: Dictionary = e
+		if not bool(ed.get("pierce", false)):
+			main3 = ed
+			break
+	_check_eq("G14-2 nearest_enemy 选中最近敌人（主目标）", str(main3.get("target", "")), "g14_e_pierce_main")
+	# enemy_backline_lowest_hp：后排最低血（≠ 最近敌人 e_blink_hi）
+	var l2: Array = (by_key.get("blink_strike", {}) as Dictionary).get("res", {}).get("log", [])
+	var sk2 := _g14_events(l2, "skill")
+	if not sk2.is_empty():
+		_check_eq("G14-2 enemy_backline_lowest_hp 选中后排最低血（非最近敌人）", str((sk2[0] as Dictionary).get("target", "")), "g14_e_blink_lo")
+		_check_eq("G14-2 目标确实在敌方后排（逻辑 y=1）", (sk2[0] as Dictionary).get("target_cell", []), [3, 1])
+	# enemy_highest_atk：攻击力最高（≠ 最近敌人 e_atk_near）
+	var l11: Array = (by_key.get("rule_enemy_highest_atk", {}) as Dictionary).get("res", {}).get("log", [])
+	var sk11 := _g14_events(l11, "skill")
+	_check("G14-2 enemy_highest_atk 释放技能", not sk11.is_empty())
+	if not sk11.is_empty():
+		_check_eq("G14-2 enemy_highest_atk 选中攻击力最高者（非最近敌人）", str((sk11[0] as Dictionary).get("target", "")), "g14_e_atk_high")
+	# enemy_cluster_aoe：密集簇 3 只（隔离的第 4 只不受伤）
+	var l6: Array = (by_key.get("aoe_magic_burn", {}) as Dictionary).get("res", {}).get("log", [])
+	var aoe_targets: Array = []
+	for e in _g14_events(l6, "skill"):
+		var ed: Dictionary = e
+		if str(ed.get("effect", "")) == "aoe_magic_burn":
+			aoe_targets.append(str(ed.get("target", "")))
+	_check_eq("G14-2 enemy_cluster_aoe 命中密集簇 3 只", _g14_distinct_strings(aoe_targets).size(), 3)
+	_check("G14-2 enemy_cluster_aoe 命中含最近敌人且排除孤立单位", aoe_targets.has("g14_e_aoe1") and not aoe_targets.has("g14_e_aoe4"))
+	# all_allies：全体友方（含施法者自身）
+	var l10: Array = (by_key.get("heal_over_time", {}) as Dictionary).get("res", {}).get("log", [])
+	var hot_targets: Array = []
+	for e in _g14_events(l10, "status_applied"):
+		var ed: Dictionary = e
+		if str(ed.get("status", "")) == "hot":
+			hot_targets.append(str(ed.get("target", "")))
+	_check("G14-2 all_allies 覆盖施法者自身与另一友方", hot_targets.has("YZ-MT-HRD-001") and hot_targets.has("g14_ally_hrd"))
+	_check("G14-2 all_allies 不误伤敌方", not hot_targets.has("g14_e_hrd"))
+	# all_allies_and_enemies：敌方被削弱、友方不被削弱
+	var l7: Array = (by_key.get("cleanse_allies_weaken_enemies", {}) as Dictionary).get("res", {}).get("log", [])
+	var weak_targets: Array = []
+	for e in _g14_events(l7, "status_applied"):
+		var ed: Dictionary = e
+		if str(ed.get("status", "")) == "atk_debuff":
+			weak_targets.append(str(ed.get("target", "")))
+	_check_eq("G14-2 all_allies_and_enemies 只削弱敌方 2 个", _g14_distinct_strings(weak_targets).size(), 2)
+	_check("G14-2 all_allies_and_enemies 的敌方目标正确", weak_targets.has("g14_e_weak1") and weak_targets.has("g14_e_weak2"))
+	# ally_lowest_hp：血量最低友方（不是施法者自己）
+	var l8: Array = (by_key.get("shield_and_cleanse", {}) as Dictionary).get("res", {}).get("log", [])
+	var shield_target := ""
+	for e in _g14_events(l8, "status_applied"):
+		var ed: Dictionary = e
+		if str(ed.get("status", "")) == "shield":
+			shield_target = str(ed.get("target", ""))
+			break
+	_check_eq("G14-2 ally_lowest_hp 选中血量最低友方", shield_target, "g14_ally_low")
+	# self_around_enemies：只嘲讽身边 1 格内的敌人
+	var l9: Array = (by_key.get("taunt_shield", {}) as Dictionary).get("res", {}).get("log", [])
+	var taunt_targets: Array = []
+	for e in _g14_events(l9, "status_applied"):
+		var ed: Dictionary = e
+		if str(ed.get("status", "")) == "taunt":
+			taunt_targets.append(str(ed.get("target", "")))
+	_check_eq("G14-2 self_around_enemies 只命中身边敌人", _g14_distinct_strings(taunt_targets).size(), 1)
+	if not taunt_targets.is_empty():
+		_check_eq("G14-2 self_around_enemies 的目标正确", taunt_targets[0], "g14_e_taunt_near")
+
+
+## G14-4 新状态：护盾吸收 / 破甲降护甲 / 攻击削弱降伤 / 驱散 / 嘲讽到期。
+func _g14_new_statuses() -> void:
+	_group = "G14"
+	if not _require([PATH_SIM, PATH_TARGETS], ["DataRegistry"]):
+		return
+	var sim := _script(PATH_SIM)
+	var targets := _script(PATH_TARGETS)
+
+	# --- 护盾被 absorbed 吸收 ---
+	var shield_snap := _g14_snapshot(
+		[_g14_char_unit("YZ-MT-GRD-001", 0, [0, 0], {"hp": 100000.0, "max_hp": 100000.0}),
+		 _g11_unit("g14_sh_ally", 0, "earth", [], 1000.0, 0.0, 0.0, 1.0, [1, 0], {"current_hp": 400.0})],
+		[_g14_dummy("g14_sh_e", 1, [1, 0], 100000.0, 50.0, 0.0, 1.0)])
+	var shield_log: Array = (sim.call("simulate", shield_snap, G14_SEED) as Dictionary).get("log", [])
+	var absorbed_hit := false
+	for e in _g14_events(shield_log, "attack"):
+		var ed: Dictionary = e
+		if str(ed.get("target", "")) == "g14_sh_ally" and float(ed.get("absorbed", 0.0)) > 0.0:
+			absorbed_hit = true
+			break
+	_check("G14-4 护盾被攻击吸收（attack 事件 absorbed > 0）", absorbed_hit)
+
+	# --- 破甲降低有效护甲（A/B 对照：同一攻击，有破甲伤害更高）---
+	# 突击技能冷却放长到 1.0s：首次施放（tick 10）恰好在攻击者首次出手之前 → 破甲只有 1 层。
+	var ab_ours_break := [
+		_g14_char_unit("YZ-BH-ASA-001", 0, [1, 0], {"hp": 100000.0, "max_hp": 100000.0}, 1.0),
+		_g11_unit("g14_ab_atk", 0, "earth", [], 100000.0, 100.0, 0.0, 1.0, [2, 0], {"range": 2.0}),
+	]
+	var ab_ours_plain := [_g11_unit("g14_ab_atk", 0, "earth", [], 100000.0, 100.0, 0.0, 1.0, [2, 0], {"range": 2.0})]
+	var ab_enemy := [_g14_dummy("g14_ab_e", 1, [1, 0], 100000.0, 0.0, 50.0)]
+	var log_a: Array = (sim.call("simulate", _g14_snapshot(ab_ours_break, ab_enemy), G14_SEED) as Dictionary).get("log", [])
+	var log_b: Array = (sim.call("simulate", _g14_snapshot(ab_ours_plain, ab_enemy), G14_SEED) as Dictionary).get("log", [])
+	var amt_a := -1.0
+	var amt_b := -1.0
+	for e in _g14_events(log_a, "attack"):
+		var ed: Dictionary = e
+		if str(ed.get("actor", "")) == "g14_ab_atk":
+			amt_a = float(ed.get("amount", 0.0))
+			break
+	for e in _g14_events(log_b, "attack"):
+		var ed: Dictionary = e
+		if str(ed.get("actor", "")) == "g14_ab_atk":
+			amt_b = float(ed.get("amount", 0.0))
+			break
+	_check("G14-4 破甲对照：两次攻击都有记录", amt_a >= 0.0 and amt_b >= 0.0)
+	if amt_a >= 0.0 and amt_b >= 0.0:
+		_check_num("G14-4 无破甲时伤害 = 100×100/(100+50)", amt_b, 100.0 * 100.0 / 150.0, 0.01)
+		_check_num("G14-4 有破甲（30%）时伤害 = 100×100/(100+50×0.7)", amt_a, 100.0 * 100.0 / 135.0, 0.01)
+		_check("G14-4 破甲确实提高了伤害", amt_a > amt_b)
+
+	# --- 攻击削弱降低攻击伤害（A/B 对照）---
+	# 谋士技能冷却放长到 1.0s：首次施放（tick 10）在敌方首次出手之前 → 削弱只有 1 层。
+	var debuff_ours := [_g14_char_unit("YZ-XW-MGE-001", 0, [0, 0], {"hp": 100000.0, "max_hp": 100000.0}, 1.0)]
+	var plain_ours := [_g11_unit("g14_de_plain", 0, "earth", [], 950.0, 80.0, 25.0, 1.4, [0, 0])]
+	var debuff_enemy := [_g14_dummy("g14_de_e", 1, [0, 0], 100000.0, 100.0, 0.0, 1.0)]
+	var log_c: Array = (sim.call("simulate", _g14_snapshot(debuff_ours, debuff_enemy), G14_SEED) as Dictionary).get("log", [])
+	var log_d: Array = (sim.call("simulate", _g14_snapshot(plain_ours, debuff_enemy), G14_SEED) as Dictionary).get("log", [])
+	var dmg_c := -1.0
+	var dmg_d := -1.0
+	for e in _g14_events(log_c, "attack"):
+		var ed: Dictionary = e
+		if str(ed.get("actor", "")) == "g14_de_e":
+			dmg_c = float(ed.get("amount", 0.0))
+			break
+	for e in _g14_events(log_d, "attack"):
+		var ed: Dictionary = e
+		if str(ed.get("actor", "")) == "g14_de_e":
+			dmg_d = float(ed.get("amount", 0.0))
+			break
+	_check("G14-4 攻击削弱对照：两次攻击都有记录", dmg_c >= 0.0 and dmg_d >= 0.0)
+	if dmg_c >= 0.0 and dmg_d >= 0.0:
+		_check_num("G14-4 无削弱时敌方伤害 = 100×100/(100+25)", dmg_d, 100.0 * 100.0 / 125.0, 0.01)
+		_check_num("G14-4 有削弱（20%）时敌方伤害 = 80×100/(100+25)", dmg_c, 80.0 * 100.0 / 125.0, 0.01)
+		_check("G14-4 攻击削弱确实降低了伤害", dmg_c < dmg_d)
+
+	# --- 驱散：移除 debuff，不动 hot / 护盾 ---
+	var clean_ours := [
+		_g11_unit("g14_cl_low", 0, "earth", [], 100000.0, 0.0, 0.0, 1.0, [0, 0], {"current_hp": 3000.0}),
+		_g11_unit("g14_cl_high", 0, "earth", [], 1000.0, 0.0, 0.0, 1.0, [1, 0]),
+		_g14_char_unit("YZ-MT-GRD-001", 0, [2, 0], {"hp": 100000.0, "max_hp": 100000.0}),
+		_g14_char_unit("YZ-MT-HRD-001", 0, [3, 0], {"hp": 100000.0, "max_hp": 100000.0}),
+	]
+	var clean_enemy := [_g14_char_unit("YZ-QH-MGE-001", 1, [0, 0], {"hp": 100000.0, "max_hp": 100000.0})]
+	var clean_log: Array = (sim.call("simulate", _g14_snapshot(clean_ours, clean_enemy), G14_SEED) as Dictionary).get("log", [])
+	var cleansed_burn := false
+	var hot_expired := false
+	var first_cleanse_tick := -1
+	for e in _g14_events(clean_log, "status_expired"):
+		var ed: Dictionary = e
+		if str(ed.get("reason", "")) != "cleanse":
+			continue
+		if first_cleanse_tick < 0:
+			first_cleanse_tick = int(ed.get("tick", -1))
+		if str(ed.get("status", "")) == "burn" and str(ed.get("actor", "")) == "g14_cl_low":
+			cleansed_burn = true
+		if str(ed.get("status", "")) == "hot":
+			hot_expired = true
+	_check("G14-4 驱散移除了目标身上的灼烧（status_expired + reason=cleanse）", cleansed_burn)
+	_check("G14-4 驱散没有移除持续治疗（hot 不在 debuff 列表）", not hot_expired)
+	# 驱散只作用于血量最低的那个友方——另一友方的灼烧在首次驱散之后仍在结算。
+	var other_burn_alive := false
+	for e in _g14_events(clean_log, "burn_tick"):
+		var ed: Dictionary = e
+		if str(ed.get("actor", "")) == "g14_cl_high" and first_cleanse_tick >= 0 and int(ed.get("tick", -1)) > first_cleanse_tick:
+			other_burn_alive = true
+			break
+	_check("G14-4 驱散没有波及其他友方的灼烧（首次驱散后仍在结算）", other_burn_alive)
+	var hot_after := false
+	for e in _g14_events(clean_log, "hot_tick"):
+		var ed: Dictionary = e
+		if str(ed.get("actor", "")) == "g14_cl_low" and int(ed.get("tick", 0)) > 10:
+			hot_after = true
+			break
+	_check("G14-4 驱散之后持续治疗仍在生效（hot_tick 继续）", hot_after)
+	var shield_after := false
+	for e in _g14_events(clean_log, "attack"):
+		var ed: Dictionary = e
+		if str(ed.get("target", "")) == "g14_cl_low" and float(ed.get("absorbed", 0.0)) > 0.0:
+			shield_after = true
+			break
+	_check("G14-4 驱散没有移除护盾（护盾仍在吸收伤害）", shield_after)
+
+	# --- 嘲讽：只约束普攻目标选择，到期失效 ---
+	if targets != null:
+		var taunted := {
+			"id": "g14_ta", "side": 0, "index": 0, "cell": Vector2i(0, 0), "is_alive": true,
+			"status_effects": [{"type": "taunt", "source": "g14_taunter", "source_index": 1, "remaining": 3.0}],
+		}
+		var foe_near := {"id": "g14_near", "side": 1, "index": 0, "cell": Vector2i(0, 0), "is_alive": true}
+		var foe_taunter := {"id": "g14_taunter", "side": 1, "index": 1, "cell": Vector2i(3, 0), "is_alive": true}
+		var picked: Variant = targets.call("nearest_enemy", taunted, [foe_near, foe_taunter], 10.0, true)
+		_check_eq("G14-4 嘲讽约束普攻目标为嘲讽者", str((picked as Dictionary).get("id", "")), "g14_taunter")
+		var plain_pick: Variant = targets.call("nearest_enemy", taunted, [foe_near, foe_taunter], 10.0, false)
+		_check_eq("G14-4 不开嘲讽时仍取最近敌人", str((plain_pick as Dictionary).get("id", "")), "g14_near")
+		var far_pick: Variant = targets.call("nearest_enemy", taunted, [foe_near, foe_taunter], 1.0, true)
+		_check("G14-4 嘲讽者超射程时不打别人", far_pick == null)
+		var dead_taunter := foe_taunter.duplicate(true)
+		dead_taunter["is_alive"] = false
+		var dead_pick: Variant = targets.call("nearest_enemy", taunted, [foe_near, dead_taunter], 10.0, true)
+		_check_eq("G14-4 嘲讽者死亡后嘲讽失效", str((dead_pick as Dictionary).get("id", "")), "g14_near")
+	var taunt_expired := false
+	for e in _g14_events(_g14_scenarios(sim)[8].get("res", {}).get("log", []), "status_expired"):
+		var ed: Dictionary = e
+		if str(ed.get("status", "")) == "taunt":
+			taunt_expired = true
+			break
+	_check("G14-4 嘲讽到期自动移除（status_expired: taunt）", taunt_expired)
+
+
+## G14-5 事件契约：actor_index / target_index 齐备；无新增事件 type；基础键未被覆盖。
+func _g14_event_contract() -> void:
+	_group = "G14"
+	if not _require([PATH_SIM], ["DataRegistry"]):
+		return
+	var sim := _script(PATH_SIM)
+	var logs: Array = []
+	for sc in _g14_scenarios(sim):
+		var sd: Dictionary = sc
+		logs.append((sd.get("res", {}) as Dictionary).get("log", []))
+	# 真实对局也一起查（覆盖全部既有事件 type）
+	for b in _g12_collect_battles(MATCH_SEED):
+		var bd: Dictionary = b
+		logs.append((bd.get("result", {}) as Dictionary).get("log", []))
+	var missing_actor: Array[String] = []
+	var missing_target: Array[String] = []
+	var key_conflict: Array[String] = []
+	var new_types: Array[String] = []
+	var event_count := 0
+	for lg in logs:
+		for e in lg:
+			var ed: Dictionary = e
+			event_count += 1
+			var etype := str(ed.get("type", ""))
+			if not G14_PRE_TYPES.has(etype):
+				new_types.append(etype)
+			if ed.has("actor") and not (ed.has("actor_index") and ed.get("actor_index") is int):
+				missing_actor.append(etype)
+			if ed.has("target") and not (ed.has("target_index") and ed.get("target_index") is int):
+				missing_target.append(etype)
+			if not (ed.get("tick") is int) or not (ed.get("time") is float) or not (ed.get("type") is String):
+				key_conflict.append(etype)
+	_check("G14-5 带 actor 的事件都带 actor_index（%d 条事件）" % event_count, missing_actor.is_empty())
+	_check("G14-5 带 target 的事件都带 target_index", missing_target.is_empty())
+	_check("G14-5 基础键 tick / time / type 未被新增字段覆盖", key_conflict.is_empty())
+	_check("G14-5 没有出现任何新增事件 type", new_types.is_empty())
+	if not missing_actor.is_empty():
+		_check("G14-5 缺 actor_index 的事件类型：" + "、".join(missing_actor), false)
+	if not missing_target.is_empty():
+		_check("G14-5 缺 target_index 的事件类型：" + "、".join(missing_target), false)
+	if not new_types.is_empty():
+		_check("G14-5 新增事件类型：" + "、".join(new_types), false)
+
+
+## G14-6 确定性：同 snapshot+seed ×100 hash 全同；canonical_json(log) 重算 == replay_hash。
+func _g14_determinism() -> void:
+	_group = "G14"
+	if not _require([PATH_SIM], ["DataRegistry"]):
+		return
+	var sim := _script(PATH_SIM)
+	var scenes := _g14_scenarios(sim)
+	var stable := true
+	for sc in scenes:
+		var sd: Dictionary = sc
+		var snap: Dictionary = sd.get("snap", {})
+		var first := str((sim.call("simulate", snap, G14_SEED) as Dictionary).get("replay_hash", ""))
+		if first.is_empty():
+			stable = false
+			break
+		for i in range(100):
+			if str((sim.call("simulate", snap, G14_SEED) as Dictionary).get("replay_hash", "")) != first:
+				stable = false
+				break
+		if not stable:
+			break
+	_check("G14-6 全部构造战斗同 snapshot+seed ×100 hash 全同", stable)
+	var res: Dictionary = (scenes[5] as Dictionary).get("res", {})
+	var canonical := str(sim.call("canonical_json", res.get("log", [])))
+	_check_eq("G14-6 canonical_json(log) 重算 == replay_hash", _sha256_hex(canonical), str(res.get("replay_hash", "")))
+
+
+## G14-7 对账：回放终态与 result.units 逐场一致（新增字段不得打破 A2 回放器对账）。
+func _g14_reconcile() -> void:
+	_group = "G14"
+	if not _require([PATH_SIM, PATH_STAGE], ["DataRegistry"]):
+		return
+	var sim := _script(PATH_SIM)
+	var stage_scene := load(PATH_STAGE) as PackedScene
+	if stage_scene == null:
+		_skip("battle_stage.tscn 未就绪")
+		return
+	var stage = stage_scene.instantiate()
+	add_child(stage)
+	stage.call("set_turbo", true)
+	var diffs: Array[String] = []
+	var checked := 0
+	for sc in _g14_scenarios(sim):
+		var sd: Dictionary = sc
+		var res: Dictionary = sd.get("res", {})
+		stage.call("setup", sd.get("snap", {}), res)
+		stage.call("start_replay")
+		var states: Array = stage.call("get_unit_states")
+		checked += 1
+		for m in _g12_diff(states, res.get("units", [])):
+			diffs.append(str(sd.get("key", "")) + "：" + m)
+	_check("G14-7 回放终态与 result.units 逐场一致（%d 场）" % checked, diffs.is_empty())
+	if not diffs.is_empty():
+		_check("G14-7 对账差异：" + "；".join(diffs.slice(0, 5)), false)
+	stage.queue_free()
 	stage.queue_free()

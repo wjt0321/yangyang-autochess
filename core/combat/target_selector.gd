@@ -68,8 +68,23 @@ static func _cell_free(cell: Vector2i, side: int, rows: int, cols: int, occupied
 
 ## 最近敌人（曼哈顿最近 + 数组序 tie-break；**无前排优先**）。
 ## 距离在战场坐标下计算：attacker 与 enemy 各按自身 side 换算。
-static func nearest_enemy(attacker: Dictionary, enemies: Array, max_range: float = INF) -> Variant:
+##
+## T13d A1（respect_taunt）：攻击者身上有未到期的嘲讽、且嘲讽者仍存活 → 只把嘲讽者当候选。
+## - 嘲讽者在 max_range 内 → 直接返回嘲讽者。
+## - 嘲讽者超射程 → 返回 null（够不到嘲讽者就不打别人；_tick_move 会照常向嘲讽者靠近）。
+## - 嘲讽者已死 / 嘲讽已到期 → 回落普通最近敌人。
+## 嘲讽只影响**普攻目标选择与移动方向**，技能目标仍按 target_rule 走（技能不传 respect_taunt）。
+static func nearest_enemy(attacker: Dictionary, enemies: Array, max_range: float = INF, respect_taunt: bool = false) -> Variant:
 	var origin := battle_cell(int(attacker.get("side", 0)), attacker.get("cell", Vector2i.ZERO))
+	if respect_taunt:
+		var taunter: Variant = _taunt_candidate(attacker, enemies)
+		if taunter != null:
+			var tdict: Dictionary = taunter
+			var tcell: Vector2i = tdict.get("cell", Vector2i.ZERO)
+			var tside := int(tdict.get("side", 0))
+			if float(grid_distance(origin, battle_cell(tside, tcell))) > max_range:
+				return null
+			return taunter
 	var best: Variant = null
 	var best_dist := 0x7fffffff
 	for enemy: Dictionary in enemies:
@@ -83,3 +98,29 @@ static func nearest_enemy(attacker: Dictionary, enemies: Array, max_range: float
 			best_dist = distance
 			best = enemy
 	return best
+
+
+## 嘲讽者候选：攻击者身上未到期的 taunt 条目 → 对应单位（仍在敌人数组里且存活）。
+## 找不到（嘲讽者已死 / 不在数组里 / 状态已到期移除）返回 null。
+## T13d A1：状态条目读 attacker's status_effects（type = "taunt"），字段 source / source_index。
+static func _taunt_candidate(attacker: Dictionary, enemies: Array) -> Variant:
+	var source_id := ""
+	var source_index := -1
+	for st in attacker.get("status_effects", []):
+		var sd: Dictionary = st
+		if str(sd.get("type", "")) != "taunt":
+			continue
+		source_id = str(sd.get("source", ""))
+		source_index = int(sd.get("source_index", -1))
+		break
+	if source_id.is_empty():
+		return null
+	for enemy: Dictionary in enemies:
+		if not bool(enemy.get("is_alive", false)):
+			continue
+		if str(enemy.get("id", "")) != source_id:
+			continue
+		if source_index >= 0 and int(enemy.get("index", -1)) != source_index:
+			continue
+		return enemy
+	return null
