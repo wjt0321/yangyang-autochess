@@ -25,6 +25,7 @@ var _is_final: bool = false
 @onready var title_label: Label = $Center/Panel/Margin/VBox/TitleLabel
 @onready var result_label: Label = $Center/Panel/Margin/VBox/ResultLabel
 @onready var score_label: Label = $Center/Panel/Margin/VBox/ScoreLabel
+@onready var hp_label: Label = $Center/Panel/Margin/VBox/HpLabel
 @onready var breakdown_box: VBoxContainer = $Center/Panel/Margin/VBox/Scroll/Breakdown
 @onready var info_label: Label = $Center/Panel/Margin/VBox/InfoLabel
 @onready var best_label: Label = $Center/Panel/Margin/VBox/BestLabel
@@ -68,6 +69,10 @@ func _fill_round() -> void:
 	title_label.text = "第 %d 回合结算" % round_num
 	result_label.text = "旗开得胜" if win else "再整旗鼓"
 	score_label.text = "本回合 +%d" % round_total
+	# T13b：玩家血量行（本回合扣血 + 剩余）。
+	var player_hp := int(_payload.get("player_hp", 0))
+	var hp_loss := int(_payload.get("hp_loss", 0))
+	hp_label.text = ("玩家血量 %d ｜ 本回合 -%d" % [player_hp, hp_loss]) if hp_loss > 0 else ("玩家血量 %d ｜ 本回合未扣血" % player_hp)
 
 	_add_row("胜利奖励", _fmt(breakdown.get("win_bonus", 0)))
 	_add_row("血量项", _fmt(breakdown.get("hp_term", 0)))
@@ -91,15 +96,23 @@ func _fill_round() -> void:
 		int(_payload.get("total", 0)), mine, theirs, _short_hash(result)
 	]
 	var total_rounds := int(_payload.get("total_rounds", 10))
-	again_button.text = "查看总战绩" if round_num >= total_rounds else "下一回合"
+	# T13b：被淘汰时本回合结算即为终局，按钮不再显示「下一回合」。
+	var eliminated := bool(_payload.get("eliminated", false))
+	again_button.text = "查看总战绩" if (round_num >= total_rounds or eliminated) else "下一回合"
 
 
 func _fill_final() -> void:
 	var rounds: Array = _payload.get("rounds", [])
 	var total := int(_payload.get("total", 0))
-	title_label.text = "终局结算"
-	result_label.text = "旗开得胜" if bool(_payload.get("final_win", false)) else "再整旗鼓"
+	# T13b：终局区分「通关」与「淘汰出局」（R3 不做名次 / 排位）。
+	var eliminated := bool(_payload.get("eliminated", false))
+	var player_hp := int(_payload.get("player_hp", 0))
+	var total_rounds := int(_payload.get("total_rounds", 10))
+	var rounds_played := int(_payload.get("rounds_played", rounds.size()))
+	title_label.text = "淘汰出局" if eliminated else "终局结算"
+	result_label.text = "血尽退场" if eliminated else ("旗开得胜" if bool(_payload.get("final_win", false)) else "再整旗鼓")
 	score_label.text = "总分 %d" % total
+	hp_label.text = "玩家血量 %d ｜ 存活回合 %d/%d" % [player_hp, rounds_played, total_rounds]
 	for i in rounds.size():
 		var r: Dictionary = rounds[i]
 		_add_row("第 %d 回合" % (i + 1), _fmt(r.get("total", 0)))

@@ -7,6 +7,7 @@ extends Control
 ##   MatchController.battle_started(snapshot: Dictionary)
 ##   MatchController.battle_finished(result: Dictionary)
 ##   MatchController.match_finished(score: Dictionary)
+##   MatchController.player_hp_changed(hp: int, loss: int, round: int)   # T13b additive
 ##
 ## 状态读取：金币 / 回合 / 上场数 / 阵容 / 羁绊 一律取自 MatchController 公开字段；
 ## 已废弃的 round_advanced / gold_changed / score_settled 一律**不连接**，
@@ -34,6 +35,9 @@ const COLOR_DIM := Color("#7FA89E")
 const COLOR_PIP_OFF := Color("#2A3440")
 const COLOR_ENEMY := Color("#FF4D6D")
 const COLOR_ENEMY_DIM := Color("#FF8A9E")
+const COLOR_HP_OK := Color("#00E08A")       # 血量充裕
+const COLOR_HP_WARN := Color("#FFC24D")     # 血量偏低
+const COLOR_HP_LOW := Color("#FF4D6D")      # 血量危险
 const PREVIEW_CELL := 20          # 战前对手迷你棋盘的单格尺寸（2 行 × 5 列）
 
 const LONG_PRESS_SEC := 0.45
@@ -54,10 +58,13 @@ var _stage_size: Vector2 = Vector2.ZERO
 var settlement: Control = null
 var _signal_counts: Dictionary = {"round_started": 0, "shop_refreshed": 0, "battle_started": 0, "battle_finished": 0, "match_finished": 0, "opponent_ready": 0}
 var _flash_timer: Timer = null
+var _hp_fill_style: StyleBoxFlat = null   # T13b 血条填充色块（按血量档位换色）
 
 @onready var gold_label: Label = $Margin/VBox/HUD/GoldLabel
 @onready var round_label: Label = $Margin/VBox/HUD/RoundLabel
 @onready var limit_label: Label = $Margin/VBox/HUD/LimitLabel
+@onready var hp_bar: ProgressBar = $Margin/VBox/HUD/HpBar
+@onready var hp_label: Label = $Margin/VBox/HUD/HpLabel
 @onready var synergy_label: Label = $Margin/VBox/SynergyLabel
 @onready var board_grid: GridContainer = $Margin/VBox/BoardGrid
 @onready var bench_row: HBoxContainer = $Margin/VBox/BenchRow
@@ -79,6 +86,7 @@ func _ready() -> void:
 	_build_board()
 	_build_bench()
 	_build_opponent_preview()
+	_init_hp_bar()
 	_create_battle_stage()
 	_connect_controls()
 	if SMOKE_ARG in OS.get_cmdline_user_args():
@@ -99,6 +107,8 @@ func _connect_contract_signals() -> void:
 	controller.opponent_ready.connect(_on_opponent_ready)
 	controller.battle_finished.connect(_on_battle_finished)
 	controller.match_finished.connect(_on_match_finished)
+	# T13b additive 信号（非既有契约信号，不改既有接线）。
+	controller.player_hp_changed.connect(_on_player_hp_changed)
 
 
 func _on_round_started(_round: int) -> void:
@@ -175,6 +185,13 @@ func _on_match_finished(score: Dictionary) -> void:
 	call_deferred("_present_final_summary", score)
 
 
+## T13b：玩家血量变化（战斗结算扣血后触发）——刷新血条并提示本回合扣血。
+func _on_player_hp_changed(hp: int, loss: int, _round: int) -> void:
+	_refresh_hp_display()
+	if loss > 0:
+		_flash("本回合 -%d 血 ｜ 剩余 %d" % [loss, hp])
+
+
 # --- 界面构建 ---
 
 func _connect_controls() -> void:
@@ -240,6 +257,16 @@ func _build_opponent_preview() -> void:
 		cell.add_child(art)
 		opponent_grid.add_child(cell)
 		_opponent_cells.append(cell)
+
+
+## T13b 血条样式（占位阶段只用色块，不引入新美术资源）：背景深色，填充色按血量档位换色。
+func _init_hp_bar() -> void:
+	var bg := StyleBoxFlat.new()
+	bg.bg_color = COLOR_GRID
+	hp_bar.add_theme_stylebox_override("background", bg)
+	_hp_fill_style = StyleBoxFlat.new()
+	_hp_fill_style.bg_color = COLOR_HP_OK
+	hp_bar.add_theme_stylebox_override("fill", _hp_fill_style)
 
 
 ## T13a A2-1：创建战斗回放舞台（独立 CanvasLayer 覆盖，不参与 VBox 布局预算）。
@@ -421,11 +448,29 @@ func _refresh_hud() -> void:
 	gold_label.text = "金币 %d" % controller.gold
 	round_label.text = "回合 %d/%d" % [controller.round_num, controller.total_rounds()]
 	limit_label.text = "上场 %d/%d" % [controller.board.unit_count(), controller.board.max_units]
+	_refresh_hp_display()
 	_refresh_synergy_label()
 	_refresh_controls()
 	# 选中态可能因购买/合成而失效
 	if selected_bench_index >= controller.bench.units.size():
 		selected_bench_index = -1
+
+
+## T13b 玩家血量显示：血条 + 文字；血量档位用色块区分（绿 / 黄 / 红）。
+func _refresh_hp_display() -> void:
+	var hp_max := _player_hp_max()
+	var hp := int(controller.player_hp)
+	hp_label.text = "血量 %d" % hp
+	hp_bar.max_value = float(maxi(1, hp_max))
+	hp_bar.value = float(hp)
+	if _hp_fill_style != null:
+		var ratio := float(hp) / float(maxi(1, hp_max))
+		_hp_fill_style.bg_color = COLOR_HP_OK if ratio > 0.5 else (COLOR_HP_WARN if ratio > 0.2 else COLOR_HP_LOW)
+
+
+## 血条上限（balance.player_hp.initial）。
+func _player_hp_max() -> int:
+	return int(DataRegistry.balance.get("player_hp", {}).get("initial", 100))
 
 
 ## 羁绊展示走总纲契约形态 SynergyResolver.resolve(units) -> {active, element_mods}。
@@ -721,6 +766,10 @@ func _present_round_settlement(result: Dictionary) -> void:
 		"final_win": bool(result.get("win", false)),
 		"seed": controller.match_seed,
 		"comp": _roster_snapshot(),
+		# T13b：玩家血量（本回合扣血 + 剩余）与淘汰标记。
+		"player_hp": int(controller.player_hp),
+		"hp_loss": int(controller.last_hp_loss),
+		"eliminated": bool(controller.eliminated),
 	})
 
 
@@ -737,6 +786,11 @@ func _present_final_summary(score: Dictionary) -> void:
 		"final_win": bool(score.get("final_win", false)),
 		"seed": int(score.get("seed", controller.match_seed)),
 		"comp": _roster_snapshot(),
+		# T13b：终局玩家血量与淘汰标记（match_finished 载荷 R5）。
+		"player_hp": int(score.get("player_hp", controller.player_hp)),
+		"hp_loss": int(controller.last_hp_loss),
+		"eliminated": bool(score.get("eliminated", false)),
+		"rounds_played": int(score.get("rounds_played", controller.round_num)),
 	})
 
 
@@ -804,9 +858,11 @@ func _run_self_check() -> void:
 	await _check_layout(failures)
 
 	for r in range(1, controller.total_rounds() + 1):
-		# 购棋：买得起就买（板凳最多 3 只，满了就停）
+		# 购棋：买得起就买（买满板凳位为止）。
+		# T13b：加入玩家血量与淘汰后，原「只买 3 只 / 只上架 3 只」的弱策略会在第 8 回合被淘汰，
+		# 夹具改为买满板凳位、上架到棋盘人数上限——自检仍要跑满 10 回合的 UI 全流程。
 		var guard := 0
-		while controller.bench.units.size() < 3 and guard < 20:
+		while controller.bench.units.size() < controller.bench.slots and guard < 20:
 			guard += 1
 			for i in controller.shop_offers.size():
 				if controller.gold >= int(controller.shop_offers[i].get("cost", 1)):
@@ -817,7 +873,7 @@ func _run_self_check() -> void:
 		# 布阵：点选板凳羊 → 点棋盘格（走真实 UI 路径）
 		var placed := 0
 		var guard_place := 0
-		while controller.bench.units.size() > 0 and placed < 3 and guard_place < 10:
+		while controller.bench.units.size() > 0 and placed < controller.board.max_units and guard_place < 10:
 			guard_place += 1
 			var target := _first_free_cell()
 			if target.x < 0:
@@ -869,6 +925,33 @@ func _run_self_check() -> void:
 		if controller.has_signal(sig):  # D2 收紧后信号已不存在，has_signal 守卫避免报错
 			deprecated_consumers += controller.get_signal_connection_list(sig).size()
 	_check(failures, deprecated_consumers == 0, "UI 未连接 deprecated 信号（%d 个连接）" % deprecated_consumers)
+
+	# T13b：结算页终局文案区分「通关」与「淘汰出局」（R9）。
+	var elim_panel := SettlementScene.instantiate()
+	add_child(elim_panel)
+	elim_panel.setup({
+		"mode": "final",
+		"round": 7,
+		"result": {},
+		"breakdown": {},
+		"rounds": [],
+		"total": 0,
+		"total_rounds": controller.total_rounds(),
+		"final_win": false,
+		"seed": controller.match_seed,
+		"comp": {"units": [], "synergies": []},
+		"player_hp": 0,
+		"hp_loss": 22,
+		"eliminated": true,
+		"rounds_played": 7,
+	})
+	var elim_title: Label = elim_panel.get_node("Center/Panel/Margin/VBox/TitleLabel")
+	var elim_result: Label = elim_panel.get_node("Center/Panel/Margin/VBox/ResultLabel")
+	var elim_hp: Label = elim_panel.get_node("Center/Panel/Margin/VBox/HpLabel")
+	_check(failures, elim_title.text == "淘汰出局", "结算页终局标题 = 淘汰出局（实际 %s）" % elim_title.text)
+	_check(failures, elim_result.text == "血尽退场", "结算页终局文案 = 血尽退场（实际 %s）" % elim_result.text)
+	_check(failures, elim_hp.text.contains("玩家血量 0"), "结算页玩家血量行 = 玩家血量 0（实际 %s）" % elim_hp.text)
+	elim_panel.queue_free()
 
 	if failures.is_empty():
 		print("=== T5 UI SMOKE ALL GREEN ===")
