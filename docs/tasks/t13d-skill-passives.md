@@ -323,3 +323,84 @@ A1 已合并 main（`383bd65`，PR #16）。8 个 `skill_passive` 仍未实装�
   - **D6** G14 构造快照把 `skill_active.cooldown` 压短，其余字段取角色表真值。
 - **设计限制（不在 T13d 内改）**：`_cell_free()` 把落点限制在本方 `rows=2` 棋盘内，我方单位永远在战场 row2/row3、敌方在 row0/row1，**没有单位能越过中线**。因此斥候的「穿林绕后」与斥候 2 档羁绊 `jump_to_backline` 实际都只是「在我方半区挪到离目标最近的空格」；配合 D1 的无射程门槛，`blink_strike` 相当于一次远程打击。真正的绕后需要改棋盘模型（允许跨中线）或给斥候一次性越线规则——会连带改战场映射与 A2 回放器坐标换算，建议归 T13c 或单开任务。
 
+---
+
+## A2 合并记录（2026-12-04）
+
+- **A2 已合并 main**：`dd10bf5`（`--no-ff`），来自分支 `feat/t13d-a2-passives`（本地提交 `fbe1f49` / `c622069`）。**PR #17。**
+- 范围：`core/combat/` 3 个文件 + `tests/smoke.gd`（增 G15 71 条），共 +1014 / −18；`ui/`、`characters/*.json`、`balance.json`、`synergies.json`、`core/entities`、`core/game_loop`、`.tscn` 零改动。
+- 合并后主工作树复验：`通过 378 / 失败 0 / 跳过 0`、exit 0（G1–G14 计数 307 一条未变）。
+- **无新增事件 type**（`_record` type 字面量 base 20 = head 20）、**无新增字段名**（`fields["…"]` 键 base 24 = head 24）——A2 全部复用既有键。
+- **G9 机制态 hash `4411df9a7d21` 与 A1 合并后完全相同**——减伤默认 0 生效，机制层位级未受影响。
+- 新基线（复现：`tests/smoke.tscn -- --baseline`）：
+
+| seed | 胜率 | 总分 | Boss | 逐回合 replay_hash（头 8 位） |
+|---|---|---|---|---|
+| 20261202 | 7/10 | 9987 | 负 | `8b1dff9d d2510c36 a82160e6 01e9c11e c082d697 a9f6eb9a e3017f3f 92bb4bad 09866e32 a1beeabf` |
+| 20261203 | 8/10 | 11098 | 负 | `ea51cf03 aedebf8c 38772257 76d4d21a 113075c4 53c91963 f465de7e ba48e6d6 923bada8 7dee6ee6` |
+| 20261204 | 7/10 | 10245 | 负 | `fcea8bce b9ff69c4 562c5778 5ed34d4e 9667470e 255d25de 8bac2fce 0628e27c d497094d 542a4828` |
+| 20261205 | 9/10 | 13139 | 负 | `bf1f858a b055460d e308eff0 02cce425 afddd107 61aa7488 96716e1a 5999aaa2 1ca4a4af 348ae098` |
+| 20261206 | 9/10 | 13226 | 负 | `b69dd20c 17ffde4c 95bd17cd db401fe5 a06f9e8b 40eed3c5 808209a0 7122a0e4 0ee3e54d e9e34115` |
+
+  胜率 5 个 seed 全部不变、Boss 全负，总分在 −92 ~ +234 之间波动。未做难度调参（归 T11）。
+- **裁决清单实际方案**：① `apply_burn_stack` group 分离（`#burn_passive`，层数序列 [1,1,2,2,3,3] 佐证）；② `atk_buff_short` 角色被动与白虎 4 档羁绊**叠加**（×1.45）；③ `aura_heal_received` 与牧土 3 档受疗**相加**（1.0/1.1/1.15/1.25）；④ `burn_spread` 概率**消耗 RNG**（seeded，按技能目标数组序）；⑤ 减伤**作用于**灼烧 DoT；⑥ **先减伤、再护盾吸收**（`DamageFormula` 保持纯函数）。
+- **A3 必修项扩到 9 种 status**：A2 新增的 `move_speed_buff` / `aura_heal_received` / `damage_reduction` / `intent_reveal` 同样走 `status_applied`，会复用写死的「攻速↑」文案并画在 `actor` 身上。
+
+---
+
+## A2b 两个 0 收益被动的修正（A2 合并后，主会话核实）
+
+分支：`feat/t13d-a2b-passive-fixes`｜估时 0.5d
+
+### A2b-0 问题（主会话已核实，不是推测）
+
+1. **`move_speed_buff`（斥候「草上飞」+20%）实际收益 0**：`balance.combat_mechanics.move.interval_sec = 0.5`、tick 粒度 0.1s。`move_interval()` 算出 `0.5 ÷ 1.2 = 0.4167s`，但 0.5s 与 0.4167s **都要 5 个 tick 才触发移动**（0.4167 走 4 tick 剩 0.0167 > EPSILON）。实现严格按 params 语义做了，没有 bug——是**计时粒度问题**。
+2. **`burn_spread`（朱雀谋士「火种」25%）几乎不触发**：被动传播半径取 `balance.combat_mechanics.burn_spread.radius = 1`，与技能 `aoe_magic_burn` 的 `params.radius_cells = 1` 相同 → AoE 圈内目标都已被同来源灼烧，而 `_spread_targets` 要求「未被该来源灼烧」→ 合法传播目标几乎不存在。
+
+### A2b-1 移速：移动计时改为累积余数
+
+`combat_simulator.gd` 的 `_tick_move()` 两处：
+
+- 递减处去掉 `maxf(0.0, …)` 钳制：`unit["move_remaining"] = float(unit.get("move_remaining", 0.0)) - TICK_SECONDS`（允许为负，负值 = 本 tick 的超出量）。
+- 移动后改为累积：`unit["move_remaining"] = float(unit.get("move_remaining", 0.0)) + interval`（原为 `= interval`，会吞掉余数）。
+
+**基准不变性（必须断言）**：`interval = 0.5`、TICK 0.1 → 5 tick 后恰好 0.0（≤ EPSILON）→ 移动 → `0.0 + 0.5 = 0.5`，与改动前**逐 tick 完全一致**；无移速被动的单位行为零变化。
+带 0.2 移速被动 → `0.4167` → 首次 5 tick（余 −0.0833）→ `0.3334` → 4 tick（余 −0.0666）→ 长期平均间隔 0.4167s，收益真正生效。
+
+**必须一并核**：所有写 `move_remaining` 的位置（`_tick_move`、A1 的 dash / blink 技能位移、归一化初始化 `= 0.0`）——技能位移若也写 `= interval`，同样要改成 `+= interval` 才不会吞余数；任何读取处**不得假设 `move_remaining >= 0`**。
+
+### A2b-2 灼烧传播：被动路径专用半径
+
+`combat_simulator.gd` 的 `_passive_on_skill_hit()`：传播半径改为 **技能 AoE 半径 + 1**，即 `int(unit.skill_active.params.radius_cells) + 1`（`radius_cells` 缺省时退化为 `balance.combat_mechanics.burn_spread.radius + 1`）。
+
+**只改被动路径**：`Mechanics.tick_spread()`（朱雀 4 档羁绊）继续用 `balance.combat_mechanics.burn_spread.radius`；`_spread_targets()` 的判据（同侧 / 存活 / 排除同 id / 距离 ≤ radius / 未被该来源灼烧）**一行不改**。
+
+数值影响：传播范围变大 + 每次技能命中各判一次 25% → 触发率上升。**不做调参**，如实记录基线。
+
+### A2b-3 断言组 G16
+
+- **G16-1 移速**：① 无移速被动的单位，move 事件 tick 序列与改动前**逐 tick 相同**（回归断言）；② 带 0.2 移速被动的单位走完同样距离**确实少用 tick**，且多次移动的平均间隔 ≈ 0.4167（误差 ≤ 1 tick）。
+- **G16-2 传播**：构造「AoE 圈外 1 格有敌方」的排布 → 被动传播命中该单位；对照：同一排布下**羁绊路径**半径仍为 1、不受影响。
+- **G16-3 通用契约**：无新增事件 type、无新增字段名、index 齐备、基础键未被覆盖、确定性 ×100、对账。
+
+### A2b-4 所有权 / 验收 / 交付
+
+所有权同 A2：`core/combat/*.gd` + `tests/smoke.gd`（**仅新增 G16**）。禁触清单同 A2（含 `ui/`、`balance.json`、`characters/*.json`）。
+
+验收：G16 全绿 + **G1–G15 一行未改且全绿（基线 378 条）** + ≥5 seed 新基线表 + seed 20261202 逐回合 hash + G9 机制态 hash + 契约符合性自查表 + 无头 smoke exit 0 + 编码硬约定。
+
+交付：本地 commit（1–2 个，`fix(t13d-a2b): ...`）。**不要 push、不要开 PR。**
+
+### A2b-5 裁决清单
+
+1. dash / blink 技能位移是否也改成 `+= interval`（默认改，保持余数语义一致）。
+2. 被动传播半径是否固定 `+1`（默认 +1）。
+3. `radius_cells` 缺省时的退化口径（默认 `burn_spread.radius + 1`）。
+
+### A2b-6 明确不做
+
+- 不做 A3 回放器演出、不改 `ui/`。
+- 不改 `balance.json` / `synergies.json` / `characters/*.json`。
+- 不做难度调参。
+- 不新增事件 type、不改既有字段名或语义、不改 `_spread_targets` 判据、不改羁绊传播路径。
+

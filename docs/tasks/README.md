@@ -68,7 +68,7 @@
 | 任务 | 任务书 | 所有权 | 状态 |
 |---|---|---|---|
 | T13a 战斗可见化（骨架） | `t13a-battle-stage.md` | core/combat/*.gd、core/entities/synergy_resolver.gd、core/game_loop/{match_controller,opponent_builder}.gd、balance.json（**仅**新增 combat_mechanics.move）、ui/game.{gd,tscn} + ui/battle_stage.*（新建）、tests/smoke.gd（增 G11 / G12 / G13） | **A1 / A2 / A1b 已合并 main**（PR #13 / #14 / #15）；A1b 任务书 `t13a-a1b-instance-index.md` |
-| T13d 技能与被动实装 | `t13d-skill-passives.md` | core/combat/*.gd、tests/smoke.gd（增 G14 / G15） | **A1 主动已合并 main**（`383bd65`，PR #16，307 断言全绿）；A2 被动规格已就绪待派发；A3 回放器演出待 A2 合并 |
+| T13d 技能与被动实装 | `t13d-skill-passives.md` | core/combat/*.gd、tests/smoke.gd（增 G14 / G15 / G16） | **A1 主动已合并**（`383bd65`，PR #16）、**A2 被动已合并**（`dd10bf5`，PR #17，378 断言全绿）；**A2b 修两个 0 收益被动**（移速 / 灼烧传播）规格已就绪待派发；A3 回放器演出待 A2b 合并 |
 | T13b 血量与淘汰 | 待写 | 待定（预计 match_controller.gd、ui/game.*、balance.json） | 未写 |
 | T13c 对手成长 | 待写 | 待定（预计 opponent_builder.gd、balance.json） | 未写 |
 | T14 动画特效换皮 | 待写 | 待定（预计 ui/、assets/） | 未写（依赖风格锚终定 + mmx 配额） |
