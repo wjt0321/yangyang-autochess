@@ -19,6 +19,7 @@ extends Node
 ##   G13 实例序号（T13a A1b）灼烧击杀归属（同名卡）/ 事件与终态表补 index / (side,index) 定位 / 确定性
 ##   G14 主动技能（T13d A1）逐 effect 生效 / target_rule 分派 / 语义补全 / 新状态 / 事件契约 / 确定性 / 对账
 ##   G15 角色被动（T13d A2）逐被动生效 / 减伤乘区 / 受疗乘区 / 移速 / 灼烧 group / 击杀叠加 / 事件契约 / 确定性 / 对账
+##   G16 零收益被动修正（T13d A2b）移速累积余数（逐 tick 回归 + 少用 tick）/ 被动传播半径 / 事件契约 / 确定性 / 对账
 ##
 ## 动态化纪律：生产类一律经 ResourceLoader.exists() + load() + Script.call() 取用，
 ## autoload 一律经 root.get_node_or_null() 取用——本文件不出现任何生产类名/自动加载标识符，
@@ -51,7 +52,7 @@ var _pass_count := 0
 var _group := "G0"
 var _group_checks: Dictionary = {}      # 断言组 → 本组实际执行的断言条数（防运行时错误静默中断）
 var _group_done: Dictionary = {}        # 断言组 → 是否执行到组尾（防运行时错误把整组静默中断）
-const ALL_GROUPS := ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9", "G11", "G12", "G13", "G14", "G15"]
+const ALL_GROUPS := ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9", "G11", "G12", "G13", "G14", "G15", "G16"]
 
 
 # ---------------------------------------------------------------- 断言工具
@@ -214,6 +215,8 @@ func _ready() -> void:
 	_group_done["G14"] = true
 	_g15_passives()
 	_group_done["G15"] = true
+	_g16_passive_fixes()
+	_group_done["G16"] = true
 	_self_check()
 	print("--- 汇总 ---")
 	print("通过 %d / 失败 %d / 跳过 %d" % [_pass_count, _failures.size(), _skips.size()])
@@ -3160,3 +3163,285 @@ func _g15_reconcile() -> void:
 	if not diffs.is_empty():
 		_check("G15-9 对账差异：" + "；".join(diffs.slice(0, 5)), false)
 	stage.queue_free()
+
+# ---------------------------------------------------------------- G16 零收益被动修正（T13d A2b）
+#
+# G16-1 移速（move_speed_buff「草上飞」）：移动计时改「累积余数」后的可观测行为。
+#   ① 回归（最重要）：无移速被动的单位，move 事件 tick 序列与改动前**逐 tick 相同**。
+#      基准常数 G16_BASE_MOVE_TICKS = 改动前（HEAD 52f2eb8）实测录得的序列。
+#   ② 收益：带 0.2 移速被动的单位走完同样距离**少用 tick**，平均移动间隔 ≈ 间隔 ÷ 1.2。
+# G16-2 灼烧传播（burn_spread「火种」）：被动路径半径 = 技能 AoE 半径 + 1
+#   → AoE 圈外 1 格的敌人被传播命中；对照：同一排布下**羁绊路径**半径仍为 1 → 圈外 1 格不被命中。
+# G16-3 事件契约：无新增事件 type / 无新增字段名 / index 齐备 / 基础键未被覆盖 / 确定性 / 对账。
+
+## G16 构造战斗的固定种子（与 G15 一致，保证逐条断言可复现）。
+const G16_SEED := 20261202
+
+## G16-1 回归基准：改动前无移速被动单位的 move 事件 tick 序列（改动前实测录得）。
+const G16_BASE_MOVE_TICKS := [1, 6, 11, 16]
+
+## G16-3 事件字段键白名单 = 改动前的全部字段键（42 个）：
+## 24 个业务字段键（fields["…"]）+ 2 个光环字段键（stat / max_hp_after）
+## + 3 个字典字面量键（level / winner / hp_remaining）
+## + 10 个引用字段（actor / target / move 三组）+ 3 个基础键（tick / time / type）。
+const G16_FIELD_KEYS := [
+	"absorbed", "actor", "actor_cell", "actor_index", "actor_side", "amount", "aoe",
+	"blink", "cause", "dodged", "dps", "duration", "effect", "from_cell", "hp_remaining",
+	"killer", "killer_index", "killer_side", "level", "max_hp_after", "pierce", "ratio",
+	"reason", "roll", "shot", "source", "source_index", "stacks", "stat", "status",
+	"target", "target_cell", "target_hp_after", "target_index", "target_max_hp",
+	"target_side", "tick", "time", "to_cell", "type", "value", "winner",
+]
+
+
+## G16：取 log 中 move 事件的 tick 序列（保持出现顺序）。
+func _g16_move_ticks(log: Array) -> Array:
+	var out: Array = []
+	for e in _g11_events(log, "move"):
+		out.append(int((e as Dictionary).get("tick", -1)))
+	return out
+
+
+## G16-1 移速场景：同起点、同敌人、同射程的「基准（无被动）」与「对照（0.2 移速被动）」两份。
+## 两者走完的路程相同 → move 事件条数相同，tick 序列可逐 tick 直接对比。
+func _g16_move_snapshots() -> Array:
+	var camp := _g11_camp_elements()
+	var plain := _g15_char_unit("YZ-QL-SCT-001", 0, [0, 0],
+		{"hp": 100000.0, "max_hp": 100000.0, "skill_active": {}})
+	plain["skill_passive"] = {}
+	var fast := _g15_char_unit("YZ-QL-SCT-001", 0, [0, 0],
+		{"hp": 100000.0, "max_hp": 100000.0, "skill_active": {}})
+	# 敌人血量压到 100：够走完 4 步路径即可被打死（战斗早点结束，断言只关心 move 的 tick 序列）。
+	var enemy := _g15_dummy("g16_e_far", [4, 1], 100.0)
+	return [
+		{"key": "move_plain", "snap": _g11_snapshot([plain], [enemy], [], camp)},
+		{"key": "move_fast", "snap": _g11_snapshot([fast], [enemy], [], camp)},
+	]
+
+
+## G16-2 灼烧传播场景（两份）：
+## A) 被动路径：朱雀谋士技能 aoe_magic_burn（radius_cells = 1）→ 传播半径 = 1 + 1 = 2
+##    → AoE 圈外 1 格的 g16_e_far（距载体 g16_e_hit = 2 格、距其余两个载体 = 3 格）被传播命中。
+## B) 对照（羁绊路径）：朱雀 4 档 burn_spread_on_tick 半径仍 = balance burn_spread.radius = 1
+##    → 圈外 1 格的 g16_s_far 不被命中，近 1 格的 g16_s_near 被命中。
+func _g16_spread_snapshots(resolver: GDScript, syn_table: Dictionary) -> Array:
+	var camp := _g11_camp_elements()
+	var out: Array = []
+	# A) 被动路径：敌方摆成「T 字」——簇心 g16_e_hit [1,0]，同圈 g16_e_near1 [0,0] / g16_e_near2 [1,1]，
+	#    圈外 g16_e_far [3,0]：三个载体到 g16_e_far 的距离分别是 2 / 3 / 3 → 半径 1 一个都够不到，
+	#    半径 2 只有簇心够得到（→ 被动路径半径确实变大）。
+	var mge := _g15_char_unit("YZ-QH-MGE-001", 0, [0, 0],
+		{"hp": 100000.0, "max_hp": 100000.0})
+	# 概率拉满：本组只测半径，概率本身由 G15-1 覆盖（角色表真值 25%）。
+	mge["skill_passive"] = {
+		"condition": "on_skill_hit", "effect": "burn_spread",
+		"params": {"spread_chance": 1.0},
+	}
+	var e_enemies: Array = [
+		_g15_dummy("g16_e_hit", [1, 0], 1000.0),
+		_g15_dummy("g16_e_near1", [0, 0], 1000.0),
+		_g15_dummy("g16_e_near2", [1, 1], 1000.0),
+		_g15_dummy("g16_e_far", [3, 0], 1000.0),
+	]
+	out.append({"key": "spread_passive", "snap": _g11_snapshot([mge], e_enemies, [], camp)})
+	# B) 羁绊路径对照
+	var z_units: Array = [
+		_g11_unit("g16_z1", 0, "fire", ["朱雀", "火", "谋士"], 100000.0, 50.0, 0.0, 1.0, [0, 0], {"range": 3.0}),
+		_g11_unit("g16_z2", 0, "fire", ["朱雀", "火", "谋士"], 100000.0, 0.0, 0.0, 1.0, [1, 0], {"range": 0.0}),
+		_g11_unit("g16_z3", 0, "fire", ["朱雀", "火", "谋士"], 100000.0, 0.0, 0.0, 1.0, [2, 0], {"range": 0.0}),
+		_g11_unit("g16_z4", 0, "fire", ["朱雀", "火", "谋士"], 100000.0, 0.0, 0.0, 1.0, [3, 0], {"range": 0.0}),
+	]
+	var z_syn: Array = resolver.call("resolve_active", z_units, syn_table)
+	# 载体 g16_s_hit 给足血量（不会被打死 → 全场只有它一个载体），
+	# 否则它死后 z1 会改打 g16_s_near → 多出的灼烧源会让圈外 1 格的 g16_s_far 也被传播到。
+	var z_enemies: Array = [
+		_g15_dummy("g16_s_hit", [0, 0], 100000.0),
+		_g15_dummy("g16_s_near", [1, 0], 1000.0),
+		_g15_dummy("g16_s_far", [2, 0], 1000.0),
+	]
+	out.append({"key": "spread_synergy", "snap": _g11_snapshot(z_units, z_enemies, z_syn, camp)})
+	return out
+
+
+## G16 总入口（组内顺序固定）。
+func _g16_passive_fixes() -> void:
+	_g16_move_speed()
+	_g16_burn_spread()
+	_g16_event_contract()
+
+
+## G16-1 移速：① 回归（无被动单位 move tick 序列逐 tick 相同）② 移速被动确实少用 tick。
+func _g16_move_speed() -> void:
+	_group = "G16"
+	if not _require([PATH_SIM], ["DataRegistry"]):
+		return
+	var sim := _script(PATH_SIM)
+	var reg := _autoload("DataRegistry")
+	var balance: Dictionary = reg.get("balance")
+	var base_interval := float(balance.get("combat_mechanics", {}).get("move", {}).get("interval_sec", 0.5))
+	var snaps := _g16_move_snapshots()
+	var plain_ticks := _g16_move_ticks((sim.call("simulate", snaps[0]["snap"], G16_SEED) as Dictionary).get("log", []))
+	var fast_ticks := _g16_move_ticks((sim.call("simulate", snaps[1]["snap"], G16_SEED) as Dictionary).get("log", []))
+	print("[INFO] G16 move tick 序列（基准 %s / 移速 %s）" % [str(plain_ticks), str(fast_ticks)])
+	# ① 回归：无移速被动的单位，move 事件 tick 序列与改动前逐 tick 相同
+	_check_eq("G16-1 无移速被动的单位 move tick 序列与改动前逐 tick 相同", plain_ticks, G16_BASE_MOVE_TICKS)
+	# ② 收益：同样的距离少用 tick
+	_check_eq("G16-1 移速与基准走完同样距离（移动次数相同）", fast_ticks.size(), plain_ticks.size())
+	var plain_last := int(plain_ticks[plain_ticks.size() - 1]) if not plain_ticks.is_empty() else -1
+	var fast_last := int(fast_ticks[fast_ticks.size() - 1]) if not fast_ticks.is_empty() else -1
+	_check("G16-1 移速被动确实少用 tick（走完同一距离：%d < %d）" % [fast_last, plain_last],
+		fast_last >= 0 and plain_last >= 0 and fast_last < plain_last)
+	# 平均移动间隔：移速单位 ≈ 间隔 ÷ (1 + 0.2)（误差 ≤ 1 tick），基准单位 = 间隔
+	if fast_ticks.size() >= 2:
+		var fast_avg := (float(fast_ticks[fast_ticks.size() - 1]) - float(fast_ticks[0])) \
+			/ float(fast_ticks.size() - 1) * 0.1
+		_check_num("G16-1 移速单位平均移动间隔 ≈ 间隔 ÷ 1.2", fast_avg, base_interval / 1.2, 0.1)
+	if plain_ticks.size() >= 2:
+		var plain_avg := (float(plain_ticks[plain_ticks.size() - 1]) - float(plain_ticks[0])) \
+			/ float(plain_ticks.size() - 1) * 0.1
+		_check_num("G16-1 基准单位平均移动间隔 = 间隔", plain_avg, base_interval, 0.1)
+		# 移速单位的平均间隔必须**严格**短于基准间隔（改动前两者相同 → 这条会失败）。
+		var fast_avg_strict := (float(fast_ticks[fast_ticks.size() - 1]) - float(fast_ticks[0])) \
+			/ float(fast_ticks.size() - 1) * 0.1 if fast_ticks.size() >= 2 else 0.0
+		_check("G16-1 移速单位平均间隔严格短于基准间隔（%.4f < %.4f）" % [fast_avg_strict, plain_avg],
+			fast_ticks.size() >= 2 and fast_avg_strict < plain_avg)
+
+
+## G16-2 灼烧传播：被动路径半径 = 技能 AoE 半径 + 1（圈外 1 格被命中）；羁绊路径半径仍为 1。
+func _g16_burn_spread() -> void:
+	_group = "G16"
+	if not _require([PATH_SIM, PATH_SYNERGY], ["DataRegistry"]):
+		return
+	var sim := _script(PATH_SIM)
+	var resolver := _script(PATH_SYNERGY)
+	var reg := _autoload("DataRegistry")
+	var syn_table: Dictionary = reg.get("synergies")
+	var by_key: Dictionary = {}
+	for sc in _g16_spread_snapshots(resolver, syn_table):
+		var sd: Dictionary = sc
+		by_key[str(sd.get("key", ""))] = sd
+	# A) 被动路径：AoE 圈外 1 格的 g16_e_far 被传播命中
+	var passive_log: Array = (sim.call("simulate", (by_key.get("spread_passive", {}) as Dictionary).get("snap", {}),
+		G16_SEED) as Dictionary).get("log", [])
+	var passive_spreads := _g11_events(passive_log, "burn_spread")
+	var hit_far := false
+	for e in passive_spreads:
+		if str((e as Dictionary).get("target", "")) == "g16_e_far":
+			hit_far = true
+	_check("G16-2 被动传播命中 AoE 圈外 1 格的敌人（burn_spread → g16_e_far）", hit_far)
+	_check("G16-2 被动传播事件存在（burn_spread）", not passive_spreads.is_empty())
+	if not passive_spreads.is_empty():
+		_check_eq("G16-2 被动传播的施加者是朱雀谋士", str((passive_spreads[0] as Dictionary).get("actor", "")), "YZ-QH-MGE-001")
+	# B) 羁绊路径对照：半径仍为 1 → 圈外 1 格的 g16_s_far 不被命中，近 1 格的 g16_s_near 被命中
+	var synergy_log: Array = (sim.call("simulate", (by_key.get("spread_synergy", {}) as Dictionary).get("snap", {}),
+		G16_SEED) as Dictionary).get("log", [])
+	var synergy_spreads := _g11_events(synergy_log, "burn_spread")
+	var hit_near := false
+	var hit_far_synergy := false
+	for e in synergy_spreads:
+		var t := str((e as Dictionary).get("target", ""))
+		if t == "g16_s_near":
+			hit_near = true
+		if t == "g16_s_far":
+			hit_far_synergy = true
+	_check("G16-2 羁绊传播命中同侧近 1 格敌人（burn_spread → g16_s_near）", hit_near)
+	_check("G16-2 羁绊传播半径仍为 1：圈外 1 格的 g16_s_far 不被命中", not hit_far_synergy)
+
+
+## G16-3 事件契约：无新增事件 type / 无新增字段名 / index 齐备 / 基础键未被覆盖 / 确定性 / 对账。
+func _g16_event_contract() -> void:
+	_group = "G16"
+	if not _require([PATH_SIM, PATH_SYNERGY, PATH_STAGE], ["DataRegistry"]):
+		return
+	var sim := _script(PATH_SIM)
+	var resolver := _script(PATH_SYNERGY)
+	var reg := _autoload("DataRegistry")
+	var syn_table: Dictionary = reg.get("synergies")
+	var snaps: Array = []
+	for sc in _g16_move_snapshots():
+		snaps.append((sc as Dictionary).get("snap", {}))
+	for sc in _g16_spread_snapshots(resolver, syn_table):
+		snaps.append((sc as Dictionary).get("snap", {}))
+	var logs: Array = []
+	for s in snaps:
+		logs.append((sim.call("simulate", s, G16_SEED) as Dictionary).get("log", []))
+	# 真实对局也一起查（真实对局里两个被动都会真实触发）
+	var real_logs: Array = []
+	for b in _g12_collect_battles(MATCH_SEED):
+		var bd: Dictionary = b
+		var rl: Array = (bd.get("result", {}) as Dictionary).get("log", [])
+		real_logs.append(rl)
+		logs.append(rl)
+	# 真实对局里被动传播的实际触发次数（INFO，便于复核「传播半径变大 → 触发率上升」）。
+	var real_spread_events := 0
+	for lg in real_logs:
+		real_spread_events += _g11_events(lg, "burn_spread").size()
+	print("[INFO] G16 真实对局（MATCH_SEED）burn_spread 事件数: %d" % real_spread_events)
+	var new_types: Array[String] = []
+	var new_keys: Array[String] = []
+	var missing_actor: Array[String] = []
+	var missing_target: Array[String] = []
+	var key_conflict: Array[String] = []
+	var event_count := 0
+	for lg in logs:
+		for e in lg:
+			var ed: Dictionary = e
+			event_count += 1
+			var etype := str(ed.get("type", ""))
+			if not G15_EVENT_TYPES.has(etype):
+				new_types.append(etype)
+			for k: Variant in ed.keys():
+				if not G16_FIELD_KEYS.has(str(k)):
+					new_keys.append("%s:%s" % [etype, str(k)])
+			if ed.has("actor") and not (ed.has("actor_index") and ed.get("actor_index") is int):
+				missing_actor.append(etype)
+			if ed.has("target") and not (ed.has("target_index") and ed.get("target_index") is int):
+				missing_target.append(etype)
+			if not (ed.get("tick") is int) or not (ed.get("time") is float) or not (ed.get("type") is String):
+				key_conflict.append(etype)
+	_check("G16-3 没有出现任何新增事件 type（%d 条事件）" % event_count, new_types.is_empty())
+	_check("G16-3 没有出现任何新增字段名", new_keys.is_empty())
+	_check("G16-3 带 actor 的事件都带 actor_index", missing_actor.is_empty())
+	_check("G16-3 带 target 的事件都带 target_index", missing_target.is_empty())
+	_check("G16-3 基础键 tick / time / type 未被新增字段覆盖", key_conflict.is_empty())
+	_check_eq("G16-3 白名单 = A1 后的 20 个事件 type", G15_EVENT_TYPES.size(), 20)
+	_check_eq("G16-3 字段键白名单 = 改动前的 42 个", G16_FIELD_KEYS.size(), 42)
+	if not new_types.is_empty():
+		_check("G16-3 新增事件类型：" + "、".join(new_types), false)
+	if not new_keys.is_empty():
+		_check("G16-3 新增字段名：" + "、".join(new_keys.slice(0, 8)), false)
+	# 确定性：同 snapshot+seed ×100 replay_hash 全同
+	var stable := true
+	for s in snaps:
+		var first := str((sim.call("simulate", s, G16_SEED) as Dictionary).get("replay_hash", ""))
+		if first.is_empty():
+			stable = false
+			break
+		for i in range(100):
+			if str((sim.call("simulate", s, G16_SEED) as Dictionary).get("replay_hash", "")) != first:
+				stable = false
+				break
+		if not stable:
+			break
+	_check("G16-3 全部构造战斗同 snapshot+seed ×100 hash 全同", stable)
+	# 对账：回放终态与 result.units 逐场一致
+	var stage_scene := load(PATH_STAGE) as PackedScene
+	if stage_scene == null:
+		_skip("battle_stage.tscn 未就绪")
+		return
+	var stage = stage_scene.instantiate()
+	add_child(stage)
+	stage.call("set_turbo", true)
+	var diffs: Array[String] = []
+	for s in snaps:
+		var res: Dictionary = sim.call("simulate", s, G16_SEED)
+		stage.call("setup", s, res)
+		stage.call("start_replay")
+		var states: Array = stage.call("get_unit_states")
+		for m in _g12_diff(states, res.get("units", [])):
+			diffs.append(str(m))
+	_check("G16-3 回放终态与 result.units 逐场一致（%d 场）" % snaps.size(), diffs.is_empty())
+	if not diffs.is_empty():
+		_check("G16-3 对账差异：" + "；".join(diffs.slice(0, 5)), false)
+	stage.queue_free()
+
