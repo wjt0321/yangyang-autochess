@@ -32,6 +32,12 @@ const TYPE_TAUNT := "taunt"
 ## 可被驱散（cleanse）清除的 debuff 类型——hot / atk_buff / 护盾**不动**。
 const DEBUFF_TYPES := [TYPE_BURN, TYPE_ATK_DEBUFF, TYPE_ARMOR_BREAK, TYPE_TAUNT]
 
+## T13d A2：被动状态（移速光环 / 受疗光环）——开战瞬间施加、整场有效。
+const TYPE_MOVE_SPEED_BUFF := "move_speed_buff"
+const TYPE_AURA_HEAL_RECEIVED := "aura_heal_received"
+## 永久状态条目的 remaining（被动光环不计时，整场不失效）。
+const REMAINING_PERMANENT := 1000000000.0
+
 
 ## 取单位状态数组（引用，可就地修改）。
 static func statuses(unit: Dictionary) -> Array:
@@ -217,6 +223,76 @@ static func hot_ratio(unit: Dictionary) -> float:
 		if str(sd.get("type", "")) == TYPE_HOT:
 			total += float(sd.get("ratio", 0.0))
 	return total
+
+
+## T13d A2：施加移动加速（移速被动）——同一单位只一条，不叠多次。
+## 返回 false = 已有同一条（不再重复施加，也不重复发事件）。
+static func add_move_speed_buff(unit: Dictionary, value: float) -> bool:
+	var list := statuses(unit)
+	for st in list:
+		var sd: Dictionary = st
+		if str(sd.get("type", "")) == TYPE_MOVE_SPEED_BUFF:
+			return false
+	list.append({"type": TYPE_MOVE_SPEED_BUFF, "remaining": REMAINING_PERMANENT, "value": value})
+	unit["status_effects"] = list
+	return true
+
+
+## T13d A2：施加受疗光环加成（多个牧者各加一份——与羁绊受疗加成相加）。
+static func add_aura_heal_received(unit: Dictionary, value: float) -> void:
+	var list := statuses(unit)
+	list.append({"type": TYPE_AURA_HEAL_RECEIVED, "remaining": REMAINING_PERMANENT, "value": value})
+	unit["status_effects"] = list
+
+
+## T13d A2：移动速度倍率 = 1 + Σ move_speed_buff.value（移速被动的移动间隔除数）。
+static func move_speed_multiplier(unit: Dictionary) -> float:
+	var total := 0.0
+	for st in statuses(unit):
+		var sd: Dictionary = st
+		if str(sd.get("type", "")) == TYPE_MOVE_SPEED_BUFF:
+			total += float(sd.get("value", 0.0))
+	return maxf(1.0, 1.0 + total)
+
+
+## T13d A2：受疗加成比例合计 = 羁绊光环（unit.heal_received）+ 被动受疗光环（aura_heal_received）。
+## 既有口径 heal_received = 1 + Σ，这里给出「Σ」部分（相生 / 加时衰减照旧在其后）。
+static func heal_bonus(unit: Dictionary) -> float:
+	var total := float(unit.get("heal_received", 0.0))
+	for st in statuses(unit):
+		var sd: Dictionary = st
+		if str(sd.get("type", "")) == TYPE_AURA_HEAL_RECEIVED:
+			total += float(sd.get("value", 0.0))
+	return total
+
+
+## T13d A2：血量占比（current_hp / max_hp；max_hp ≤ 0 时返回 0）。
+static func hp_ratio(unit: Dictionary) -> float:
+	var max_hp := float(unit.get("max_hp", 0.0))
+	if max_hp <= 0.0:
+		return 0.0
+	return clampf(float(unit.get("current_hp", 0.0)) / max_hp, 0.0, 1.0)
+
+
+## T13d A2：减伤来源条目（由模拟器在开战瞬间登记）。
+## 条目字段：{unit: 护卫单位（施加者）, source_index: int, threshold: float, reduction: float}
+## - 减伤**不落状态条目**：阈值在每次伤害结算时判定（hp_ratio < threshold 才生效）。
+static func damage_reduction_sources(unit: Dictionary) -> Array:
+	var out: Array = unit.get("damage_reduction_sources", [])
+	return out
+
+
+## T13d A2：当前生效的减伤比例合计（Σ 各来源在阈值内的 reduction，clamp 0~0.9）。
+## 无被动来源时恒为 0 —— 减伤乘区默认乘子为 1（既有灼烧数值断言不受影响）。
+static func damage_reduction(unit: Dictionary) -> float:
+	var ratio := hp_ratio(unit)
+	var total := 0.0
+	for src in damage_reduction_sources(unit):
+		var sd: Dictionary = src
+		if ratio >= float(sd.get("threshold", 0.0)):
+			continue
+		total += float(sd.get("reduction", 0.0))
+	return clampf(total, 0.0, 0.9)
 
 
 ## 时间推进：递减剩余时间，移除到期条目，返回被移除的条目（调用方负责记日志）。

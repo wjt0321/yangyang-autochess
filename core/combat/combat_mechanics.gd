@@ -39,6 +39,8 @@ const EFFECT_JUMP := "jump_to_backline"
 
 const GROUP_BURN := "#burn"
 const GROUP_SPREAD := "#spread"
+## T13d A2：角色被动灼烧的独立 group（与羁绊灼烧分开计数——否则抢同一个 group 的层数上限）。
+const GROUP_BURN_PASSIVE := "#burn_passive"
 
 
 ## 开战瞬间的一次性 mechanic / event（`round_start` 在战斗层视作开战瞬间——战斗层无回合概念）。
@@ -72,12 +74,28 @@ static func on_attack_hit(attacker: Dictionary, target: Dictionary, effects: Arr
 ## （上限取 balance.json combat_mechanics.burn.max_stacks）。
 static func apply_skill_burn(attacker: Dictionary, target: Dictionary, dps_per_stack: float,
 		duration: float, max_stacks: int, log: Array, tick: int, elapsed: float) -> void:
+	apply_burn_stack(attacker, target, dps_per_stack, duration, max_stacks,
+		str(attacker.get("id", "")) + GROUP_BURN, true, log, tick, elapsed)
+
+
+## T13d A2：角色被动灼烧（apply_burn_stack）——group 与羁绊灼烧**分开**计数。
+## 数值口径由调用方给出（有效攻击 × dps_ratio_per_stack），每次命中叠 1 层。
+static func apply_passive_burn(attacker: Dictionary, target: Dictionary, dps_per_stack: float,
+		duration: float, max_stacks: int, log: Array, tick: int, elapsed: float) -> void:
+	apply_burn_stack(attacker, target, dps_per_stack, duration, max_stacks,
+		str(attacker.get("id", "")) + GROUP_BURN_PASSIVE, true, log, tick, elapsed)
+
+
+## 施加灼烧并记 burn_applied 事件（group 由调用方指定——技能 / 被动 / 传播各用各的 group）。
+## allow_stack=true：同 group 同 source 叠层（上限 max_stacks）；false：一次性施加（传播用）。
+static func apply_burn_stack(attacker: Dictionary, target: Dictionary, dps_per_stack: float,
+		duration: float, max_stacks: int, group: String, allow_stack: bool,
+		log: Array, tick: int, elapsed: float) -> void:
 	if not bool(target.get("is_alive", false)):
 		return
 	var source := str(attacker.get("id", ""))
 	var source_index := int(attacker.get("index", -1))
-	var group := source + GROUP_BURN
-	Status.add_burn(target, source, group, dps_per_stack, duration, max_stacks, false, true, source_index)
+	Status.add_burn(target, source, group, dps_per_stack, duration, max_stacks, false, allow_stack, source_index)
 	var stacks := 0
 	var dps := 0.0
 	for st in Status.statuses(target):
@@ -93,6 +111,36 @@ static func apply_skill_burn(attacker: Dictionary, target: Dictionary, dps_per_s
 	applied_fields["stacks"] = stacks
 	applied_fields["dps"] = dps
 	_record(log, tick, elapsed, "burn_applied", applied_fields)
+
+
+## T13d A2：减伤乘区（1 − Σ 生效减伤）——**所有伤害入口统一乘**（普攻 / 技能 / 灼烧 DoT）。
+## 阈值在调用时判定（不落状态条目）；首次满足阈值时发一条 status_applied
+## （status: "damage_reduction"，actor = 护卫，target = 被保护的友方），此后不再重复发。
+## 无被动来源时恒返回 1.0（减伤默认 0 → 既有灼烧数值断言不受影响）。
+static func damage_reduction_multiplier(unit: Dictionary, log: Array, tick: int, elapsed: float) -> float:
+	var sources := Status.damage_reduction_sources(unit)
+	if sources.is_empty():
+		return 1.0
+	var ratio := Status.hp_ratio(unit)
+	var notified: Array = unit.get("damage_reduction_notified", [])
+	for src in sources:
+		var sd: Dictionary = src
+		if ratio >= float(sd.get("threshold", 0.0)):
+			continue
+		var protector: Dictionary = sd.get("unit", {})
+		if protector.is_empty():
+			continue
+		var source_index := int(sd.get("source_index", -1))
+		if not notified.has(source_index):
+			notified.append(source_index)
+			var fields := {}
+			fields.merge(EventLog.actor_fields(protector))
+			fields.merge(EventLog.target_fields(unit))
+			fields["status"] = "damage_reduction"
+			fields["value"] = float(sd.get("reduction", 0.0))
+			_record(log, tick, elapsed, "status_applied", fields)
+	unit["damage_reduction_notified"] = notified
+	return 1.0 - Status.damage_reduction(unit)
 
 
 ## 击杀后的机制结算（`on_kill` 事件：白虎·金 4 档攻击增益）。
@@ -178,7 +226,10 @@ static func tick_statuses(unit: Dictionary, element_mods: Dictionary, modifiers:
 		var dps := float(sd.get("dps", 0.0))
 		if dps <= 0.0:
 			continue
-		var hit := Damage.apply_detailed(unit, dps * TICK_SECONDS, true, 0.0)
+		# T13d A2：减伤乘区（灼烧 DoT 同样吃减伤；无被动来源时乘子恒为 1）。
+		var amount := dps * TICK_SECONDS
+		amount *= damage_reduction_multiplier(unit, log, tick, elapsed)
+		var hit := Damage.apply_detailed(unit, amount, true, 0.0)
 		var fields := {}
 		fields.merge(EventLog.actor_fields(unit))
 		fields.merge(EventLog.target_fields(unit))  # 灼烧伤害落在自身身上
@@ -198,7 +249,8 @@ static func tick_statuses(unit: Dictionary, element_mods: Dictionary, modifiers:
 	var hot_ratio := Status.hot_ratio(unit)
 	if hot_ratio > 0.0:
 		var heal := float(unit.get("max_hp", 0.0)) * hot_ratio * TICK_SECONDS
-		var heal_received := 1.0 + float(unit.get("heal_received", 0.0))
+		# T13d A2：受疗乘区 = 1 + (羁绊受疗加成 + 被动受疗光环 aura_heal_received)。
+		var heal_received := 1.0 + Status.heal_bonus(unit)
 		var gen_bonus := Effects.generating_bonus(unit, element_mods)
 		var final_heal := heal * heal_received * (1.0 + gen_bonus) * float(modifiers.get("healing", 1.0))
 		if final_heal > 0.0:
