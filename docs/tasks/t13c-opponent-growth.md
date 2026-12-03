@@ -116,3 +116,50 @@ JSON **禁 `#` 注释**；说明用 `_comment` 键。
 - **对手成长数值标定**——归 T11（`t11:11`：胜率 60~80%、Boss 合理阵容可胜）。
 - **历史快照对手**（GDD §4.8）——需存档数据积累，后续。
 - **对手 AI 进阶**（预设阵容 → 主动编成与仇恨策略）——GDD §9.3-6 列为 M1+。
+
+---
+
+## T13c-1 合并记录（2026-12-04）
+
+- **T13c-1 已合并 main**：`7dda987`（`--no-ff`），来自分支 `feat/t13c-opponent-config`（本地提交 `1bb1366` / `773beee`）。
+- 范围（3 个文件，主会话独立复核）：`core/data/balance.json`（+53，**仅**新增 `opponent` 段）、`core/game_loop/opponent_builder.gd`（27 → 139 行，去硬编码）、`tests/smoke.gd`（+361，末尾新增 G19）。
+- **`match_controller.gd` 一行未改**——敌方属性乘数选在 `opponent_builder` 的棋子数据层施加，因此 T13b 刚加的扣血 / 淘汰逻辑零风险。
+- **禁写文件零改动**（`git diff --name-only` 复核为空）：`core/combat/*`、`characters/*.json`、`synergies.json`、`ui/*`、`score_calculator.gd`、`match_state_machine.gd`、`export_presets.cfg`。
+- `tests/smoke.gd` 既有行**仅 `ALL_GROUPS` 一行被改**（登记 G19）；G1–G18 的 480 条 `[PASS]` 行与改动前日志 **diff 逐行相同**。
+- 合并后主工作树复验：**通过 502 / 失败 0 / 跳过 0**、exit 0（480 + G19 22 条）。
+- **基线逐位不变**（合并前 main / 工作树 / 合并后三方 `diff` 无差异）。
+- `git diff --check 8f4c86e..HEAD` exit 0；3 个文件纯 LF、以单个换行结尾、EOF 无多余空行。
+
+### 等价性是怎么保证的（4 层，主会话已复核实现）
+
+1. **机制层**：默认配置下每抽一只单位消耗的随机数与改动前完全相同——`ShopModel.pick_cost(odds, rng)` → 1 次 `randf`；`rng.randi()` → 1 次 `randi`。**星级抽取不消耗随机数**（权重表只有一项 > 0 → 确定性取值）。
+2. **rng 终态机器校验**（G19-2）：两个同 seed RNG 分别跑「改动前参考实现」与「新实现」至 R10，再各抽 4 个后续值逐个比对全同 ⇒ 消耗的随机数**次数与顺序完全一致**，不是「结果碰巧相同」。
+3. **阵容逐位一致**（G19-2 / G19-3）：参考实现（改动前算法逐行复刻）+ **改动前实跑抓取的 43 行黄金值**（`G19_GOLDEN`，R1–R10 共 43 只）逐项比对 id / 星级 / 费用 / hp / atk 全同。
+4. **端到端**：5 seed 基线 `replay_hash` 全同。
+
+**没有靠事后调种子凑**——等价性由「默认配置走完全相同的代码路径」保证。关键实现：
+
+- `_scaled_data()` 在 `hp_mult == 1.0 and atk_mult == 1.0` 时**直接返回 `DataRegistry` 里的原字典对象**（不 `duplicate`、不写 `stats`、不做任何乘法）→ 默认配置下连一次浮点运算都没发生。
+- 费用档 `cost_odds: null` = 沿用玩家商店当回合概率，且走**原样的** `ShopModel.pick_cost`（不是复刻）。
+- Boss 覆盖用 `round >= boss.round`（与旧代码 `round_num >= boss_round` 逐位等价）。
+- 权重表键按**数值升序**遍历，不依赖 Dictionary 迭代序 → 可复现。
+
+### `balance.opponent` 段结构
+
+- `stages_by_progress`：P1–P5 五档（`rounds` / `star_weights` / `cost_odds` / `hp_mult` / `atk_mult`）。
+- `boss`：`round` + 同样 4 个键，**整段覆盖**所在进度档配置。
+- 默认值 = 改动前行为：R1–R9 全 1★、R10 全 2★、费用档沿用商店概率、属性乘数 1.0。
+- `_semantics` 键写明语义与「多项非零权重会多消耗 1 次 `randf` → 基线会变」的代价。
+
+### 主会话裁定的 worker 提请
+
+1. **任务书验收公式笔误**：T13c-1-6 写「通过数 = 398 + G18 条 + G19 条」，但 398 是**到 G16 为止**的累计。正确公式 `398 + G17 33 + G18 49 + G19 22 = 502`。实际 502 与「改动前 480 + 22」吻合，非实现偏差。**任务书该处口径以此为准。**
+2. **项目数据约定（新增，值得记住）**：**Godot 4 的 JSON 解析把所有数字都变成 float**（`typeof == TYPE_FLOAT`），因此 `Array.has(1)` 对 `[1.0]` 返回 `false`、`Dictionary` 的 int 键查不到。配置驱动的断言必须先 `int()` / `float()` 转换再比对。生产代码不受影响（`_round_config` 用 `int(rounds[0])`）。
+3. **两个「Boss 回合 10」并存**：`opponent.boss.round = 10` 与 `match_structure.boss_round = 10`。若将来 `total_rounds > 10`，对手 Boss 覆盖会从 R10 起持续生效，而 `match_controller.is_boss_round()` 是 `== 10` → R11 起不同步。**记为待办**，建议 T11 标定时统一到一处或单开任务。
+4. 工作树里 40 个 `*.import` 的 modified 是引擎导入留下的**行尾 churn**（内容 diff 为空），**不提交**，保持现状。
+
+### 遗留
+
+- **T13c-2 棋盘 / 绕后**：仍待主人裁决 A/B/C 三方案（属事件契约变更级）。
+- **对手成长数值标定**：归 T11（夜间自主版见 `docs/tasks/t11-balance-tuning.md` 的「T11 夜间自主版」段）。
+- **两个 Boss 回合口径统一**：见上面第 3 条。
