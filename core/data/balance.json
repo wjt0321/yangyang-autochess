@@ -7,6 +7,15 @@
     "unit_cap_by_round": [3, 3, 4, 4, 4, 5, 5, 5, 5, 5],
     "target_match_minutes": [8, 15]
   },
+  "player_hp": {
+    "_comment": "T13b 玩家血量与淘汰口径（主会话裁决 R1/R2）：初始 100；仅未获胜回合扣血（winner != 0，含平局）；Boss 回合整体 × boss_multiplier；数值标定归 T11。",
+    "initial": 100,
+    "loss_base_per_round": 1,
+    "loss_per_enemy_alive": 2,
+    "loss_per_enemy_star": 1,
+    "boss_multiplier": 1.5,
+    "min_loss": 1
+  },
   "economy": {
     "base_income_per_round": 5,
     "win_bonus": 1,
