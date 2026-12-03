@@ -1,0 +1,118 @@
+# T13c 对手成长（拆 T13c-1 配置面 / T13c-2 棋盘绕后）
+
+分支 `feat/t13c-opponent-config`｜工作树 `D:/mydev/games/_wt/t13c-opponent-config`｜估时 0.5–1d
+前置：**T13b 必须已合并 main**（`match_controller.gd` 与 `tests/smoke.gd` 与 T13b 同属写者，必须串行）
+
+## 背景与规格来源
+
+- 主人 2026-12-03 拍板（`docs/tasks/t13a-battle-stage.md:19`）：「对手来源｜**会成长的脚本队**｜T13c（不在本任务）」。
+- GDD §4.8 / §2.1：异步对手 = 历史快照 + **脚本兜底队**（不做实时匹配）。
+- GDD §5.1：进度档 **P1(R1–2) / P2(R3–4) / P3(R5–6) / P4(R7–8) / P5(R9–10)**。
+- GDD §8.2：「多关卡难度曲线」MVP 暂不做；§9.3-6「对手 AI 进阶」= M1+。
+- `docs/tasks/t11-balance-tuning.md:11`：目标「调 `opponent_builder` 预设成长曲线 + balance 敌方数值，固定 seed 基线胜率 60~80%、Boss 回合合理阵容可胜」——**这是 T11 的数值标定目标，不是 T13c 的**。
+
+**GDD 未定义**：对手成长的具体数值曲线、敌方棋盘行数、难度系数。以下口径由**主会话裁决**（主人 2026-12-04 夜间授权自主决策）。
+
+## 主会话裁决
+
+| 号 | 裁决 |
+|---|---|
+| **R1** | **T13c 拆两块**：**T13c-1 = 对手成长曲线与配置面**（本任务书可执行部分）；**T13c-2 = 棋盘模型 / 斥候跨中线绕后**（**不在本任务**，见文末待裁决）。 |
+| **R2** | **T13c-1 的默认配置必须与改动前逐位等价**——5 个基线 seed 的胜率 / 总分 / 逐回合 `replay_hash` **一字不变**。T13c-1 只交付「配置面 + 曲线形态 + 断言」，**不做数值标定**（归 T11）。 |
+| **R3** | 数值全部进 `balance.json` 新增的 `opponent` 段；`opponent_builder.gd` **不得硬编码**星级 / 费用 / 系数。 |
+| **R4** | **不得改 `characters/*.json`**（stats / 技能字段冻结）——敌方成长只能靠**星级 / 羁绊 / 全局系数**，不得逐只改基础数值。 |
+| **R5** | **不得碰 `core/combat/`**（T13d 契约已冻结）——T13c-1 不改任何战斗层文件、不新增事件 type、不改事件字段语义。 |
+| **R6** | **不碰 `ui/battle_stage.gd`**、不碰 `synergies.json`（T13d 所有权）。 |
+| **R7** | 断言组编号 **G19**（G17 = T13d-A3，G18 = T13b，G10 保留给 T11）。G1–G18 一字不改。 |
+| **R8** | 「跳敌方后排」（`t11:18` 裁决）属于**棋盘模型**改动，随 **T13c-2** 一起裁决，**T13c-1 不碰**；`syn_sct` 斥候 2 档 `jump_to_backline` 现状保持不变。 |
+
+## T13c-1 规格
+
+### 现状（已核实的事实）
+
+`core/game_loop/opponent_builder.gd`（27 行）`build(round_num, unit_cap, rng)`：
+
+- 数量 = 当回合 `unit_cap`（`balance.match_structure.unit_cap_by_round = [3,3,4,4,5,5,5,5,5,5]`）。
+- 星级：`star = 2 if round_num >= boss_round(10) else 1` → **R1–R9 全 1★、R10 全 2★**。
+- 费用档：**直接复用玩家商店当回合概率**（`ShopModel.odds_for_round` + `pick_cost`）。
+- 具体棋子：该费用档候选中**均匀随机**（`candidates[rng.randi() % size]`），候选空则退回全池。
+- **无成长曲线、无难度系数、无阵容策略、无星级混合、无属性成长**；全仓无 `difficulty` 字段，`balance.json` 无 `opponent` 段。
+
+调用点：`match_controller._prepare_opponent()` → `_build_enemy_board()` → `OpponentBuilder.build` → row-major 落位 `Vector2i(i % 5, i / 5)` → 解析敌方羁绊 → `opponent_ready` 信号。`start_battle()` 复用已生成棋盘，不重抽。
+
+### T13c-1-1 `balance.json` 新增 `opponent` 段
+
+形态要求（键名可微调，但语义必须齐）：
+
+- 按进度档（P1–P5）配置：**星级权重**（1★ / 2★ / 3★）、**费用档权重**（`null` = 沿用玩家商店当回合概率）、**属性乘数**（`hp_mult` / `atk_mult`，作用于敌方全体）。
+- **Boss 覆盖**：`round` + 星级 + 属性乘数（覆盖所在档配置）。
+- **默认值必须复现现状**：R1–R9 全 1★、R10 全 2★、费用档沿用商店概率、属性乘数 1.0。
+
+JSON **禁 `#` 注释**；说明用 `_comment` 键。
+
+### T13c-1-2 `opponent_builder.gd` 改造
+
+- 星级 / 费用档 / 属性乘数全部读 `balance.opponent`，**零硬编码**。
+- **等价性硬约束**：默认配置下，`rng` 的**调用次数与顺序**必须与改动前完全一致（否则逐回合 `replay_hash` 会变）。若权重实现需要改变 rng 调用形态，**必须用「默认配置走与现状完全相同的代码路径」的方式**保证等价，而不是靠事后调种子。
+- 敌方属性乘数施加位置自定（`opponent_builder` 或 `match_controller` 的敌方 snapshot 组装），但**乘数 = 1.0 时必须是严格 no-op**（不得因浮点运算引入差异）。
+- **不得改** `characters/*.json`；不得逐只改基础数值。
+
+### T13c-1-3 断言（G19）
+
+- **G19-1** `balance.opponent` 段存在、字段齐全（档位覆盖 R1–R10、Boss 覆盖存在）。
+- **G19-2** 默认配置**等价性**：同一 seed 下，改动前后生成的敌方阵容（id / star / 费用 / cell / 属性）逐项相同（可与硬编码期望值或 `--baseline` 逐位比对）。
+- **G19-3** 配置**生效**：把某档星级权重 / 费用档权重 / 属性乘数改成非默认值后，生成的对手确实随之变化（星级分布、费用分布、属性值）。
+- **G19-4** Boss 覆盖生效：R10 的星级与属性乘数来自 Boss 配置。
+- **G19-5** 确定性：同 seed 两次生成结果一致。
+- **G19-6** 敌方羁绊仍正常解析（`synergies_b` 非空且与阵容一致）。
+- **G19-7** G12-2 仍绿；未知事件 type 计数为 0。
+
+### T13c-1-4 明确不做
+
+- 不做数值标定 / 难度调参（R2、T11）。
+- 不改 `characters/*.json`、`synergies.json`、`core/combat/*`、`ui/battle_stage.gd`、`export_presets.cfg`。
+- 不做棋盘模型 / 跨中线 / 跳敌方后排（R1、R8）。
+- 不做「历史快照对手」（GDD §4.8 的另一半，属后续）。
+- 不改 G1–G18 任何断言。
+
+### T13c-1-5 文件所有权
+
+| 文件 | 写者 |
+|---|---|
+| `core/game_loop/opponent_builder.gd` | T13c-1 |
+| `core/game_loop/match_controller.gd`（**仅**对手生成 / 敌方 snapshot 相关） | T13c-1 |
+| `core/data/balance.json`（**仅**新增 `opponent` 段） | T13c-1 |
+| `tests/smoke.gd`（**仅**末尾新增 G19） | T13c-1 |
+| 其余一切文件 | 禁写 |
+
+### T13c-1-6 验收
+
+- 无头 smoke：通过数 = 398 + G18 条 + G19 条，**失败 0 / 跳过 0**，exit 0；G1–G18 计数与文案一字未改。
+- `--baseline`（`tests/smoke.tscn -- --baseline`）5 个 seed 的胜率 / 总分 / 逐回合 `replay_hash` 与改动前**逐位相同**。
+- `git diff --check <base>..HEAD` exit 0；GDScript 以换行结尾、末尾无多余空行、无 CRLF。
+
+---
+
+## T13c-2 棋盘模型 / 斥候跨中线绕后（**不在本任务，待主人裁决**）
+
+已核实的事实（`docs/tasks/t13d-skill-passives.md` 设计限制段 + 主会话复核）：
+
+- 单位 `cell` 是**逻辑 cell**（每方仅 `y ∈ {0,1}`）；战场 4 行映射在 `core/combat/target_selector.gd:14` `battle_cell(side, cell)`（side1 → `(x, 1−y)`，side0 → `(x, y+2)`），逆映射 `logical_cell`。
+- `_cell_free()`（**实际在 `target_selector.gd:63`**，不在 `combat_simulator.gd`）把落点限制在**本方 2×5 内**；敌方半区在逻辑坐标下**不可表达**（`logical_cell(0, row0/1)` → `y = −2 / −1` 越界）。
+- 因此斥候「穿林绕后」、`blink_strike`、斥候 2 档羁绊 `jump_to_backline`（`combat_mechanics._apply_jump` 把 `row` clamp 到 `rows−1`）**实际都只是「在我方半区挪到离目标最近的空格」**；配合「`enemy_backline_lowest_hp` 不设射程门槛」的裁决，`blink_strike` 相当于远程打击。
+- **UI 无独立映射规则**：`ui/battle_stage.gd:159` `battle_pos_for()` 已委托 `TargetSelector.battle_cell`，改在 TargetSelector 层则 UI 自动跟随；UI 只需改 `_ev_displace` 的 `to_cell` 语义与 `_build_grid` 行数（若战场行数变化）。
+
+三个候选方案（**需主人裁决，不要在 T13c-1 里顺手做**）：
+
+- **A. 战场坐标升为唯一真源**：`cell` 存 4 行战场格，`battle_cell` 退化为 identity。改动面：target_selector 全套 + combat_simulator（`_tick_move` / `_blink_landing` / `_effective_reach`）+ combat_mechanics（`_apply_charge` / `_apply_jump`）+ UI + smoke。**代价：事件契约 `actor_cell` / `target_cell` / `from_cell` / `to_cell` 的「逻辑 cell」定义被破坏（T13a A1-1 已冻结）→ 属契约变更。**
+- **B. 双坐标并存**：保留逻辑 `cell`，新增权威战场坐标字段。改动面同 A。**风险：两套坐标系并存，位移 / 占用 / 距离口径分裂，最易出确定性 bug。**
+- **C. 折中（不改存储 / 不改 UI / 不改事件契约）**：落点仍在我方 2×5 内，但给斥候「跨中线打击权」——把 `blink_strike` 落点判据从「逻辑距目标 = 1」改为「**战场**距目标最近的合法格」，并让 `enemy_backline_lowest_hp` 真的打敌方后排。**代价：视觉上斥候没有越过中线，回放器演不出「绕后」，属语义近似。**
+
+任何方案都会让每回合 `replay_hash` 全变，须重出 5 seed 基线；`G11-3`（battle_cell 映射）、`G9-6`（jump 落点行）、基线表的具体值必改。
+
+## 遗留 / 待议
+
+- **T13c-2 方案选择（A / B / C）**——需主人裁决，属事件契约变更级别。
+- **对手成长数值标定**——归 T11（`t11:11`：胜率 60~80%、Boss 合理阵容可胜）。
+- **历史快照对手**（GDD §4.8）——需存档数据积累，后续。
+- **对手 AI 进阶**（预设阵容 → 主动编成与仇恨策略）——GDD §9.3-6 列为 M1+。
