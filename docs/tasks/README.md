@@ -71,11 +71,12 @@
 | T13d 技能与被动实装 | `t13d-skill-passives.md` | core/combat/*.gd、tests/smoke.gd（增 G14 / G15 / G16）、ui/battle_stage.gd（A3，增 G17） | **A1 主动已合并**（`383bd65`，PR #16）、**A2 被动已合并**（`dd10bf5`，PR #17）、**A2b 修两个 0 收益被动已合并**（`56aad92`，PR #18 MERGED）、**A3 回放器演出已合并**（`d170fbd`，G17 33 条，**431 断言全绿**，基线逐位不变）。**T13d 全部收口。** |
 | T13b 血量与淘汰 | `t13b-player-hp-elimination.md` | match_controller.gd、balance.json（**仅**新增 `player_hp` 段）、ui/game.{gd,tscn}、ui/settlement.{gd,tscn}、tests/smoke.gd（增 G18） | **已合并**（`b606061`，G18 49 条，**480 断言全绿**，基线逐位不变）；5 个基线 seed 余血 29/40/20/55/55，无淘汰。名次未做（规格未定义）。数值标定归 T11 |
 | T13c 对手成长 | `t13c-opponent-growth.md` | T13c-1：opponent_builder.gd、match_controller.gd（对手生成）、balance.json（**仅**新增 `opponent` 段）、tests/smoke.gd（增 G19） | **T13c-1 已合并**（`7dda987`，G19 22 条，**502 断言全绿**，基线逐位不变；`balance.opponent` 段交付星级权重 / 费用档 / 属性乘数 / Boss 覆盖配置面）；**T13c-2 棋盘/绕后待主人裁决（A/B/C 三方案，属事件契约变更级）** |
+| T11 难度标定（夜间自主版） | `t11-balance-tuning.md` | balance.json（**仅** `opponent` 数值）、tests/smoke.gd（增 G10） | **已合并**（`d46f723`，**523 断言全绿**）：基线 5 seed 胜率 6/8/7/8/7、Boss 胜场 4/5、无淘汰；**现行基线以此为准** |
 | T14 动画特效换皮 | 待写 | 待定（预计 ui/、assets/） | 未写（依赖风格锚终定 + mmx 配额） |
 
 **顺序**：T13a（三个 PR：**A1 core 契约与逻辑 → A2 表现层 → A1b 事件补实例序号**，已全部合并）→ **T13d（三个 PR：A1 主动技能 → A2 被动 → A3 回放器演出）** → T13b → T13c → T14。T13b / T13c 的任务书等 T13d 合并后再写（技能实装会再改一次基线，数值要等契约稳定）。
 
-**T11 继续暂缓**，等 T13a 合并：T13a 会改确定性基线（移动 / 双侧羁绊 / 羁绊去重 / 对手预生成），并成为上表文件的本波次唯一写者；**G10 断言编号保留给 T11**，T13a 用 **G11（A1）/ G12（A2）/ G13（A1b）**。
+**T11 夜间自主版已合并**（`d46f723`，G10 21 条，**523 断言全绿**）：难度曲线标定 P1 0.95 / P4 1.45 / P5 1.5 / Boss 2★ hp 0.40 atk 0.50 → 基线 5 seed 胜率 **6/8/7/8/7**、Boss 胜场 **4/5**、无淘汰。**现行确定性基线以 `t11-balance-tuning.md` 的 T11 合并记录为准**，t13d / t13b 文档中的基线表已转为历史记录。**T11 剩余 4 项语义/契约级改动**（aura 累加口径 / `jump_to_backline` 改跳敌方后排 / charge 冲撞伤害 / stat `mode` 字段）+ 牧土阈值 + 分数量级 **留待主人裁决**。**G10 断言编号**已由 T11 夜间版使用（T13a 用 G11 / G12 / G13）。
 
 **T12** 与 T13a 所有权不相交，可并行。
 
