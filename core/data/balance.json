@@ -48,6 +48,59 @@
     "max_units_cap": 5,
     "bench_slots": 6
   },
+  "opponent": {
+    "_comment": "T13c-1 对手成长配置面（主会话裁决 R2/R3）：星级权重 / 费用档权重 / 敌方属性乘数 / Boss 覆盖全部在本段，代码不硬编码成长数值。默认配置等价于改动前的硬编码行为（R1-R9 全 1★、R10 全 2★、费用档沿用玩家商店当回合概率、属性乘数 1.0）；数值标定归 T11。",
+    "_semantics": {
+      "star_weights": "星级权重表 {星级: 权重}；只有一项权重 > 0 时为确定性取值且不消耗随机数——这是默认配置下 rng 调用次数与顺序与改动前逐次一致的前提。",
+      "cost_odds": "费用档权重 [1费, 2费, 3费]；null = 沿用玩家商店当回合概率（balance.shop.odds_by_progress）。",
+      "hp_mult / atk_mult": "敌方全体基础属性乘数（先乘基础值，星级成长倍率由 UnitInstance 再叠）；1.0 = 严格 no-op（不改写任何单位数据）。"
+    },
+    "stages_by_progress": [
+      {
+        "stage": "P1", "rounds": [1, 2],
+        "star_weights": { "1": 100, "2": 0, "3": 0 },
+        "cost_odds": null,
+        "hp_mult": 1.0,
+        "atk_mult": 1.0
+      },
+      {
+        "stage": "P2", "rounds": [3, 4],
+        "star_weights": { "1": 100, "2": 0, "3": 0 },
+        "cost_odds": null,
+        "hp_mult": 1.0,
+        "atk_mult": 1.0
+      },
+      {
+        "stage": "P3", "rounds": [5, 6],
+        "star_weights": { "1": 100, "2": 0, "3": 0 },
+        "cost_odds": null,
+        "hp_mult": 1.0,
+        "atk_mult": 1.0
+      },
+      {
+        "stage": "P4", "rounds": [7, 8],
+        "star_weights": { "1": 100, "2": 0, "3": 0 },
+        "cost_odds": null,
+        "hp_mult": 1.0,
+        "atk_mult": 1.0
+      },
+      {
+        "stage": "P5", "rounds": [9, 10],
+        "star_weights": { "1": 100, "2": 0, "3": 0 },
+        "cost_odds": null,
+        "hp_mult": 1.0,
+        "atk_mult": 1.0
+      }
+    ],
+    "boss": {
+      "_comment": "Boss 覆盖：round >= boss.round 时整段覆盖所在进度档配置（星级 / 费用档 / 属性乘数）。",
+      "round": 10,
+      "star_weights": { "1": 0, "2": 100, "3": 0 },
+      "cost_odds": null,
+      "hp_mult": 1.0,
+      "atk_mult": 1.0
+    }
+  },
   "star_growth_default": {
     "star2": { "hp_mult": 1.8, "atk_mult": 1.5, "skill_mult": 1.5 },
     "star3": { "hp_mult": 3.24, "atk_mult": 2.25, "skill_mult": 2.25 },
