@@ -15,6 +15,7 @@ extends Node
 ##   G8 平台   选型与存储回退（收编自审核侧冒烟 review_smoke.gd）
 ##   G9 机制   灼烧 DoT 数值/传播、击杀增益触发与到期、skill_mult 星级成长、机制开关零效果
 ##   G11 可见化（T13a A1）事件契约 / 移动回归 / 战场映射 / 敌方羁绊 / 羁绊去重 / 确定性 / 对账 / 零战斗
+##   G12 回放层（T13a A2）回放器可实例化 / 事件类型覆盖 / 终态对账 / 跳过不改 log / 战场映射一致
 ##
 ## 动态化纪律：生产类一律经 ResourceLoader.exists() + load() + Script.call() 取用，
 ## autoload 一律经 root.get_node_or_null() 取用——本文件不出现任何生产类名/自动加载标识符，
@@ -31,6 +32,7 @@ const PATH_FSM := "res://core/game_loop/match_state_machine.gd"
 const PATH_STATUS := "res://core/combat/combat_status.gd"
 const PATH_MECHANICS := "res://core/combat/combat_mechanics.gd"
 const PATH_TARGETS := "res://core/combat/target_selector.gd"
+const PATH_STAGE := "res://ui/battle_stage.tscn"
 
 const SHOP_SAMPLES := 1000
 const SHOP_SEED := 20261202
@@ -46,7 +48,7 @@ var _pass_count := 0
 var _group := "G0"
 var _group_checks: Dictionary = {}      # 断言组 → 本组实际执行的断言条数（防运行时错误静默中断）
 var _group_done: Dictionary = {}        # 断言组 → 是否执行到组尾（防运行时错误把整组静默中断）
-const ALL_GROUPS := ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9", "G11"]
+const ALL_GROUPS := ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9", "G11", "G12"]
 
 
 # ---------------------------------------------------------------- 断言工具
@@ -201,6 +203,8 @@ func _ready() -> void:
 	_group_done["G9"] = true
 	_g11_battle_stage()
 	_group_done["G11"] = true
+	_g12_replay_layer()
+	_group_done["G12"] = true
 	_self_check()
 	print("--- 汇总 ---")
 	print("通过 %d / 失败 %d / 跳过 %d" % [_pass_count, _failures.size(), _skips.size()])
@@ -1440,3 +1444,170 @@ func _dump_baseline() -> void:
 	print("=== BASELINE END ===")
 	get_tree().quit(0)
 
+# ---------------------------------------------------------------- G12 战斗回放表现层契约（T13a · A2）
+#
+# G12-1 回放器场景可加载并实例化（独立 CanvasLayer 覆盖，不接管 BoardGrid）
+# G12-2 事件类型覆盖：真实战斗 log 里出现的每个 type 都被回放器识别（未知类型只警告不报错）
+# G12-3 回放终态 == result.units（id / side / cell / hp / max_hp / is_alive）
+# G12-4 跳过路径终态同样一致，且 log 与 replay_hash 未被回放器改变
+# G12-5 战场坐标映射与 TargetSelector.battle_cell 一致（我方在下、敌方在上）
+
+
+## 跑一局真实对局，逐回合收集 (battle_started.snapshot, battle_finished.result)。
+func _g12_collect_battles(seed_value: int) -> Array:
+	var ctrl_script := _script(PATH_CONTROLLER)
+	if ctrl_script == null:
+		return []
+	var mc = ctrl_script.new()
+	var battles: Array = []
+	mc.battle_started.connect(func(s: Dictionary) -> void: battles.append({"snapshot": s, "result": {}}))
+	mc.battle_finished.connect(func(res: Dictionary) -> void:
+		if battles.size() > 0:
+			var last: Dictionary = battles[battles.size() - 1]
+			last["result"] = res)
+	mc.start_match(seed_value)
+	for r in range(1, mc.total_rounds() + 1):
+		var bought := true
+		while bought:
+			bought = false
+			for i in mc.shop_offers.size():
+				if mc.gold >= int(mc.shop_offers[i].get("cost", 1)):
+					if mc.buy_offer(i):
+						bought = true
+					break
+		while mc.bench.units.size() > 0:
+			var placed := false
+			for y in range(mc.board.rows):
+				for x in range(mc.board.cols):
+					if mc.board.can_place(Vector2i(x, y)):
+						placed = mc.place_from_bench(0, Vector2i(x, y))
+						break
+				if placed:
+					break
+			if not placed:
+				break
+		mc.enter_prep()
+		mc.start_battle()
+		mc.next_round()
+	return battles
+
+
+## 回放终态与终态表逐项对账（返回不一致描述，空数组 = 全对）。
+func _g12_diff(states: Array, table: Array) -> Array[String]:
+	var out: Array[String] = []
+	var count := mini(states.size(), table.size())
+	if states.size() != table.size():
+		out.append("单位数 %d ≠ %d" % [states.size(), table.size()])
+	for i in count:
+		var a: Dictionary = states[i]
+		var b: Dictionary = table[i]
+		var uid := str(a.get("id", ""))
+		if uid != str(b.get("id", "")):
+			out.append("单位%d id %s≠%s" % [i, uid, str(b.get("id", ""))])
+			continue
+		if int(a.get("side", -1)) != int(b.get("side", -2)):
+			out.append("单位%s side 不符" % uid)
+			continue
+		var ac: Array = a.get("cell", [0, 0])
+		var bc: Array = b.get("cell", [0, 0])
+		if ac.size() < 2 or bc.size() < 2 or int(ac[0]) != int(bc[0]) or int(ac[1]) != int(bc[1]):
+			out.append("单位%s 坐标 %s≠%s" % [uid, str(ac), str(bc)])
+			continue
+		if absf(float(a.get("hp", 0.0)) - float(b.get("hp", 0.0))) > 0.01:
+			out.append("单位%s 血量 %.4f≠%.4f" % [uid, float(a.get("hp", 0.0)), float(b.get("hp", 0.0))])
+		if absf(float(a.get("max_hp", 0.0)) - float(b.get("max_hp", 0.0))) > 0.01:
+			out.append("单位%s 血量上限 %.4f≠%.4f" % [uid, float(a.get("max_hp", 0.0)), float(b.get("max_hp", 0.0))])
+		if bool(a.get("is_alive", false)) != bool(b.get("is_alive", false)):
+			out.append("单位%s 存活不符" % uid)
+	return out
+
+
+## G12 总入口（组内顺序固定）。
+func _g12_replay_layer() -> void:
+	_group = "G12"
+	if not _require([PATH_STAGE], []):
+		return
+	var stage_scene := load(PATH_STAGE) as PackedScene
+	_check("G12-1 battle_stage.tscn 可加载", stage_scene != null)
+	if stage_scene == null:
+		return
+	var stage = stage_scene.instantiate()
+	add_child(stage)
+	_check("G12-1 回放器可实例化且是独立 CanvasLayer", stage is CanvasLayer)
+
+	var battles := _g12_collect_battles(MATCH_SEED)
+	_check("G12-1 收集到真实战斗（%d 场）" % battles.size(), battles.size() > 0)
+	if battles.is_empty():
+		return
+
+	# G12-2 事件类型覆盖
+	var seen_types: Dictionary = {}
+	for b in battles:
+		var bd: Dictionary = b
+		var res: Dictionary = bd.get("result", {})
+		for e in res.get("log", []):
+			var ed: Dictionary = e
+			seen_types[str(ed.get("type", ""))] = true
+	var unrecognized: Array[String] = []
+	for t in seen_types.keys():
+		if not bool(stage.call("handles_event_type", str(t))):
+			unrecognized.append(str(t))
+	_check("G12-2 出现的 %d 类事件全部被回放器识别" % seen_types.size(), unrecognized.is_empty())
+	if unrecognized.size() > 0:
+		_check("G12-2 未识别事件类型：" + "、".join(unrecognized), false)
+
+	# G12-3 回放终态对账（逐场）
+	stage.call("set_turbo", true)
+	var total_mismatch: Array[String] = []
+	for b in battles:
+		var bd: Dictionary = b
+		var snap: Dictionary = bd.get("snapshot", {})
+		var res: Dictionary = bd.get("result", {})
+		stage.call("setup", snap, res)
+		stage.call("start_replay")
+		var states: Array = stage.call("get_unit_states")
+		for m in _g12_diff(states, res.get("units", [])):
+			total_mismatch.append(m)
+	_check("G12-3 回放终态与 result.units 逐场一致（%d 场）" % battles.size(), total_mismatch.is_empty())
+	if total_mismatch.size() > 0:
+		_check("G12-3 对账差异：" + "；".join(total_mismatch.slice(0, 5)), false)
+
+	# G12-4 跳过：终态一致 + log / replay_hash 未被改变
+	var first: Dictionary = battles[0]
+	var snap0: Dictionary = first.get("snapshot", {})
+	var res0: Dictionary = first.get("result", {})
+	var log_before: Array = res0.get("log", [])
+	var hash_before := str(res0.get("replay_hash", ""))
+	stage.call("setup", snap0, res0)
+	stage.call("skip")
+	var skipped_states: Array = stage.call("get_unit_states")
+	var skip_diff := _g12_diff(skipped_states, res0.get("units", []))
+	_check("G12-4 跳过直达终态且与 result.units 一致", skip_diff.is_empty())
+	if skip_diff.size() > 0:
+		_check("G12-4 跳过对账差异：" + "；".join(skip_diff.slice(0, 5)), false)
+	var log_after: Array = res0.get("log", [])
+	var log_same := log_after.size() == log_before.size()
+	if log_same:
+		for i in log_before.size():
+			if log_before[i] != log_after[i]:
+				log_same = false
+				break
+	_check("G12-4 回放未改动 log", log_same)
+	_check("G12-4 回放未改动 replay_hash", str(res0.get("replay_hash", "")) == hash_before)
+
+	# G12-5 战场坐标映射
+	var p_ours_front: Vector2 = stage.call("battle_pos_for", 0, Vector2i(0, 0))
+	var p_ours_back: Vector2 = stage.call("battle_pos_for", 0, Vector2i(0, 1))
+	var p_enemy_front: Vector2 = stage.call("battle_pos_for", 1, Vector2i(0, 0))
+	var p_enemy_back: Vector2 = stage.call("battle_pos_for", 1, Vector2i(0, 1))
+	var p_ours_x2: Vector2 = stage.call("battle_pos_for", 0, Vector2i(2, 0))
+	_check("G12-5 我方后排在我方前排上方", p_ours_back.y > p_ours_front.y)
+	_check("G12-5 敌方前排在敌方后排下方", p_enemy_front.y > p_enemy_back.y)
+	_check("G12-5 两军分居上下半场", p_ours_front.y > p_enemy_front.y)
+	_check("G12-5 屏幕列号随逻辑 x 增大", p_ours_x2.x > p_ours_front.x)
+	var targets := _script(PATH_TARGETS)
+	if targets != null:
+		_check("G12-5 我方逻辑 (0,0) → 战场 row2", int(targets.battle_cell(0, Vector2i(0, 0)).y) == 2)
+		_check("G12-5 敌方逻辑 (0,0) → 战场 row1", int(targets.battle_cell(1, Vector2i(0, 0)).y) == 1)
+
+	stage.queue_free()
