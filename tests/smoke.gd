@@ -14,6 +14,7 @@ extends Node
 ##   G7 资产   resolve 回退 / tint / 缓存
 ##   G8 平台   选型与存储回退（收编自审核侧冒烟 review_smoke.gd）
 ##   G9 机制   灼烧 DoT 数值/传播、击杀增益触发与到期、skill_mult 星级成长、机制开关零效果
+##   G11 可见化（T13a A1）事件契约 / 移动回归 / 战场映射 / 敌方羁绊 / 羁绊去重 / 确定性 / 对账 / 零战斗
 ##
 ## 动态化纪律：生产类一律经 ResourceLoader.exists() + load() + Script.call() 取用，
 ## autoload 一律经 root.get_node_or_null() 取用——本文件不出现任何生产类名/自动加载标识符，
@@ -29,12 +30,15 @@ const PATH_CONTROLLER := "res://core/game_loop/match_controller.gd"
 const PATH_FSM := "res://core/game_loop/match_state_machine.gd"
 const PATH_STATUS := "res://core/combat/combat_status.gd"
 const PATH_MECHANICS := "res://core/combat/combat_mechanics.gd"
+const PATH_TARGETS := "res://core/combat/target_selector.gd"
 
 const SHOP_SAMPLES := 1000
 const SHOP_SEED := 20261202
 const SHOP_TOLERANCE := 0.03      # ±3 个百分点
 const MATCH_SEED := 20261202
 const MECH_SEED := 20261202
+const BASELINE_ARG := "--baseline"          # A1-9 基线表模式：-- --baseline
+const BASELINE_SEEDS := [20261202, 20261203, 20261204, 20261205, 20261206]
 
 var _failures: Array[String] = []
 var _skips: Array[String] = []
@@ -42,7 +46,7 @@ var _pass_count := 0
 var _group := "G0"
 var _group_checks: Dictionary = {}      # 断言组 → 本组实际执行的断言条数（防运行时错误静默中断）
 var _group_done: Dictionary = {}        # 断言组 → 是否执行到组尾（防运行时错误把整组静默中断）
-const ALL_GROUPS := ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9"]
+const ALL_GROUPS := ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9", "G11"]
 
 
 # ---------------------------------------------------------------- 断言工具
@@ -172,6 +176,10 @@ func _self_check() -> void:
 
 
 func _ready() -> void:
+	# A1-9 基线表模式：只跑基线不出断言（跑法见 _dump_baseline 头注）。
+	if BASELINE_ARG in OS.get_cmdline_user_args():
+		_dump_baseline()
+		return
 	print("=== T8 SMOKE START ===")
 	_g1_data()
 	_group_done["G1"] = true
@@ -191,6 +199,8 @@ func _ready() -> void:
 	_group_done["G8"] = true
 	_g9_mechanics()
 	_group_done["G9"] = true
+	_g11_battle_stage()
+	_group_done["G11"] = true
 	_self_check()
 	print("--- 汇总 ---")
 	print("通过 %d / 失败 %d / 跳过 %d" % [_pass_count, _failures.size(), _skips.size()])
@@ -333,8 +343,9 @@ func _g2_numeric() -> void:
 
 # ---------------------------------------------------------------- G3 羁绊
 
-func _syn_unit(tags: Array, element: String, side: int = 0) -> Dictionary:
-	return {"tags": tags, "element": element, "owner_side": side}
+## G3 专用单位。T13a A1-5 起羁绊按**角色 id 去重**计数 → 必须带 id，否则同名实例会被折叠成 1 个。
+func _syn_unit(id: String, tags: Array, element: String, side: int = 0) -> Dictionary:
+	return {"id": id, "tags": tags, "element": element, "owner_side": side}
 
 
 func _active_by_tag(active: Array, tag: String) -> Dictionary:
@@ -387,9 +398,9 @@ func _g3_synergy() -> void:
 			and mc.has_signal("battle_finished") and mc.has_signal("match_finished"))
 
 	# 阈值：牧土 2 件 → tier2（hp 0.08）；3 件 → tier3（heal_received 0.15）
-	var mt1 := [_syn_unit(["牧土", "土"], "earth")]
-	var mt2 := [_syn_unit(["牧土", "土"], "earth"), _syn_unit(["牧土", "土"], "earth")]
-	var mt3 := mt2 + [_syn_unit(["牧土", "土"], "earth")]
+	var mt1 := [_syn_unit("mt1", ["牧土", "土"], "earth")]
+	var mt2 := [_syn_unit("mt1", ["牧土", "土"], "earth"), _syn_unit("mt2", ["牧土", "土"], "earth")]
+	var mt3 := mt2 + [_syn_unit("mt3", ["牧土", "土"], "earth")]
 	var a1: Array = resolver.call("resolve_active", mt1, syn_table)
 	var a2: Array = resolver.call("resolve_active", mt2, syn_table)
 	var a3: Array = resolver.call("resolve_active", mt3, syn_table)
@@ -402,8 +413,8 @@ func _g3_synergy() -> void:
 	_check("3 件牧土 → heal_received 光环 15%", _effect_exists(mt3_entry.get("active_effects", []), "heal_received", 0.15))
 
 	# 阈值：青龙 2 件 → tier2（atk_speed 0.10）；4 件 → tier4（atk_speed 0.25）
-	var ql2 := [_syn_unit(["青龙", "木"], "wood"), _syn_unit(["青龙", "木"], "wood")]
-	var ql4 := ql2 + [_syn_unit(["青龙", "木"], "wood"), _syn_unit(["青龙", "木"], "wood")]
+	var ql2 := [_syn_unit("ql1", ["青龙", "木"], "wood"), _syn_unit("ql2", ["青龙", "木"], "wood")]
+	var ql4 := ql2 + [_syn_unit("ql3", ["青龙", "木"], "wood"), _syn_unit("ql4", ["青龙", "木"], "wood")]
 	var q2: Array = resolver.call("resolve_active", ql2, syn_table)
 	var q4: Array = resolver.call("resolve_active", ql4, syn_table)
 	var ql2_entry := _active_by_tag(q2, "青龙")
@@ -412,6 +423,8 @@ func _g3_synergy() -> void:
 	var ql4_entry := _active_by_tag(q4, "青龙")
 	_check_eq("4 件青龙 → tier 4", int(ql4_entry.get("tier", 0)), 4)
 	_check("4 件青龙 → atk_speed 光环 25%", _effect_exists(ql4_entry.get("active_effects", []), "atk_speed", 0.25))
+	# T13a A1-5：计数口径 = 不同角色数（同名多实例折叠为 1）——去重的成对断言见 G11-5。
+	_check_eq("羁绊 count = 不同角色数（2 个不同 id）", int(mt2_entry.get("count", 0)), 2)
 
 	# 五行：相生 +5%，最多 2 层；相克 +10%
 	var em: Dictionary = balance.get("element_matrix", {})
@@ -423,10 +436,10 @@ func _g3_synergy() -> void:
 	_check_num("element_matrix 相克 = 0.10", ov_bonus, 0.10, 0.0001)
 
 	# 相生判定：被生者（木）须在场，生者（水）提供层数；层数取生者数量，上限 2。
-	var wood_unit := _syn_unit(["青龙", "木"], "wood")
-	var w1 := [wood_unit, _syn_unit(["玄武", "水"], "water")]
-	var w2 := w1 + [_syn_unit(["玄武", "水"], "water")]
-	var w3 := w2 + [_syn_unit(["玄武", "水"], "water")]
+	var wood_unit := _syn_unit("w_wood", ["青龙", "木"], "wood")
+	var w1 := [wood_unit, _syn_unit("w_water1", ["玄武", "水"], "water")]
+	var w2 := w1 + [_syn_unit("w_water2", ["玄武", "水"], "water")]
+	var w3 := w2 + [_syn_unit("w_water3", ["玄武", "水"], "water")]
 	var m1: Dictionary = resolver.call("resolve_element_mods", w1, syn_table, balance)
 	var m2: Dictionary = resolver.call("resolve_element_mods", w2, syn_table, balance)
 	var m3: Dictionary = resolver.call("resolve_element_mods", w3, syn_table, balance)
@@ -436,7 +449,7 @@ func _g3_synergy() -> void:
 	_check_eq("相生层数封顶 = 2", int(_gen_entry(m3, "wood").get("stacks", 0)), gen_max)
 
 	# 相克：wood 攻击 earth 目标 +10%（不叠层）
-	var wood_side := [_syn_unit(["青龙", "木"], "wood")]
+	var wood_side := [_syn_unit("ov_wood", ["青龙", "木"], "wood")]
 	var mods: Dictionary = resolver.call("resolve_element_mods", wood_side, syn_table, balance)
 	var ov: Dictionary = mods.get("0", {}).get("overcoming", {}).get("wood", {})
 	_check_num("wood 相克 earth +10%", float(ov.get("earth", 0.0)), ov_bonus, 0.0001)
@@ -851,7 +864,8 @@ func _g9_mechanics() -> void:
 	var z_atk := 50.0
 	var z_attacker := _g9_unit("g9_z1", 0, "fire", zh_tag, 800.0, z_atk, 0.0, 1.0, [0, 0])
 	var z_filler := _g9_unit("g9_z2", 0, "fire", zh_tag, 800.0, 0.0, 0.0, 1.0, [4, 1], {"range": 0.0})
-	var z_victim := _g9_unit("g9_ze1", 1, "earth", [], 5000.0, 1.0, 0.0, 1.0, [0, 1])
+	# T13a A1-2：敌方 y=0 是前排（与我方前排相隔 1 格）；y=1 是后排，range=1 的近战够不到。
+	var z_victim := _g9_unit("g9_ze1", 1, "earth", [], 5000.0, 1.0, 0.0, 1.0, [0, 0])
 	var z_units := [z_attacker, z_filler]
 	var z_active: Array = resolver.call("resolve_active", z_units, syn_table)
 	var z_snap := _g9_snapshot(z_units, [z_victim], z_active, camp_elements)
@@ -879,8 +893,8 @@ func _g9_mechanics() -> void:
 		_g9_unit("g9_z3", 0, "fire", zh_tag, 800.0, 0.0, 0.0, 1.0, [4, 0], {"range": 0.0}),
 		_g9_unit("g9_z4", 0, "fire", zh_tag, 800.0, 0.0, 0.0, 1.0, [3, 1], {"range": 0.0}),
 	]
-	var z4_v1 := _g9_unit("g9_ze1", 1, "earth", [], 5000.0, 1.0, 0.0, 1.0, [0, 1])
-	var z4_v2 := _g9_unit("g9_ze2", 1, "earth", [], 5000.0, 1.0, 0.0, 1.0, [1, 1])
+	var z4_v1 := _g9_unit("g9_ze1", 1, "earth", [], 5000.0, 1.0, 0.0, 1.0, [0, 0])
+	var z4_v2 := _g9_unit("g9_ze2", 1, "earth", [], 5000.0, 1.0, 0.0, 1.0, [1, 0])
 	var z4_active: Array = resolver.call("resolve_active", z4_units, syn_table)
 	var z4_snap := _g9_snapshot(z4_units, [z4_v1, z4_v2], z4_active, camp_elements)
 	var z4_res: Dictionary = sim.call("simulate", z4_snap, MECH_SEED)
@@ -903,8 +917,9 @@ func _g9_mechanics() -> void:
 		_g9_unit("g9_k3", 0, "metal", bh_tag, 2000.0, 0.0, 0.0, 1.0, [4, 0], {"range": 0.0}),
 		_g9_unit("g9_k4", 0, "metal", bh_tag, 2000.0, 0.0, 0.0, 1.0, [3, 1], {"range": 0.0}),
 	]
-	var e_prey := _g9_unit("g9_ek", 1, "earth", [], 100.0, 0.0, 0.0, 1.0, [0, 1])
-	var e_tank := _g9_unit("g9_et", 1, "earth", [], 100000.0, 0.0, 0.0, 1.0, [0, 3])
+	# 前排猎物（近）+ 后一列的坦克：两者都在击杀者 range=3 内，猎物更近 → 先打猎物。
+	var e_prey := _g9_unit("g9_ek", 1, "earth", [], 100.0, 0.0, 0.0, 1.0, [0, 0])
+	var e_tank := _g9_unit("g9_et", 1, "earth", [], 100000.0, 0.0, 0.0, 1.0, [1, 0])
 	var bh_active: Array = resolver.call("resolve_active", bh_units, syn_table)
 	var bh_snap := _g9_snapshot(bh_units, [e_prey, e_tank], bh_active, camp_elements)
 	var bh_res: Dictionary = sim.call("simulate", bh_snap, MECH_SEED)
@@ -952,7 +967,7 @@ func _g9_mechanics() -> void:
 	for mult in [1.0, 1.5, 2.25]:
 		var su := _g9_unit("g9_sk", 0, "wood", ["青龙", "木", "射手"], 2000.0, 100.0, 0.0, 1.0, [0, 0],
 			{"skill_mult": mult, "skill_active": skill_def})
-		var se := _g9_unit("g9_ske", 1, "earth", [], 100000.0, 0.0, 0.0, 1.0, [0, 1])
+		var se := _g9_unit("g9_ske", 1, "earth", [], 100000.0, 0.0, 0.0, 1.0, [0, 0])
 		var ssnap := _g9_snapshot([su], [se], [], camp_elements)
 		var sres: Dictionary = sim.call("simulate", ssnap, MECH_SEED)
 		var sk_events := _g9_events(sres.get("log", []), "skill")
@@ -977,7 +992,8 @@ func _g9_mechanics() -> void:
 	if not charges.is_empty():
 		var ch: Dictionary = charges[0]
 		_check_eq("突进者为冲锋单位", str(ch.get("actor", "")), "g9_chg")
-		_check_eq("突进格数 = synergies.json mechanic value（朝敌人 1 格）", ch.get("cell", []), [1, 0])
+		_check_eq("突进格数 = synergies.json mechanic value（朝敌人 1 格）", ch.get("to_cell", []), [1, 0])
+		_check_eq("突进起点 = 事件前所在格", ch.get("from_cell", []), [0, 0])
 	# 斥候 tier2：开战瞬间跳到后排行（纯位移）。
 	var sct_units := [
 		_g9_unit("g9_sct", 0, "water", ["玄武", "水", "斥候"], 1000.0, 0.0, 0.0, 1.0, [2, 0], {"range": 0.0}),
@@ -990,7 +1006,8 @@ func _g9_mechanics() -> void:
 	if not jumps.is_empty():
 		var jp: Dictionary = jumps[0]
 		_check_eq("跳跃者为斥候单位", str(jp.get("actor", "")), "g9_sct")
-		_check_eq("落点行 = synergies.json mechanic value（后排行 1）", jp.get("cell", []), [2, 1])
+		_check_eq("落点行 = synergies.json mechanic value（后排行 1）", jp.get("to_cell", []), [2, 1])
+		_check_eq("跳跃起点 = 事件前所在格", jp.get("from_cell", []), [2, 0])
 	# 牧者 tier2（event / round_start → 开战瞬间）：全队挂持续治疗。
 	# 标签只取「牧者」（不带牧土），避免牧土 tier2 血量光环（+8%）干扰 max_hp 的精确断言。
 	var hrd_units := [
@@ -1041,3 +1058,405 @@ func _g9_stable(sim: GDScript, snap: Dictionary, seed_value: int, times: int) ->
 		if str((sim.call("simulate", snap, seed_value) as Dictionary).get("replay_hash", "")) != first:
 			return false
 	return true
+
+
+# ---------------------------------------------------------------- G11 战斗可见化契约（T13a · A1）
+#
+# G11-1 事件契约：actor/target 引用（side + 逻辑 cell）、伤害后血量、位移起落点、基础键不冲突
+# G11-2 移动回归（核心）：近战够不到任何敌人 → 移动后必须打出伤害（回归「整场零输出挂机」）
+# G11-3 战场映射：逻辑 cell → 战场 cell（4 行 × 5 列）、前排对前排格距 = 1、闪避仍读逻辑 cell
+# G11-4 敌方羁绊：敌方 synergies_b 生效（aura 改属性，开/关对比）+ 对手预生成信号契约
+# G11-5 羁绊去重：同 id 多实例折叠为 1；不同 id 同 tag 满足 2 档
+# G11-6 确定性：移动 + 双侧羁绊下同 snapshot+seed ×100 hash 全同；canonical_json(log) 重算一致
+# G11-7 对账：终态表 hp 与 log 的 target_hp_after 逐条一致
+# G11-8 零战斗边界：一侧无单位时短路返回，log 仅 battle_start + battle_end
+
+
+## G11 专用单位（扁平形态，与 D7 snapshot 契约一致）。
+func _g11_unit(id: String, side: int, element: String, tags: Array, hp: float, atk: float, armor: float,
+		interval: float, cell: Array, extra: Dictionary = {}) -> Dictionary:
+	var u := {
+		"id": id, "name": id, "side": side, "star": 1, "cell": cell,
+		"hp": hp, "max_hp": hp, "atk": atk, "armor": armor, "magic_resist": 0.0,
+		"atk_interval": interval, "range": 1.0, "skill_mult": 1.0,
+		"skill_active": {}, "skill_passive": {},
+		"tags": tags, "camp": "", "element": element,
+	}
+	for k: String in extra:
+		u[k] = extra[k]
+	return u
+
+
+## G11 专用 snapshot（默认双方无羁绊；extra 可传 synergies_b / element_mods）。
+func _g11_snapshot(units_a: Array, units_b: Array, synergies: Array, camp_elements: Dictionary, extra: Dictionary = {}) -> Dictionary:
+	var snap := {
+		"version": 1, "round": 1, "is_boss_round": false,
+		"board": {"rows": 2, "cols": 5},
+		"units_a": units_a, "units_b": units_b,
+		"synergies": synergies,
+		"synergies_b": [],
+		"element_mods": {},
+		"camp_elements": camp_elements,
+	}
+	for k: String in extra:
+		snap[k] = extra[k]
+	return snap
+
+
+## G11 专用阵营五行映射。
+func _g11_camp_elements() -> Dictionary:
+	return {"青龙": "wood", "朱雀": "fire", "白虎": "metal", "玄武": "water", "牧土": "earth"}
+
+
+## 取 log 中指定类型的事件（保持出现顺序）。
+func _g11_events(log: Array, event_type: String) -> Array:
+	var out: Array = []
+	for e in log:
+		var ed: Dictionary = e
+		if str(ed.get("type", "")) == event_type:
+			out.append(ed)
+	return out
+
+
+## 从终态表里取某单位的 max_hp（找不到返回 -1）。
+func _g11_state_hp(res: Dictionary, unit_id: String, key: String) -> float:
+	for u in res.get("units", []):
+		var ud: Dictionary = u
+		if str(ud.get("id", "")) == unit_id:
+			return float(ud.get(key, -1.0))
+	return -1.0
+
+
+## G11 总入口（按子项顺序执行，组内顺序固定）。
+func _g11_battle_stage() -> void:
+	_g11_event_contract()
+	_g11_movement()
+	_g11_battle_mapping()
+	_g11_enemy_synergy()
+	_g11_synergy_dedup()
+	_g11_determinism()
+	_g11_reconcile()
+	_g11_zero_combat()
+
+
+## G11-1 事件契约。
+func _g11_event_contract() -> void:
+	_group = "G11"
+	if not _require([PATH_SIM], []):
+		return
+	var sim := _script(PATH_SIM)
+	var camp := _g11_camp_elements()
+	# 会被打死的目标（触发 death 事件）+ 会触发治疗/灼烧的单位。
+	var attacker := _g11_unit("g11_a", 0, "wood", ["青龙", "木"], 800.0, 50.0, 0.0, 1.0, [0, 0])
+	var victim := _g11_unit("g11_b", 1, "earth", [], 30.0, 0.0, 0.0, 1.0, [0, 0])
+	var res: Dictionary = sim.call("simulate", _g11_snapshot([attacker], [victim], [], camp), MECH_SEED)
+	var log: Array = res.get("log", [])
+	_check("G11-1 战斗确有事件（log 非空）", log.size() > 2)
+	var missing_ref: Array[String] = []
+	var missing_hp: Array[String] = []
+	var missing_move: Array[String] = []
+	var key_conflict: Array[String] = []
+	var damage_types := ["attack", "skill", "burn_tick", "hot_tick", "regen"]
+	var move_types := ["charge", "jump_to_backline", "move"]
+	for e in log:
+		var ed: Dictionary = e
+		var etype := str(ed.get("type", ""))
+		if ed.has("actor"):
+			if not ed.has("actor_side"):
+				missing_ref.append(etype + ":actor_side")
+			if not ed.has("actor_cell"):
+				missing_ref.append(etype + ":actor_cell")
+		if ed.has("target"):
+			if not ed.has("target_side"):
+				missing_ref.append(etype + ":target_side")
+			if not ed.has("target_cell"):
+				missing_ref.append(etype + ":target_cell")
+		if etype in damage_types and (not ed.has("target_hp_after") or not ed.has("target_max_hp")):
+			missing_hp.append(etype)
+		if etype in move_types and (not ed.has("from_cell") or not ed.has("to_cell")):
+			missing_move.append(etype)
+		# 业务字段不得覆盖基础键 tick / time / type（merge 会覆盖）
+		if not (ed.get("tick") is int) or not (ed.get("time") is float) or not (ed.get("type") is String):
+			key_conflict.append(etype)
+	_check("G11-1 有 actor/target 的事件都带 side + cell（%d 条事件）" % log.size(), missing_ref.is_empty())
+	_check("G11-1 伤害/治疗类事件都带 target_hp_after / target_max_hp", missing_hp.is_empty())
+	_check("G11-1 位移类事件都带 from_cell / to_cell", missing_move.is_empty())
+	_check("G11-1 基础键 tick / time / type 未被业务字段覆盖", key_conflict.is_empty())
+	var death_ok := true
+	for e in _g11_events(log, "death"):
+		var ed: Dictionary = e
+		if not (ed.has("killer") and ed.has("killer_side") and ed.has("cause")):
+			death_ok = false
+	_check("G11-1 death 事件带 killer / killer_side / cause", death_ok)
+	var death_first: Dictionary = {}
+	var deaths := _g11_events(log, "death")
+	if not deaths.is_empty():
+		death_first = deaths[0]
+	_check_eq("G11-1 death 的 cause = attack", str(death_first.get("cause", "")), "attack")
+	_check_eq("G11-1 death 的 killer_side = 击杀者阵营", int(death_first.get("killer_side", -2)), 0)
+	# 加时开始事件（回放器不靠时间推算档位）
+	var tank_a := _g11_unit("g11_ot_a", 0, "wood", [], 100000.0, 0.0, 0.0, 1.0, [0, 0])
+	var tank_b := _g11_unit("g11_ot_b", 1, "earth", [], 100000.0, 0.0, 0.0, 1.0, [0, 0])
+	var ot_res: Dictionary = sim.call("simulate", _g11_snapshot([tank_a], [tank_b], [], camp), MECH_SEED)
+	var ot := _g11_events(ot_res.get("log", []), "overtime_start")
+	_check_eq("G11-1 加时开始记一条 overtime_start", ot.size(), 1)
+	if not ot.is_empty():
+		_check_num("G11-1 overtime_start 的 time = 25.0", float((ot[0] as Dictionary).get("time", 0.0)), 25.0, 0.001)
+
+
+## G11-2 移动回归（核心）：近战够不到任何敌人 → 必须移动并打出伤害。
+func _g11_movement() -> void:
+	_group = "G11"
+	if not _require([PATH_SIM, PATH_TARGETS], []):
+		return
+	var sim := _script(PATH_SIM)
+	var targets := _script(PATH_TARGETS)
+	var camp := _g11_camp_elements()
+	# 我方近战摆在后排（战场 row3），敌方摆在后排（战场 row0）→ 格距 7 > range 1。
+	var melee := _g11_unit("g11_melee", 0, "earth", [], 100000.0, 100.0, 0.0, 1.0, [0, 1], {"range": 1.0})
+	var dummy := _g11_unit("g11_dummy", 1, "earth", [], 100000.0, 0.0, 0.0, 1.0, [4, 1], {"range": 0.0})
+	var start_dist := int(targets.call("grid_distance",
+		targets.call("battle_cell", 0, Vector2i(0, 1)),
+		targets.call("battle_cell", 1, Vector2i(4, 1))))
+	_check("G11-2 起始格距超出近战射程（%d > 1）" % start_dist, start_dist > 1)
+	var res: Dictionary = sim.call("simulate", _g11_snapshot([melee], [dummy], [], camp), MECH_SEED)
+	var attacks := 0
+	var moves := 0
+	for e in res.get("log", []):
+		var ed: Dictionary = e
+		if str(ed.get("actor", "")) != "g11_melee":
+			continue
+		var etype := str(ed.get("type", ""))
+		if etype == "attack":
+			attacks += 1
+		elif etype == "move":
+			moves += 1
+	_check("G11-2 近战够不到敌人时会移动（move 事件 %d 条）" % moves, moves > 0)
+	_check("G11-2 近战移动后打出伤害（attack 事件 %d 条）" % attacks, attacks > 0)
+
+
+## G11-3 战场映射 + 闪避仍读逻辑 cell。
+func _g11_battle_mapping() -> void:
+	_group = "G11"
+	if not _require([PATH_SIM, PATH_TARGETS], []):
+		return
+	var sim := _script(PATH_SIM)
+	var targets := _script(PATH_TARGETS)
+	_check_eq("G11-3 我方前排 (x,0) → 战场 row2", targets.call("battle_cell", 0, Vector2i(3, 0)), Vector2i(3, 2))
+	_check_eq("G11-3 我方后排 (x,1) → 战场 row3", targets.call("battle_cell", 0, Vector2i(3, 1)), Vector2i(3, 3))
+	_check_eq("G11-3 敌方前排 (x,0) → 战场 row1", targets.call("battle_cell", 1, Vector2i(3, 0)), Vector2i(3, 1))
+	_check_eq("G11-3 敌方后排 (x,1) → 战场 row0", targets.call("battle_cell", 1, Vector2i(3, 1)), Vector2i(3, 0))
+	var front_a: Vector2i = targets.call("battle_cell", 0, Vector2i(2, 0))
+	var front_b: Vector2i = targets.call("battle_cell", 1, Vector2i(2, 0))
+	var back_a: Vector2i = targets.call("battle_cell", 0, Vector2i(2, 1))
+	_check_eq("G11-3 我方前排 vs 敌方前排 格距 = 1", int(targets.call("grid_distance", front_a, front_b)), 1)
+	_check_eq("G11-3 我方后排 vs 敌方前排 格距 = 2", int(targets.call("grid_distance", back_a, front_b)), 2)
+	# 闪避被动继续读逻辑 cell（y=1 = 后排）——镜像后不翻转 y 语义。
+	var camp := _g11_camp_elements()
+	var passive := {"condition": "always", "effect": "dodge_when_backline",
+		"params": {"require_row": "back", "dodge_chance": 1.0}}
+	var shooter := _g11_unit("g11_sh", 0, "wood", [], 100000.0, 30.0, 0.0, 1.0, [0, 0], {"range": 2.0})
+	var back_dodger := _g11_unit("g11_dd_back", 1, "earth", [], 100000.0, 0.0, 0.0, 1.0, [0, 1],
+		{"range": 2.0, "skill_passive": passive})
+	var front_dodger := _g11_unit("g11_dd_front", 1, "earth", [], 100000.0, 0.0, 0.0, 1.0, [0, 0],
+		{"range": 2.0, "skill_passive": passive})
+	var back_res: Dictionary = sim.call("simulate", _g11_snapshot([shooter], [back_dodger], [], camp), MECH_SEED)
+	var front_res: Dictionary = sim.call("simulate", _g11_snapshot([shooter], [front_dodger], [], camp), MECH_SEED)
+	var back_dodged := false
+	for e in _g11_events(back_res.get("log", []), "dodge_check"):
+		if bool((e as Dictionary).get("dodged", false)):
+			back_dodged = true
+	var front_dodged := false
+	for e in _g11_events(front_res.get("log", []), "dodge_check"):
+		if bool((e as Dictionary).get("dodged", false)):
+			front_dodged = true
+	_check("G11-3 闪避仍读逻辑 cell（敌方后排 y=1 → 闪避）", back_dodged)
+	_check("G11-3 敌方前排 y=0 → 不闪避", not front_dodged)
+
+
+## G11-4 敌方羁绊（synergies_b 生效）+ 对手预生成信号契约。
+func _g11_enemy_synergy() -> void:
+	_group = "G11"
+	if not _require([PATH_SIM, PATH_SYNERGY, PATH_CONTROLLER], ["DataRegistry"]):
+		return
+	var sim := _script(PATH_SIM)
+	var resolver := _script(PATH_SYNERGY)
+	var reg := _autoload("DataRegistry")
+	var syn_table: Dictionary = reg.get("synergies")
+	var camp := _g11_camp_elements()
+	# 敌方 2 个同 tag 不同 id 的角色 → 牧土 2 档（hp 光环 +8%）
+	var e1 := _g11_unit("g11_e1", 1, "earth", ["牧土", "土"], 1000.0, 0.0, 0.0, 1.0, [0, 0])
+	var e2 := _g11_unit("g11_e2", 1, "earth", ["牧土", "土"], 1000.0, 0.0, 0.0, 1.0, [1, 0])
+	var mine := _g11_unit("g11_mine", 0, "wood", [], 100000.0, 0.0, 0.0, 1.0, [4, 0], {"range": 0.0})
+	var enemy_active: Array = resolver.call("resolve_active", [e1, e2], syn_table)
+	_check_eq("G11-4 敌方 2 个同 tag 不同 id → 激活 2 档", int(_active_by_tag(enemy_active, "牧土").get("tier", 0)), 2)
+	var on_res: Dictionary = sim.call("simulate",
+		_g11_snapshot([mine], [e1, e2], [], camp, {"synergies_b": enemy_active}), MECH_SEED)
+	var off_res: Dictionary = sim.call("simulate", _g11_snapshot([mine], [e1, e2], [], camp), MECH_SEED)
+	_check_num("G11-4 敌方光环生效：max_hp 1000 → 1080",
+		_g11_state_hp(on_res, "g11_e1", "max_hp"), 1080.0, 0.5)
+	_check_num("G11-4 敌方无羁绊时 max_hp 不变",
+		_g11_state_hp(off_res, "g11_e1", "max_hp"), 1000.0, 0.5)
+	_check_num("G11-4 敌方羁绊不影响我方 max_hp",
+		_g11_state_hp(on_res, "g11_mine", "max_hp"), 100000.0, 0.5)
+	var enemy_aura := 0
+	for e in _g11_events(on_res.get("log", []), "aura_applied"):
+		if int((e as Dictionary).get("actor_side", -1)) == 1:
+			enemy_aura += 1
+	_check("G11-4 敌方 aura_applied 事件存在（actor_side=1）", enemy_aura >= 2)
+	# 控制器契约：对手预生成信号 + snapshot 的 synergies_b
+	var ctrl_script := _script(PATH_CONTROLLER)
+	if ctrl_script == null:
+		_skip("MatchController 未就绪")
+		return
+	var mc = ctrl_script.new()
+	var opp_ready: Array = []
+	var battle_snaps: Array = []
+	mc.opponent_ready.connect(func(s: Dictionary) -> void: (opp_ready as Array).append(s))
+	mc.battle_started.connect(func(s: Dictionary) -> void: (battle_snaps as Array).append(s))
+	mc.start_match(MECH_SEED)
+	_check_eq("G11-4 opponent_ready 在回合开始触发（×1）", opp_ready.size(), 1)
+	# 走一场战斗，battle_started 才会把 snapshot 发出来。
+	mc.enter_prep()
+	mc.start_battle()
+	if not opp_ready.is_empty():
+		var opp: Dictionary = opp_ready[0]
+		_check("G11-4 opponent_ready 载荷含 units_b / synergies_b",
+			opp.has("units_b") and opp.has("synergies_b"))
+	_check("G11-4 battle_started snapshot 含 synergies_b（我方 synergies 键名不变）",
+		not battle_snaps.is_empty() and (battle_snaps[0] as Dictionary).has("synergies_b")
+		and (battle_snaps[0] as Dictionary).has("synergies"))
+
+
+## G11-5 羁绊去重：同 id 多实例折叠为 1；不同 id 同 tag 满足 2 档。
+func _g11_synergy_dedup() -> void:
+	_group = "G11"
+	if not _require([PATH_SYNERGY], ["DataRegistry"]):
+		return
+	var resolver := _script(PATH_SYNERGY)
+	var reg := _autoload("DataRegistry")
+	var syn_table: Dictionary = reg.get("synergies")
+	var dup := [_syn_unit("dup", ["牧土", "土"], "earth"), _syn_unit("dup", ["牧土", "土"], "earth")]
+	var distinct := [_syn_unit("d1", ["牧土", "土"], "earth"), _syn_unit("d2", ["牧土", "土"], "earth")]
+	var dup_active: Array = resolver.call("resolve_active", dup, syn_table)
+	var distinct_active: Array = resolver.call("resolve_active", distinct, syn_table)
+	_check("G11-5 2 张同名卡不再满足 2 档（牧土未激活）", _active_by_tag(dup_active, "牧土").is_empty())
+	_check_eq("G11-5 2 个不同 id 同 tag 满足 2 档（牧土 tier 2）",
+		int(_active_by_tag(distinct_active, "牧土").get("tier", 0)), 2)
+
+
+## G11-6 确定性：移动 + 双侧羁绊下 hash 稳定；canonical_json(log) 重算一致。
+func _g11_determinism() -> void:
+	_group = "G11"
+	if not _require([PATH_SIM, PATH_SYNERGY], ["DataRegistry"]):
+		return
+	var sim := _script(PATH_SIM)
+	var resolver := _script(PATH_SYNERGY)
+	var reg := _autoload("DataRegistry")
+	var syn_table: Dictionary = reg.get("synergies")
+	var camp := _g11_camp_elements()
+	var a1 := _g11_unit("g11_d_a1", 0, "earth", ["牧土", "土"], 1000.0, 40.0, 0.0, 1.0, [0, 1])
+	var a2 := _g11_unit("g11_d_a2", 0, "earth", ["牧土", "土"], 1000.0, 40.0, 0.0, 1.0, [4, 0])
+	var b1 := _g11_unit("g11_d_b1", 1, "fire", ["朱雀", "火"], 1000.0, 40.0, 0.0, 1.0, [4, 1])
+	var b2 := _g11_unit("g11_d_b2", 1, "fire", ["朱雀", "火"], 1000.0, 40.0, 0.0, 1.0, [0, 0])
+	var mine_active: Array = resolver.call("resolve_active", [a1, a2], syn_table)
+	var theirs_active: Array = resolver.call("resolve_active", [b1, b2], syn_table)
+	var snap := _g11_snapshot([a1, a2], [b1, b2], mine_active, camp, {"synergies_b": theirs_active})
+	var first := str((sim.call("simulate", snap, MECH_SEED) as Dictionary).get("replay_hash", ""))
+	var stable := not first.is_empty()
+	for i in range(100):
+		if str((sim.call("simulate", snap, MECH_SEED) as Dictionary).get("replay_hash", "")) != first:
+			stable = false
+			break
+	_check("G11-6 移动 + 双侧羁绊下同 snapshot+seed ×100 hash 全同（%s…）" % first.substr(0, 12), stable)
+	var res: Dictionary = sim.call("simulate", snap, MECH_SEED)
+	var canonical := str(sim.call("canonical_json", res.get("log", [])))
+	_check_eq("G11-6 canonical_json(log) 重算 == replay_hash", _sha256_hex(canonical), str(res.get("replay_hash", "")))
+
+
+## G11-7 对账：终态表 hp 与 log 的 target_hp_after 逐条一致。
+func _g11_reconcile() -> void:
+	_group = "G11"
+	if not _require([PATH_SIM], []):
+		return
+	var sim := _script(PATH_SIM)
+	var camp := _g11_camp_elements()
+	var a := _g11_unit("g11_r_a", 0, "wood", [], 1000.0, 60.0, 0.0, 1.0, [0, 0])
+	var b := _g11_unit("g11_r_b", 1, "earth", [], 800.0, 40.0, 0.0, 1.0, [0, 0])
+	var res: Dictionary = sim.call("simulate", _g11_snapshot([a], [b], [], camp), MECH_SEED)
+	var tracked := {"g11_r_a": 1000.0, "g11_r_b": 800.0}
+	for e in res.get("log", []):
+		var ed: Dictionary = e
+		if ed.has("target_hp_after") and ed.has("target"):
+			tracked[str(ed.get("target", ""))] = float(ed.get("target_hp_after", 0.0))
+	var ok := true
+	var detail: Array[String] = []
+	for u in res.get("units", []):
+		var ud: Dictionary = u
+		var uid := str(ud.get("id", ""))
+		if not tracked.has(uid):
+			ok = false
+			detail.append(uid + ":缺失")
+			continue
+		if absf(float(tracked[uid]) - float(ud.get("hp", 0.0))) > 0.01:
+			ok = false
+			detail.append("%s: log %.4f vs 终态 %.4f" % [uid, float(tracked[uid]), float(ud.get("hp", 0.0))])
+	_check("G11-7 终态表 hp 与 log 的 target_hp_after 逐条一致", ok)
+	if not detail.is_empty():
+		print("    差异: " + ", ".join(detail))
+
+
+## G11-8 零战斗边界：一侧无单位时短路返回。
+func _g11_zero_combat() -> void:
+	_group = "G11"
+	if not _require([PATH_SIM], []):
+		return
+	var sim := _script(PATH_SIM)
+	var camp := _g11_camp_elements()
+	var solo := _g11_unit("g11_solo", 1, "earth", [], 700.0, 30.0, 0.0, 1.0, [0, 0])
+	var res: Dictionary = sim.call("simulate", _g11_snapshot([], [solo], [], camp), MECH_SEED)
+	var log: Array = res.get("log", [])
+	_check_eq("G11-8 一侧无单位时 log 只有 2 条", log.size(), 2)
+	if log.size() == 2:
+		_check_eq("G11-8 log[0] = battle_start", str((log[0] as Dictionary).get("type", "")), "battle_start")
+		_check_eq("G11-8 log[1] = battle_end", str((log[1] as Dictionary).get("type", "")), "battle_end")
+	var units: Array = res.get("units", [])
+	_check_eq("G11-8 终态表含 1 个单位", units.size(), 1)
+	if units.size() == 1:
+		var ud: Dictionary = units[0]
+		_check("G11-8 终态表字段齐全（id/side/cell/hp/max_hp/is_alive）",
+			ud.has("id") and ud.has("side") and ud.has("cell") and ud.has("hp")
+			and ud.has("max_hp") and ud.has("is_alive"))
+		_check_eq("G11-8 零战斗单位存活", bool(ud.get("is_alive", false)), true)
+		_check_num("G11-8 零战斗单位血量不变", float(ud.get("hp", 0.0)), 700.0, 0.01)
+
+
+## A1-9 基线表：≥5 seed 的胜率 / 总分 / Boss 胜负 + 逐回合 replay_hash。
+## 跑法：Godot_v4.5.1-stable_win64.exe --headless --path . tests/smoke.tscn -- --baseline
+## （"--" 之后的参数才会进 OS.get_cmdline_user_args()。）
+## 驱动与 G4 的整局基线一致（买首个买得起的卡 → row-major 上架 → 开战 → 下一回合）。
+func _dump_baseline() -> void:
+	print("=== BASELINE (T13a A1-9) ===")
+	for seed_value in BASELINE_SEEDS:
+		var run := _run_match(int(seed_value))
+		if run.is_empty():
+			print("[BASELINE] seed %d → 整局驱动不可用" % int(seed_value))
+			continue
+		var rounds: Array = run["rounds"]
+		var wins := 0
+		var boss_win := false
+		for rec in rounds:
+			var rd: Dictionary = rec
+			if bool(rd.get("win", false)):
+				wins += 1
+			if int(rd.get("round", 0)) == 10:
+				boss_win = bool(rd.get("win", false))
+		var heads := PackedStringArray()
+		for h in run["hashes"]:
+			heads.append(str(h).substr(0, 8))
+		print("[BASELINE] seed %d | 胜率 %d/%d | 总分 %d | Boss %s | hashes %s" % [
+			int(seed_value), wins, rounds.size(), int(run["total"]),
+			("胜" if boss_win else "负"), " ".join(heads)])
+	print("=== BASELINE END ===")
+	get_tree().quit(0)
+
