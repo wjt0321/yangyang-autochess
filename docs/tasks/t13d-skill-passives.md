@@ -495,3 +495,52 @@ core 口径：护盾**无时长**，累加进 `unit["shield"]`；伤害事件带
 - 不改 `balance.json` / `synergies.json` / `characters/*.json`。
 - 不做难度调参。
 - 不新增事件 type、不改既有字段名或语义、不改 `_spread_targets` 判据、不改羁绊传播路径。
+
+---
+
+## A2b 合并记录（2026-12-04）
+
+- **A2b 已合并 main**：`56aad92`（`--no-ff`），来自分支 `feat/t13d-a2b-passive-fixes`（本地提交 `ee6c22d` / `cec1319`）。**PR #18（MERGED）。**
+- 范围：`core/combat/` + `tests/smoke.gd`（增 G16 20 条）。`ui/`、`characters/*.json`、`balance.json`、`synergies.json`、`.tscn` 零改动。
+- 合并后主工作树复验：`通过 398 / 失败 0 / 跳过 0`、exit 0（G1–G15 计数 378 一条未变）。
+- **无新增事件 type**（`_record` type 字面量 20 → 20）、**无新增字段名**（`fields["…"]` 键 24 → 24）。
+- `smoke.gd` 既有行仅 1 行删除（`ALL_GROUPS`）。
+- **裁决（主会话）**：任务书 A2b-1 的字面公式（递减不钳制 + 移动后 `+= interval`）会让**无移速单位相位前移 1 tick**（`[1,6,11,16]` → `[1,5,10,15]`），违反「基准不变性」硬约束。采纳 worker 的「**准时不欠账 + 本 tick 没移动则计数归零**」口径——`ready_now := remaining <= EPSILON`；4 条「本 tick 没移动」早退路径显式 `move_remaining = 0.0`；移动后 `= interval if ready_now else remaining + interval`。这是唯一同时满足「修好移速收益」与「基准不变」两条约束的解法。
+- 主会话手算验证：基准 0.5s → move tick `[1,6,11,16]`（与改动前逐 tick 相同）；移速 0.4167s → `[1,6,10,14]`（少 2 tick，收益真实生效）。
+- 传播半径：**只改被动路径**（`radius_cells + 1`，缺省 `burn_spread.radius + 1`）；羁绊路径 `Mechanics.tick_spread()` 与 `_spread_targets()` 判据一字未改。
+- worker 实测「改动前同组对照 392 / 失败 4」，证明 G16 断言确实抓得住旧行为。
+- **新基线**（复现：`tests/smoke.tscn -- --baseline`）：
+
+| seed | 胜率 | 总分 | Boss | 逐回合 replay_hash（头 8 位） | 与 A2 对比 |
+|---|---|---|---|---|---|
+| 20261202 | 7/10 | 9980 | 负 | `8b1dff9d d2510c36 a82160e6 01e9c11e 516178db a9f6eb9a e3017f3f a8196ef5 09866e32 a1beeabf` | 9987 → 9980（R5 / R8 hash 变） |
+| 20261203 | 8/10 | 11098 | 负 | `ea51cf03 aedebf8c 38772257 76d4d21a 113075c4 53c91963 f465de7e ba48e6d6 923bada8 7dee6ee6` | 一致 |
+| 20261204 | 7/10 | 10245 | 负 | `fcea8bce b9ff69c4 562c5778 5ed34d4e 9667470e 255d25de 8bac2fce 0628e27c d497094d 542a4828` | 一致 |
+| 20261205 | 9/10 | 13137 | 负 | `bf1f858a b055460d e308eff0 02cce425 5a525016 61aa7488 96716e1a 5999aaa2 1ca4a4af 348ae098` | 13139 → 13137（R5 hash 变） |
+| 20261206 | 9/10 | 13226 | 负 | `b69dd20c 17ffde4c 95bd17cd db401fe5 a06f9e8b 40eed3c5 808209a0 7122a0e4 0ee3e54d e9e34115` | 一致 |
+
+  胜率 5 个 seed 全不变、Boss 全负；真实对局 `burn_spread` 事件数 1 → 3。
+- **遗留**：移速收益仍受 tick 粒度量化（实测平均移动间隔 0.4333s vs 理想 0.4167s）；`burn_spread` 触发率仍偏低（1 局 10 回合 3 次），归 T11。
+- 另修：`tests/smoke.gd` 末尾多余空行导致 `git diff --check` 报 `new blank line at EOF`（`c7c5d8b`）。
+
+---
+
+## A3 合并记录（2026-12-04）
+
+- **A3 已合并 main**：`d170fbd`（`--no-ff`），来自分支 `feat/t13d-a3-stage`（本地提交 `f850891` / `f19c691`）。
+- 范围：`ui/battle_stage.gd`（+533 / −35）+ `tests/smoke.gd`（+439 / −1，增 G17 33 条）。**`core/`、`ui/battle_stage.tscn`、`balance.json`、`characters/*.json`、`synergies.json` 零改动**（主会话独立复核 `git diff --stat fc6dd98..HEAD -- core/` 为空）。
+- 合并后主工作树复验：`通过 431 / 失败 0 / 跳过 0`、exit 0；G1–G16 逐组计数与改动前**逐行相同**（10/16/21/10/34/7/8/5/41/39/14/31/71/71/20）。
+- `smoke.gd` 既有行仅 1 行删除（`ALL_GROUPS`）。
+- **`KNOWN_EVENT_TYPES` 仍为 20 个 type（零新增）**；`SKILL_EFFECT_NAMES` 由 3 项补全到 10 种 `effect_type`。
+- **基线逐位不变**：主会话在合并前 / 合并后各跑一次 `--baseline`，`diff` 无差异（回放器改动不影响模拟）。
+- `git diff --check fc6dd98..HEAD` exit 0；两文件纯 LF、以单个 `\n` 结尾、无末尾空行。
+- **10 种 status 落点零偏差**（8 目标型落 `target`、2 自身型落 `actor`）：`self_atk_speed_buff` / `move_speed_buff` 落 actor；`aura_heal_received` / `damage_reduction` / `intent_reveal` / `armor_break` / `shield` / `taunt` / `atk_debuff` / `hot` 落 target。**「攻速↑」误报已消除**（未知 status 走中性兜底）。
+- **驱散分支**：`reason == "cleanse"` 按被移除的 debuff 分派「驱散·灼烧 / 驱散·削弱 / 驱散·破甲 / 驱散·嘲讽」，不再落默认「状态结束」。
+- **护盾条**：`status_applied(shield).amount` 累加、带 `absorbed` 的事件扣减、终态落 `result.units[].shield`（该键存在时）或回退到 `setup()` 扫 log 推导的护盾账本。
+- **新演出**：`shot`（多发逐发粒子 + 文案带发数）、`pierce`（Line2D 贯穿弹道）、`aoe`（Line2D 范围圈，固定视觉半径）、`move.blink`（不滑动 + 原位残影 + 落点缩放脉冲）。
+- **主会话裁定的 worker 提请**：
+  - ① `result.units[].shield` 在 core 里**不存在**（`_unit_state()` 只返回 `id/side/index/cell/hp/max_hp/is_alive`）→ A3-3 的「终态取 `result.units[].shield` 权威值」无法字面成立。**接受 worker 的兼容实现**：该键存在时按它落终态（core 未来补上即自动生效），缺失时回退到 log 推导账本。**不为此改 core。**
+  - ② `shot` 的真实语义是**发序号**（core `_skill_multi_shot` 每发一条 `skill` 事件，`shot = 1..N`），不是总发数。worker 按发序号实现，**正确，无需改 core**。
+  - ③ 「战斗结束时清空状态标记」照 A3-1 执行，终帧无状态色块。接受。
+  - ④ worker 顺带补了 `armor_break` / `atk_debuff` / `taunt` 的**自然到期文案**（原落默认「状态结束」）。接受（属「按 status 分派」的补齐）。
+- **未做**：浏览器目视验证（A3-8 标为可选）。无遗留进程。

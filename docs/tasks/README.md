@@ -68,7 +68,7 @@
 | 任务 | 任务书 | 所有权 | 状态 |
 |---|---|---|---|
 | T13a 战斗可见化（骨架） | `t13a-battle-stage.md` | core/combat/*.gd、core/entities/synergy_resolver.gd、core/game_loop/{match_controller,opponent_builder}.gd、balance.json（**仅**新增 combat_mechanics.move）、ui/game.{gd,tscn} + ui/battle_stage.*（新建）、tests/smoke.gd（增 G11 / G12 / G13） | **A1 / A2 / A1b 已合并 main**（PR #13 / #14 / #15）；A1b 任务书 `t13a-a1b-instance-index.md` |
-| T13d 技能与被动实装 | `t13d-skill-passives.md` | core/combat/*.gd、tests/smoke.gd（增 G14 / G15 / G16）、ui/battle_stage.gd（A3，增 G17） | **A1 主动已合并**（`383bd65`，PR #16）、**A2 被动已合并**（`dd10bf5`，PR #17）、**A2b 修两个 0 收益被动已合并**（`56aad92`，398 断言全绿，待推送开 PR）；**A3 回放器演出规格已定稿（A3-0 ~ A3-8），待派发** |
+| T13d 技能与被动实装 | `t13d-skill-passives.md` | core/combat/*.gd、tests/smoke.gd（增 G14 / G15 / G16）、ui/battle_stage.gd（A3，增 G17） | **A1 主动已合并**（`383bd65`，PR #16）、**A2 被动已合并**（`dd10bf5`，PR #17）、**A2b 修两个 0 收益被动已合并**（`56aad92`，PR #18 MERGED）、**A3 回放器演出已合并**（`d170fbd`，G17 33 条，**431 断言全绿**，基线逐位不变）。**T13d 全部收口。** |
 | T13b 血量与淘汰 | `t13b-player-hp-elimination.md` | match_controller.gd、balance.json（**仅**新增 `player_hp` 段）、ui/game.{gd,tscn}、ui/settlement.{gd,tscn}、tests/smoke.gd（增 G18） | 任务书已定稿（主会话裁决 R1–R11：初始血量 100 / 扣血公式 / 复用 FINISHED+eliminated / 不做名次），**待 T13d-A3 合并后派发** |
 | T13c 对手成长 | `t13c-opponent-growth.md` | T13c-1：opponent_builder.gd、match_controller.gd（对手生成）、balance.json（**仅**新增 `opponent` 段）、tests/smoke.gd（增 G19） | T13c-1 任务书已定稿（默认配置**逐位等价**、数值标定归 T11），**待 T13b 合并后派发**；**T13c-2 棋盘/绕后待主人裁决（A/B/C 三方案，属事件契约变更级）** |
 | T14 动画特效换皮 | 待写 | 待定（预计 ui/、assets/） | 未写（依赖风格锚终定 + mmx 配额） |
