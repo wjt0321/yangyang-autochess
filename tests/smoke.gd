@@ -22,6 +22,7 @@ extends Node
 ##   G16 零收益被动修正（T13d A2b）移速累积余数（逐 tick 回归 + 少用 tick）/ 被动传播半径 / 事件契约 / 确定性 / 对账
 ##   G17 回放器演出（T13d A3）10 种 status 落点分派 / 驱散分支 / 护盾条 / shot-pierce-aoe-blink / 事件契约 / 确定性
 ##   G18 玩家血量（T13b）配置面 / 初始血量 / 赢回合扣 0 / 扣血公式逐项 / Boss 乘区 / 淘汰终局 / clamp 0 / 基线不淘汰 / 确定性
+##   G19 对手成长（T13c-1）配置面 / 默认等价 / 星级·费用·属性乘数生效 / Boss 覆盖 / 确定性 / 敌方羁绊 / 事件契约
 ##
 ## 动态化纪律：生产类一律经 ResourceLoader.exists() + load() + Script.call() 取用，
 ## autoload 一律经 root.get_node_or_null() 取用——本文件不出现任何生产类名/自动加载标识符，
@@ -54,7 +55,7 @@ var _pass_count := 0
 var _group := "G0"
 var _group_checks: Dictionary = {}      # 断言组 → 本组实际执行的断言条数（防运行时错误静默中断）
 var _group_done: Dictionary = {}        # 断言组 → 是否执行到组尾（防运行时错误把整组静默中断）
-const ALL_GROUPS := ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9", "G11", "G12", "G13", "G14", "G15", "G16", "G17", "G18"]
+const ALL_GROUPS := ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9", "G11", "G12", "G13", "G14", "G15", "G16", "G17", "G18", "G19"]
 
 
 # ---------------------------------------------------------------- 断言工具
@@ -223,6 +224,8 @@ func _ready() -> void:
 	_group_done["G17"] = true
 	_g18_player_hp()
 	_group_done["G18"] = true
+	_g19_opponent_config()
+	_group_done["G19"] = true
 	_self_check()
 	print("--- 汇总 ---")
 	print("通过 %d / 失败 %d / 跳过 %d" % [_pass_count, _failures.size(), _skips.size()])
@@ -4153,4 +4156,360 @@ func _g18_player_hp() -> void:
 			unknown.append(str(t))
 	_check("G18-8 G12-2 仍绿：%d 类事件全部被回放器识别" % seen_types.size(), unknown.is_empty())
 	_check_eq("G18-8 未知事件 type 计数 = 0", unknown.size(), 0)
+	stage.queue_free()
+
+# ---------------------------------------------------------------- G19 对手成长配置面（T13c-1）
+#
+# G19-1 balance.opponent 段存在、字段齐全（进度档覆盖 R1–R10 / Boss 覆盖存在）
+# G19-2 默认配置等价性：与「改动前硬编码算法」的参考实现逐项相同 + rng 后续取值一致（调用次数与顺序一致）
+# G19-3 配置生效：星级权重 / 费用档权重 / 属性乘数改为非默认值后，敌方阵容随之变化
+# G19-4 Boss 覆盖生效：R10 的星级与属性乘数取自 Boss 配置（覆盖所在进度档）
+# G19-5 确定性：同 seed 两次生成结果一致
+# G19-6 敌方羁绊仍正常解析（synergies_b 非空且与阵容一致）
+# G19-7 G12-2 仍绿；未知事件 type 计数为 0
+
+const PATH_OPPONENT := "res://core/game_loop/opponent_builder.gd"
+const G19_SEED := 20261202
+
+## G19-2 黄金值：「改动前」实现抓取（seed 20261202，单 rng 连续跑 R1–R10）。
+## 每行 = [回合, id, 星级, 费用, hp, atk]（hp/atk 已含星级成长倍率）。
+const G19_GOLDEN := [
+	[1, "YZ-QL-CHG-001", 1, 1, 600.0, 48.0],
+	[1, "YZ-QL-CHG-001", 1, 1, 600.0, 48.0],
+	[1, "YZ-QL-ARC-001", 1, 1, 550.0, 50.0],
+	[2, "YZ-QL-ARC-001", 1, 1, 550.0, 50.0],
+	[2, "YZ-QH-ARC-002", 1, 1, 550.0, 48.0],
+	[2, "YZ-QL-CHG-001", 1, 1, 600.0, 48.0],
+	[3, "YZ-QH-ARC-002", 1, 1, 550.0, 48.0],
+	[3, "YZ-XW-GRD-001", 1, 2, 900.0, 55.0],
+	[3, "YZ-XW-GRD-001", 1, 2, 900.0, 55.0],
+	[3, "YZ-QL-CHG-001", 1, 1, 600.0, 48.0],
+	[4, "YZ-QH-ARC-002", 1, 1, 550.0, 48.0],
+	[4, "YZ-QL-CHG-001", 1, 1, 600.0, 48.0],
+	[4, "YZ-QL-ARC-001", 1, 1, 550.0, 50.0],
+	[4, "YZ-QL-CHG-001", 1, 1, 600.0, 48.0],
+	[5, "YZ-QL-SCT-001", 1, 2, 700.0, 62.0],
+	[5, "YZ-QH-MGE-001", 1, 2, 720.0, 60.0],
+	[5, "YZ-MT-HRD-001", 1, 2, 750.0, 55.0],
+	[5, "YZ-QL-ARC-001", 1, 1, 550.0, 50.0],
+	[6, "YZ-XW-MGE-001", 1, 3, 950.0, 80.0],
+	[6, "YZ-XW-GRD-001", 1, 2, 900.0, 55.0],
+	[6, "YZ-QL-SCT-001", 1, 2, 700.0, 62.0],
+	[6, "YZ-QH-ARC-002", 1, 1, 550.0, 48.0],
+	[6, "YZ-QH-MGE-001", 1, 2, 720.0, 60.0],
+	[7, "YZ-QH-MGE-001", 1, 2, 720.0, 60.0],
+	[7, "YZ-QL-SCT-001", 1, 2, 700.0, 62.0],
+	[7, "YZ-MT-GRD-001", 1, 3, 1200.0, 70.0],
+	[7, "YZ-XW-MGE-001", 1, 3, 950.0, 80.0],
+	[7, "YZ-XW-MGE-001", 1, 3, 950.0, 80.0],
+	[8, "YZ-BH-ASA-001", 1, 3, 950.0, 90.0],
+	[8, "YZ-QH-ARC-002", 1, 1, 550.0, 48.0],
+	[8, "YZ-QH-ARC-002", 1, 1, 550.0, 48.0],
+	[8, "YZ-BH-ASA-001", 1, 3, 950.0, 90.0],
+	[8, "YZ-QL-ARC-001", 1, 1, 550.0, 50.0],
+	[9, "YZ-XW-MGE-001", 1, 3, 950.0, 80.0],
+	[9, "YZ-MT-GRD-001", 1, 3, 1200.0, 70.0],
+	[9, "YZ-QL-SCT-001", 1, 2, 700.0, 62.0],
+	[9, "YZ-MT-GRD-001", 1, 3, 1200.0, 70.0],
+	[9, "YZ-QH-MGE-001", 1, 2, 720.0, 60.0],
+	[10, "YZ-MT-GRD-001", 2, 3, 2160.0, 105.0],
+	[10, "YZ-BH-ASA-001", 2, 3, 1710.0, 135.0],
+	[10, "YZ-BH-ASA-001", 2, 3, 1710.0, 135.0],
+	[10, "YZ-XW-MGE-001", 2, 3, 1710.0, 120.0],
+	[10, "YZ-QL-SCT-001", 2, 2, 1260.0, 93.0]
+]
+
+
+## G19 专用：固定种子的独立随机源（每次调用重置 → 两次生成可直接比对）。
+func _g19_rng() -> RandomNumberGenerator:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = G19_SEED
+	return rng
+
+
+## G19 专用：把一只敌方棋子归一为可比对的行（id / 星级 / 费用 / hp / atk）。
+func _g19_row(char_id: String, star: int, cost: int, hp: float, atk: float) -> Dictionary:
+	return {"id": char_id, "star": star, "cost": cost, "hp": hp, "atk": atk}
+
+
+## G19 专用：两行是否逐项相同（hp/atk 近似比较，其余精确比较）。
+func _g19_row_same(a: Dictionary, b: Dictionary) -> bool:
+	if str(a.get("id", "")) != str(b.get("id", "")):
+		return false
+	if int(a.get("star", -1)) != int(b.get("star", -2)):
+		return false
+	if int(a.get("cost", -1)) != int(b.get("cost", -2)):
+		return false
+	if not is_equal_approx(float(a.get("hp", -1.0)), float(b.get("hp", -2.0))):
+		return false
+	return is_equal_approx(float(a.get("atk", -1.0)), float(b.get("atk", -2.0)))
+
+
+## G19-2 参考实现：「改动前」的硬编码算法（1★；round >= boss_round 时 2★；费用档沿用玩家商店当回合概率；
+## 该费用档候选内均匀随机；候选空则退回全池）。用于证明默认配置下新实现与之逐位等价。
+func _g19_reference_build(round_num: int, unit_cap: int, rng: RandomNumberGenerator) -> Array:
+	var reg := _autoload("DataRegistry")
+	var pool: Array = reg.get("characters")
+	var balance: Dictionary = reg.get("balance")
+	var shop_script := _script(PATH_SHOP)
+	var unit_script := _script(PATH_UNIT)
+	var out: Array = []
+	if pool.is_empty():
+		return out
+	var boss_round := int(balance.get("match_structure", {}).get("boss_round", 10))
+	var star := 2 if round_num >= boss_round else 1
+	var odds: Array = shop_script.odds_for_round(round_num)
+	for i in unit_cap:
+		var cost := int(shop_script.pick_cost(odds, rng))
+		var candidates: Array = []
+		for char_data in pool:
+			if int(char_data.get("cost", 1)) == cost:
+				candidates.append(char_data)
+		if candidates.is_empty():
+			candidates = pool.duplicate()
+		var picked: Dictionary = candidates[rng.randi() % candidates.size()]
+		var u = unit_script.from_data(picked, star)
+		out.append(_g19_row(str(picked.get("id", "")), int(u.star), int(picked.get("cost", 1)),
+			float(u.get_stat("hp")), float(u.get_stat("atk"))))
+	return out
+
+
+## G19 专用：调用生产实现 OpponentBuilder.build，归一为可比对的行。
+func _g19_build(round_num: int, unit_cap: int, rng: RandomNumberGenerator) -> Array:
+	var builder := _script(PATH_OPPONENT)
+	var units: Array = builder.build(round_num, unit_cap, rng)
+	var out: Array = []
+	for u in units:
+		out.append(_g19_row(str(u.get_id()), int(u.star), int(u.get_cost()),
+			float(u.get_stat("hp")), float(u.get_stat("atk"))))
+	return out
+
+
+## G19 总入口（对手成长配置面：配置存在 / 默认等价 / 配置生效 / Boss 覆盖 / 确定性 / 羁绊 / 事件契约）。
+func _g19_opponent_config() -> void:
+	_group = "G19"
+	if not _require([PATH_OPPONENT, PATH_SHOP, PATH_UNIT, PATH_CONTROLLER, PATH_SYNERGY], ["DataRegistry"]):
+		return
+	var reg := _autoload("DataRegistry")
+	var balance: Dictionary = reg.get("balance")
+	var opp: Dictionary = balance.get("opponent", {})
+
+	# --- G19-1 balance.opponent 段存在且字段齐全 ---
+	_check("G19-1 balance.opponent 段存在", balance.has("opponent"))
+	_check("G19-1 opponent.stages_by_progress 段存在", opp.has("stages_by_progress"))
+	_check("G19-1 opponent.boss 覆盖段存在", opp.has("boss"))
+	var stages: Array = opp.get("stages_by_progress", [])
+	_check_eq("G19-1 进度档数量 = 5（P1–P5）", stages.size(), 5)
+	var covered: Array = []
+	var stage_fields_ok := true
+	for st in stages:
+		var sd: Dictionary = st
+		var rounds: Array = sd.get("rounds", [])
+		# JSON 数字在 Godot 4 里一律解析为 float → 统一转 int 再比对
+		for rv in rounds:
+			covered.append(int(rv))
+		for key in ["stage", "rounds", "star_weights", "cost_odds", "hp_mult", "atk_mult"]:
+			if not sd.has(key):
+				stage_fields_ok = false
+		var sw: Dictionary = sd.get("star_weights", {})
+		for sk in ["1", "2", "3"]:
+			if not sw.has(sk):
+				stage_fields_ok = false
+	_check("G19-1 进度档字段齐全（stage/rounds/star_weights/cost_odds/hp_mult/atk_mult + 1/2/3★ 权重）", stage_fields_ok)
+	var cover_ok := true
+	for r in range(1, 11):
+		if not covered.has(r):
+			cover_ok = false
+	_check("G19-1 进度档覆盖 R1–R10", cover_ok)
+	var boss: Dictionary = opp.get("boss", {})
+	var boss_ok := true
+	for key in ["round", "star_weights", "cost_odds", "hp_mult", "atk_mult"]:
+		if not boss.has(key):
+			boss_ok = false
+	_check("G19-1 Boss 覆盖字段齐全（round/star_weights/cost_odds/hp_mult/atk_mult）", boss_ok)
+	_check_eq("G19-1 Boss 回合 = 10", int(boss.get("round", -1)), 10)
+
+	# --- G19-2 默认配置等价性（参考实现 = 改动前的硬编码算法） ---
+	var caps: Array = balance.get("match_structure", {}).get("unit_cap_by_round", [])
+	var rng_ref := RandomNumberGenerator.new()
+	var rng_new := RandomNumberGenerator.new()
+	rng_ref.seed = G19_SEED
+	rng_new.seed = G19_SEED
+	var ref_same := true
+	var golden_same := true
+	var diffs: Array[String] = []
+	var golden_idx := 0
+	for r in range(1, 11):
+		var cap := int(caps[r - 1])
+		var ref_rows := _g19_reference_build(r, cap, rng_ref)
+		var new_rows := _g19_build(r, cap, rng_new)
+		if ref_rows.size() != new_rows.size():
+			ref_same = false
+			diffs.append("R%d 数量 %d vs %d" % [r, ref_rows.size(), new_rows.size()])
+			continue
+		for i in new_rows.size():
+			var a: Dictionary = ref_rows[i]
+			var b: Dictionary = new_rows[i]
+			if not _g19_row_same(a, b):
+				ref_same = false
+				diffs.append("R%d#%d 参考 %s vs 新 %s" % [r, i, str(a), str(b)])
+			if golden_idx < G19_GOLDEN.size():
+				var g: Array = G19_GOLDEN[golden_idx]
+				var gold_ok := str(b.get("id", "")) == str(g[1])
+				gold_ok = gold_ok and int(b.get("star", -1)) == int(g[2])
+				gold_ok = gold_ok and int(b.get("cost", -1)) == int(g[3])
+				gold_ok = gold_ok and is_equal_approx(float(b.get("hp", -1.0)), float(g[4]))
+				gold_ok = gold_ok and is_equal_approx(float(b.get("atk", -1.0)), float(g[5]))
+				if not gold_ok:
+					golden_same = false
+					diffs.append("R%d#%d 黄金 %s vs 新 %s" % [r, i, str(g), str(b)])
+			golden_idx += 1
+	_check("G19-2 默认配置：与改动前参考实现逐项相同（id/星级/费用/hp/atk，R1–R10）", ref_same)
+	_check("G19-2 默认配置：与改动前黄金值逐项相同（R1–R10 共 %d 只）" % golden_idx, golden_same)
+	if not diffs.is_empty():
+		print("    差异: " + "；".join(diffs.slice(0, 5)))
+	# rng 消耗序列：两个 rng 各抽 4 个后续值（同一顺序）→ 相同即证明消耗次数与顺序一致
+	var ref_next: Array = [rng_ref.randf(), rng_ref.randi(), rng_ref.randf(), rng_ref.randi()]
+	var new_next: Array = [rng_new.randf(), rng_new.randi(), rng_new.randf(), rng_new.randi()]
+	var rng_same := true
+	for i in ref_next.size():
+		if ref_next[i] != new_next[i]:
+			rng_same = false
+	_check("G19-2 默认配置：rng 调用次数与顺序与改动前一致（后续取值逐个相同）", rng_same)
+
+	# --- G19-3 配置生效（改配置 → 敌方阵容随之变化） ---
+	var p1: Dictionary = stages[0]
+	var saved_star: Dictionary = p1.get("star_weights", {})
+	var saved_cost: Variant = p1.get("cost_odds", null)
+	var saved_hp: float = float(p1.get("hp_mult", 1.0))
+	var saved_atk: float = float(p1.get("atk_mult", 1.0))
+	# 3-1 星级权重：P1 配成「全 2★」
+	p1["star_weights"] = {"1": 0, "2": 100, "3": 0}
+	var star_rows := _g19_build(1, int(caps[0]), _g19_rng())
+	var star_ok := star_rows.size() > 0
+	for row in star_rows:
+		if int((row as Dictionary).get("star", 0)) != 2:
+			star_ok = false
+	_check("G19-3 星级权重生效：P1 配成全 2★ → 敌方 %d 只全 2★" % star_rows.size(), star_ok)
+	# 3-2 费用档权重：P1 配成「全 3 费」
+	p1["star_weights"] = saved_star
+	p1["cost_odds"] = [0, 0, 100]
+	var cost_rows := _g19_build(1, int(caps[0]), _g19_rng())
+	var cost_ok := cost_rows.size() > 0
+	for row in cost_rows:
+		if int((row as Dictionary).get("cost", 0)) != 3:
+			cost_ok = false
+	_check("G19-3 费用档权重生效：P1 配成全 3 费 → 敌方 %d 只全 3 费" % cost_rows.size(), cost_ok)
+	# 3-3 属性乘数：P1 hp_mult = 2.0 / atk_mult = 1.5
+	p1["cost_odds"] = saved_cost
+	var base_rows := _g19_build(1, int(caps[0]), _g19_rng())
+	p1["hp_mult"] = 2.0
+	p1["atk_mult"] = 1.5
+	var mult_rows := _g19_build(1, int(caps[0]), _g19_rng())
+	var mult_ok := mult_rows.size() == base_rows.size() and mult_rows.size() > 0
+	for i in mult_rows.size():
+		var b0: Dictionary = base_rows[i]
+		var b1: Dictionary = mult_rows[i]
+		if str(b0.get("id", "")) != str(b1.get("id", "")):
+			mult_ok = false
+			continue
+		if not is_equal_approx(float(b1.get("hp", 0.0)), float(b0.get("hp", 0.0)) * 2.0):
+			mult_ok = false
+		if not is_equal_approx(float(b1.get("atk", 0.0)), float(b0.get("atk", 0.0)) * 1.5):
+			mult_ok = false
+	_check("G19-3 属性乘数生效：P1 hp_mult = 2.0 / atk_mult = 1.5 → 敌方血量 ×2、攻击 ×1.5", mult_ok)
+	p1["hp_mult"] = saved_hp
+	p1["atk_mult"] = saved_atk
+
+	# --- G19-4 Boss 覆盖生效 ---
+	var p5: Dictionary = stages[4]
+	var saved_boss_star: Dictionary = boss.get("star_weights", {})
+	var saved_boss_hp: float = float(boss.get("hp_mult", 1.0))
+	var saved_p5_star: Dictionary = p5.get("star_weights", {})
+	var saved_p5_hp: float = float(p5.get("hp_mult", 1.0))
+	# P5 档配成全 1★、Boss 配成全 3★ → R9 取 P5 档（全 1★）、R10 取 Boss 配置（全 3★）
+	p5["star_weights"] = {"1": 100, "2": 0, "3": 0}
+	boss["star_weights"] = {"1": 0, "2": 0, "3": 100}
+	var r9_rows := _g19_build(9, int(caps[8]), _g19_rng())
+	var r10_rows := _g19_build(10, int(caps[9]), _g19_rng())
+	var r9_ok := r9_rows.size() > 0
+	for row in r9_rows:
+		if int((row as Dictionary).get("star", 0)) != 1:
+			r9_ok = false
+	var r10_ok := r10_rows.size() > 0
+	for row in r10_rows:
+		if int((row as Dictionary).get("star", 0)) != 3:
+			r10_ok = false
+	_check("G19-4 Boss 覆盖：R9 取 P5 档 → 全 1★", r9_ok)
+	_check("G19-4 Boss 覆盖：R10 取 Boss 配置 → 全 3★", r10_ok)
+	# Boss 属性乘数覆盖：P5 档 1.0、Boss 1.0 → 2.0 → R10 血量 ×2
+	p5["hp_mult"] = 1.0
+	boss["hp_mult"] = 1.0
+	var base10 := _g19_build(10, int(caps[9]), _g19_rng())
+	boss["hp_mult"] = 2.0
+	var mult10 := _g19_build(10, int(caps[9]), _g19_rng())
+	var boss_mult_ok := mult10.size() == base10.size() and mult10.size() > 0
+	for i in mult10.size():
+		var c0: Dictionary = base10[i]
+		var c1: Dictionary = mult10[i]
+		if str(c0.get("id", "")) != str(c1.get("id", "")):
+			boss_mult_ok = false
+			continue
+		if not is_equal_approx(float(c1.get("hp", 0.0)), float(c0.get("hp", 0.0)) * 2.0):
+			boss_mult_ok = false
+	_check("G19-4 Boss 属性乘数覆盖生效：R10 血量 ×2（覆盖 P5 档的 1.0）", boss_mult_ok)
+	# 复原配置（G19 结束后 balance.opponent 必须回到默认）
+	boss["star_weights"] = saved_boss_star
+	boss["hp_mult"] = saved_boss_hp
+	p5["star_weights"] = saved_p5_star
+	p5["hp_mult"] = saved_p5_hp
+
+	# --- G19-5 确定性：同 seed 两次生成结果一致 ---
+	var det_a := _g19_build(7, int(caps[6]), _g19_rng())
+	var det_b := _g19_build(7, int(caps[6]), _g19_rng())
+	var det_ok := det_a.size() == det_b.size()
+	if det_ok:
+		for i in det_a.size():
+			if not _g19_row_same(det_a[i], det_b[i]):
+				det_ok = false
+				break
+	_check("G19-5 同 seed 两次生成结果一致（R7，%d 只）" % det_a.size(), det_ok)
+
+	# --- G19-6 敌方羁绊仍正常解析 ---
+	# P1 配成全 1 费 → 敌方必为 1 费三只（射手 / 冲锋 / 青龙 至少一档达 2 只 → 羁绊必非空）
+	p1["cost_odds"] = [100, 0, 0]
+	var ctrl_script := _script(PATH_CONTROLLER)
+	var mc = ctrl_script.new()
+	mc.start_match(G19_SEED)
+	var enemy_units: Array = mc.enemy_board.all_units()
+	var enemy_syn: Array = mc.enemy_synergies
+	_check("G19-6 敌方羁绊非空（%d 条 / 敌方 %d 只）" % [enemy_syn.size(), enemy_units.size()], not enemy_syn.is_empty())
+	var resolver := _script(PATH_SYNERGY)
+	var syn_table: Dictionary = reg.get("synergies")
+	var expect_syn: Array = resolver.call("resolve_snapshot", enemy_units, syn_table, balance).get("active", [])
+	_check("G19-6 敌方羁绊与阵容一致（synergies_b == 独立解析结果）", str(expect_syn) == str(enemy_syn))
+	p1["cost_odds"] = saved_cost
+
+	# --- G19-7 G12-2 仍绿：未知事件 type 计数为 0 ---
+	if not _require([PATH_STAGE], []):
+		return
+	var stage_scene := load(PATH_STAGE) as PackedScene
+	if stage_scene == null:
+		return
+	var stage = stage_scene.instantiate()
+	add_child(stage)
+	var battles := _g12_collect_battles(MATCH_SEED)
+	var seen_types: Dictionary = {}
+	for b in battles:
+		var bd: Dictionary = b
+		var res: Dictionary = bd.get("result", {})
+		for e in res.get("log", []):
+			var ed: Dictionary = e
+			seen_types[str(ed.get("type", ""))] = true
+	var unknown: Array[String] = []
+	for t in seen_types.keys():
+		if not bool(stage.call("handles_event_type", str(t))):
+			unknown.append(str(t))
+	_check("G19-7 G12-2 仍绿：%d 类事件全部被回放器识别" % seen_types.size(), unknown.is_empty())
+	_check_eq("G19-7 未知事件 type 计数 = 0", unknown.size(), 0)
 	stage.queue_free()
