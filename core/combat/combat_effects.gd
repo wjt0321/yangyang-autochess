@@ -45,6 +45,7 @@ const TARGET_CAMP := "camp"
 const TARGET_PROFESSION := "profession"
 
 const BALANCE_PATH := "res://core/data/balance.json"
+const EventLog = preload("res://core/combat/combat_event_log.gd")
 
 ## 已实装的 mechanic/event 效果名（未知效果名才提示，避免刷屏）。
 const KNOWN_MECHANIC_EFFECTS := [
@@ -57,8 +58,10 @@ static var _warned: Dictionary = {}
 
 
 ## aura 效果列表：沿用 T1b 口径 = 只取已达档位（active_effects）。
-## 返回条目：{syn_id, tag, kind, type, target, stat, value, tier}。
-static func resolve_auras(synergies: Array) -> Array:
+## 返回条目：{syn_id, tag, kind, type, target, stat, value, tier, side}。
+## T13a A1-4：side 标记这一组羁绊属于哪一方（我方 0 / 敌方 1）——敌方也吃羁绊，
+## 但绝不能把我方的羁绊效果套到敌方身上。
+static func resolve_auras(synergies: Array, side: int = 0) -> Array:
 	var out: Array = []
 	for syn: Dictionary in synergies:
 		for effect: Dictionary in syn.get("active_effects", []):
@@ -73,13 +76,15 @@ static func resolve_auras(synergies: Array) -> Array:
 				"stat": str(effect.get("stat", "")),
 				"value": float(effect.get("value", 0.0)),
 				"tier": int(effect.get("tier", 0)),
+				"side": side,
 			})
 	return out
 
 
 ## mechanic/event 效果列表：累加口径 = 已达档位及以下全部生效；同名同触发取最高档。
-## 返回条目：{syn_id, tag, kind, type, target, effect, trigger, value, tier}。
-static func resolve_effects(synergies: Array) -> Array:
+## 返回条目：{syn_id, tag, kind, type, target, effect, trigger, value, tier, side}。
+## T13a A1-4：side 标记这一组羁绊属于哪一方（我方 0 / 敌方 1）。
+static func resolve_effects(synergies: Array, side: int = 0) -> Array:
 	var out: Array = []
 	for syn: Dictionary in synergies:
 		var reached := int(syn.get("tier", 0))
@@ -102,9 +107,9 @@ static func resolve_effects(synergies: Array) -> Array:
 			if best.has(key):
 				var prev: Dictionary = best[key]
 				if tier > int(prev.get("tier", 0)):
-					best[key] = _effect_entry(syn, effect)
+					best[key] = _effect_entry(syn, effect, side)
 			else:
-				best[key] = _effect_entry(syn, effect)
+				best[key] = _effect_entry(syn, effect, side)
 				order.append(key)
 		for key in order:
 			out.append(best[key])
@@ -113,18 +118,30 @@ static func resolve_effects(synergies: Array) -> Array:
 
 ## aura 光环一次性施加（就地修改单位 stats 与 aura 状态字段）。
 ## 单位需为 combat_simulator 的归一化形态：含 side / element / tags / stats。
-static func apply_auras(units: Array, effects: Array, camp_elements: Dictionary) -> void:
+## 只作用于 side 指定的单位（T13a A1-4：双方各自吃自己的羁绊）。
+## 返回逐条 aura_applied 记录（回放器按记录更新血量上限——aura 会改写 max_hp）。
+static func apply_auras(units: Array, effects: Array, camp_elements: Dictionary, side: int = 0) -> Array:
+	var records: Array = []
 	for effect: Dictionary in effects:
 		var stat := str(effect.get("stat", ""))
 		var value := float(effect.get("value", 0.0))
 		var target := str(effect.get("target", TARGET_TEAM))
 		var tag := str(effect.get("tag", ""))
 		for unit: Dictionary in units:
-			if int(unit.get("side", 0)) != 0:
+			if int(unit.get("side", 0)) != side:
 				continue
 			if not matches_scope(unit, tag, target, camp_elements):
 				continue
 			_apply_stat(unit, stat, value)
+			records.append({
+				"actor": str(unit.get("id", "")),
+				"actor_side": int(unit.get("side", 0)),
+				"actor_cell": EventLog.cell_array(unit.get("cell", Vector2i.ZERO)),
+				"stat": stat,
+				"value": value,
+				"max_hp_after": EventLog.round4(float(unit.get("max_hp", 0.0))),
+			})
+	return records
 
 
 ## 作用范围判定：team=全部 side 0；camp=阵营五行元素匹配；profession=标签匹配。
@@ -144,13 +161,14 @@ static func matches_scope(unit: Dictionary, tag: String, target: String, camp_el
 			return false
 
 
-## 取出 side 0 中落在该效果作用范围内的单位（顺序 = 传入数组序）。
-static func scope_units(units: Array, effect: Dictionary, camp_elements: Dictionary) -> Array:
+## 取出落在该效果作用范围内的单位（顺序 = 传入数组序）。
+## T13a A1-4：side_filter = -1 表示不限阵营；否则只取该阵营单位。
+static func scope_units(units: Array, effect: Dictionary, camp_elements: Dictionary, side_filter: int = -1) -> Array:
 	var out: Array = []
 	var tag := str(effect.get("tag", ""))
 	var target := str(effect.get("target", TARGET_TEAM))
 	for unit: Dictionary in units:
-		if int(unit.get("side", 0)) != 0:
+		if side_filter >= 0 and int(unit.get("side", 0)) != side_filter:
 			continue
 		if not matches_scope(unit, tag, target, camp_elements):
 			continue
@@ -197,7 +215,7 @@ static func overcoming_bonus(attacker: Dictionary, target: Dictionary, element_m
 	return float(by_target.get(str(target.get("element", "")), 0.0))
 
 
-static func _effect_entry(syn: Dictionary, effect: Dictionary) -> Dictionary:
+static func _effect_entry(syn: Dictionary, effect: Dictionary, side: int = 0) -> Dictionary:
 	return {
 		"syn_id": str(syn.get("id", "")),
 		"tag": str(syn.get("tag", "")),
@@ -208,6 +226,7 @@ static func _effect_entry(syn: Dictionary, effect: Dictionary) -> Dictionary:
 		"trigger": str(effect.get("trigger", "")),
 		"value": float(effect.get("value", 0.0)),
 		"tier": int(effect.get("tier", 0)),
+		"side": side,
 	}
 
 

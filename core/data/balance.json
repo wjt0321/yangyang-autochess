@@ -77,6 +77,10 @@
     },
     "charge": {
       "max_cells": 3
+    },
+    "move": {
+      "interval_sec": 0.5,
+      "cells_per_step": 1
     }
   },
   "mana_optional": {
