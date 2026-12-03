@@ -21,6 +21,7 @@ extends Node
 ##   G15 角色被动（T13d A2）逐被动生效 / 减伤乘区 / 受疗乘区 / 移速 / 灼烧 group / 击杀叠加 / 事件契约 / 确定性 / 对账
 ##   G16 零收益被动修正（T13d A2b）移速累积余数（逐 tick 回归 + 少用 tick）/ 被动传播半径 / 事件契约 / 确定性 / 对账
 ##   G17 回放器演出（T13d A3）10 种 status 落点分派 / 驱散分支 / 护盾条 / shot-pierce-aoe-blink / 事件契约 / 确定性
+##   G18 玩家血量（T13b）配置面 / 初始血量 / 赢回合扣 0 / 扣血公式逐项 / Boss 乘区 / 淘汰终局 / clamp 0 / 基线不淘汰 / 确定性
 ##
 ## 动态化纪律：生产类一律经 ResourceLoader.exists() + load() + Script.call() 取用，
 ## autoload 一律经 root.get_node_or_null() 取用——本文件不出现任何生产类名/自动加载标识符，
@@ -53,7 +54,7 @@ var _pass_count := 0
 var _group := "G0"
 var _group_checks: Dictionary = {}      # 断言组 → 本组实际执行的断言条数（防运行时错误静默中断）
 var _group_done: Dictionary = {}        # 断言组 → 是否执行到组尾（防运行时错误把整组静默中断）
-const ALL_GROUPS := ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9", "G11", "G12", "G13", "G14", "G15", "G16", "G17"]
+const ALL_GROUPS := ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9", "G11", "G12", "G13", "G14", "G15", "G16", "G17", "G18"]
 
 
 # ---------------------------------------------------------------- 断言工具
@@ -220,6 +221,8 @@ func _ready() -> void:
 	_group_done["G16"] = true
 	_g17_stage_performance()
 	_group_done["G17"] = true
+	_g18_player_hp()
+	_group_done["G18"] = true
 	_self_check()
 	print("--- 汇总 ---")
 	print("通过 %d / 失败 %d / 跳过 %d" % [_pass_count, _failures.size(), _skips.size()])
@@ -3881,3 +3884,273 @@ func _g17_determinism(stage: Object) -> void:
 	_check("G17-6 skip() 后终态与完整回放终态一致", skipped_states == first_states)
 	_check_num("G17-6 skip() 后护盾与完整回放一致",
 		_g17_shield_of(skipped_markers, "A1"), _g17_shield_of(first_markers, "A1"))
+# ---------------------------------------------------------------- G18 玩家血量与淘汰（T13b）
+#
+# G18-1 balance.player_hp 段存在且 6 个字段齐全
+# G18-2 初始血量 = 100；赢回合扣 0；输回合扣血公式逐项验证（基础项 / 每个敌方存活棋子 / 星级项 / min_loss 兜底）
+# G18-3 Boss 回合 boss_multiplier 生效
+# G18-4 血量扣到 0 → eliminated + FINISHED + match_finished 载荷（eliminated / player_hp / rounds_played < 10）+ 不再发 round_started
+# G18-5 血量下限 clamp 0（不出现负数）
+# G18-6 默认数值下 5 个基线 seed 全部跑满 10 回合且未被淘汰
+# G18-7 确定性：同 seed 两次对局的 player_hp 序列一致
+# G18-8 G12-2 仍绿（未知事件 type 计数为 0）
+
+
+## G18 专用 stub 模拟器：按模板逐回合返回战斗结果（T1 同签名 simulate(snapshot, seed)）。
+## 模板键：winner（0 我方胜 / 1 敌方胜）、alive_b（存活敌方数，-1 = 全存活）、hp_a / hp_b（双方余血）。
+## 终态表按 snapshot.units_a / units_b 顺序生成——side==1 行的存活标记就是扣血口径的输入。
+class G18StubSimulator extends RefCounted:
+	var templates: Array = []
+	var calls := 0
+
+	func simulate(snapshot: Dictionary, _seed: int) -> Dictionary:
+		var tpl: Dictionary = templates[calls] if calls < templates.size() else templates[templates.size() - 1]
+		calls += 1
+		var units: Array = []
+		var index_a := 0
+		for u in snapshot.get("units_a", []):
+			var ud: Dictionary = u
+			units.append(_unit_state(ud, 0, index_a, true))
+			index_a += 1
+		var alive_b := int(tpl.get("alive_b", -1))
+		if alive_b < 0:
+			alive_b = snapshot.get("units_b", []).size()
+		var index_b := 0
+		for u in snapshot.get("units_b", []):
+			var ud: Dictionary = u
+			units.append(_unit_state(ud, 1, index_b, index_b < alive_b))
+			index_b += 1
+		return {
+			"winner": int(tpl.get("winner", 1)),
+			"hp_remaining": [float(tpl.get("hp_a", 100.0)), float(tpl.get("hp_b", 100.0))],
+			"log": [],
+			"replay_hash": "g18-stub-%d" % calls,
+			"units": units,
+		}
+
+	func _unit_state(u: Dictionary, side: int, index: int, alive: bool) -> Dictionary:
+		return {
+			"id": str(u.get("id", "")),
+			"side": side,
+			"index": index,
+			"cell": u.get("cell", [0, 0]),
+			"hp": 100.0 if alive else 0.0,
+			"max_hp": 100.0,
+			"is_alive": alive,
+		}
+
+
+## G18 专用：开局一个 MatchController（可注入 stub 模拟器）——只跑到准备阶段。
+func _g18_controller(stub: Object = null) -> Variant:
+	var ctrl_script := _script(PATH_CONTROLLER)
+	if ctrl_script == null:
+		return null
+	var mc = ctrl_script.new()
+	if stub != null:
+		mc.simulator = stub
+	mc.start_match(MATCH_SEED)
+	return mc
+
+
+## G18 专用：第 1 回合单场景——敌方星级统一设为 enemy_star，stub 决定胜负与存活敌方数。
+## 返回 {loss, hp, eliminated, mc}。
+func _g18_one_round(tpl: Dictionary, enemy_star: int) -> Dictionary:
+	var stub := G18StubSimulator.new()
+	stub.templates = [tpl]
+	var mc = _g18_controller(stub)
+	if mc == null:
+		return {}
+	for u in mc.enemy_board.all_units():
+		u.star = enemy_star
+	mc.enter_prep()
+	mc.start_battle()
+	return {
+		"loss": int(mc.last_hp_loss),
+		"hp": int(mc.player_hp),
+		"eliminated": bool(mc.eliminated),
+		"mc": mc,
+	}
+
+
+## G18 专用整局驱动（动作序列与 _run_match 一致：买首个买得起的卡 → row-major 上架 → 开战 → 下一回合）。
+## stub 为 null 时用真实模拟器；返回逐回合血量 / 扣血序列与终局状态。
+func _g18_drive(seed_value: int, stub: Object = null) -> Dictionary:
+	var ctrl_script := _script(PATH_CONTROLLER)
+	if ctrl_script == null:
+		return {}
+	var mc = ctrl_script.new()
+	if stub != null:
+		mc.simulator = stub
+	var holder := {"round_started": 0, "finished": {}}
+	mc.round_started.connect(func(_r: int) -> void: holder["round_started"] = int(holder["round_started"]) + 1)
+	mc.match_finished.connect(func(s: Dictionary) -> void: holder["finished"] = s)
+	mc.start_match(seed_value)
+	var hp_seq: Array = []
+	var losses: Array = []
+	var rounds_played := 0
+	for r in range(1, mc.total_rounds() + 1):
+		var bought := true
+		while bought:
+			bought = false
+			for i in mc.shop_offers.size():
+				if mc.gold >= int(mc.shop_offers[i].get("cost", 1)):
+					if mc.buy_offer(i):
+						bought = true
+					break
+		while mc.bench.units.size() > 0:
+			var placed := false
+			for y in range(mc.board.rows):
+				for x in range(mc.board.cols):
+					if mc.board.can_place(Vector2i(x, y)):
+						placed = mc.place_from_bench(0, Vector2i(x, y))
+						break
+				if placed:
+					break
+			if not placed:
+				break
+		mc.enter_prep()
+		mc.start_battle()
+		rounds_played = r
+		hp_seq.append(int(mc.player_hp))
+		losses.append(int(mc.last_hp_loss))
+		mc.next_round()
+		if bool(mc.eliminated):
+			break
+	return {
+		"hp_seq": hp_seq, "losses": losses, "hp": int(mc.player_hp),
+		"eliminated": bool(mc.eliminated), "rounds_played": rounds_played,
+		"round_started": int(holder["round_started"]), "finished": holder["finished"],
+		"fsm": int(mc.fsm.current),
+	}
+
+
+## G18 总入口（玩家血量与淘汰；R1 初始血量 / R2 扣血口径 / R4 复用 FINISHED / R5 载荷只增不改）。
+func _g18_player_hp() -> void:
+	_group = "G18"
+	if not _require([PATH_CONTROLLER], ["DataRegistry"]):
+		return
+	var reg := _autoload("DataRegistry")
+	var balance: Dictionary = reg.get("balance")
+
+	# --- G18-1 balance.player_hp 段存在且 6 个字段齐全 ---
+	var hp_cfg: Dictionary = balance.get("player_hp", {})
+	_check("G18-1 balance.player_hp 段存在", balance.has("player_hp"))
+	for key in ["initial", "loss_base_per_round", "loss_per_enemy_alive", "loss_per_enemy_star", "boss_multiplier", "min_loss"]:
+		_check("G18-1 player_hp.%s 字段存在" % key, hp_cfg.has(key))
+
+	# --- G18-2 初始血量 / 赢回合扣 0 / 输回合扣血公式逐项 ---
+	var mc0 = _g18_controller(null)
+	if mc0 == null:
+		return
+	_check_eq("G18-2 初始血量 = 100", int(mc0.player_hp), 100)
+	_check("G18-2 开局未淘汰", not bool(mc0.eliminated))
+
+	var win_case := _g18_one_round({"winner": 0, "alive_b": -1}, 1)
+	_check_eq("G18-2 赢回合扣血 = 0", int(win_case.get("loss", -1)), 0)
+	_check_eq("G18-2 赢回合血量不变（100）", int(win_case.get("hp", -1)), 100)
+	# 基础项 + 每个敌方存活棋子（1★）：1×1 + 3×(2+1) = 10
+	var all_case := _g18_one_round({"winner": 1, "alive_b": -1}, 1)
+	_check_eq("G18-2 输回合扣血 = 基础项 1 + 3 个存活敌方×3", int(all_case.get("loss", -1)), 10)
+	# 每个敌方存活棋子逐项：存活 2 只（1★）→ 1 + 2×3 = 7
+	var two_case := _g18_one_round({"winner": 1, "alive_b": 2}, 1)
+	_check_eq("G18-2 存活 2 个敌方（1★）扣血 = 1 + 2×3", int(two_case.get("loss", -1)), 7)
+	# 星级项：存活 1 只 3★ → 1 + (2 + 1×3) = 6
+	var star_case := _g18_one_round({"winner": 1, "alive_b": 1}, 3)
+	_check_eq("G18-2 星级项：1 个存活敌方 3★ → 1 + (2+3)", int(star_case.get("loss", -1)), 6)
+	# min_loss 兜底：临时把 min_loss 抬到 7（公式值仅 1）→ 应扣 7
+	var hp_section: Dictionary = balance.get("player_hp", {})
+	var saved_min_loss: Variant = hp_section.get("min_loss", 1)
+	hp_section["min_loss"] = 7
+	var floor_case := _g18_one_round({"winner": 1, "alive_b": 0}, 1)
+	hp_section["min_loss"] = saved_min_loss
+	_check_eq("G18-2 min_loss 兜底生效（公式值 1 < min_loss 7）", int(floor_case.get("loss", -1)), 7)
+	_check_eq("G18-2 min_loss 兜底后配置复原", int(hp_section.get("min_loss", -1)), int(saved_min_loss))
+
+	# --- G18-3 Boss 回合 boss_multiplier 生效 ---
+	var boss_tpl: Array = []
+	for i in 9:
+		boss_tpl.append({"winner": 0, "alive_b": -1})
+	boss_tpl.append({"winner": 1, "alive_b": -1})
+	var boss_stub := G18StubSimulator.new()
+	boss_stub.templates = boss_tpl
+	var boss_run := _g18_drive(MATCH_SEED, boss_stub)
+	var boss_losses: Array = boss_run.get("losses", [])
+	var pre_boss_zero := boss_losses.size() == 10
+	if pre_boss_zero:
+		for i in 9:
+			if int(boss_losses[i]) != 0:
+				pre_boss_zero = false
+	_check("G18-3 前 9 回合全胜 → 扣血 0", pre_boss_zero)
+	_check_eq("G18-3 Boss 回合扣血 = (10 + 5×4) × 1.5 = 45", int(boss_losses[9]) if boss_losses.size() > 9 else -1, 45)
+	_check_eq("G18-3 Boss 回合后血量 = 55", int(boss_run.get("hp", -1)), 55)
+
+	# --- G18-4 血量归零 → 淘汰 ---
+	var lose_tpl: Array = []
+	for i in 10:
+		lose_tpl.append({"winner": 1, "alive_b": -1})
+	var lose_stub := G18StubSimulator.new()
+	lose_stub.templates = lose_tpl
+	var lose_run := _g18_drive(MATCH_SEED, lose_stub)
+	_check("G18-4 血量归零 → eliminated = true", bool(lose_run.get("eliminated", false)))
+	_check_eq("G18-4 淘汰发生在第 7 回合", int(lose_run.get("rounds_played", 0)), 7)
+	_check_eq("G18-4 淘汰后状态机 = FINISHED", int(lose_run.get("fsm", -1)), int(_fsm_states().get("FINISHED", 4)))
+	var fin: Dictionary = lose_run.get("finished", {})
+	_check("G18-4 match_finished 载荷带 eliminated", fin.has("eliminated"))
+	_check("G18-4 match_finished 载荷带 player_hp", fin.has("player_hp"))
+	_check("G18-4 match_finished 载荷带 rounds_played", fin.has("rounds_played"))
+	_check("G18-4 match_finished.eliminated = true", bool(fin.get("eliminated", false)))
+	_check_eq("G18-4 match_finished.player_hp = 0", int(fin.get("player_hp", -1)), 0)
+	_check("G18-4 match_finished.rounds_played < 10（%d）" % int(fin.get("rounds_played", 10)), int(fin.get("rounds_played", 10)) < 10)
+	_check_eq("G18-4 淘汰后不再发 round_started", int(lose_run.get("round_started", 0)), 7)
+
+	# --- G18-5 血量下限 clamp 0（不出现负数） ---
+	_check_eq("G18-5 血量下限 clamp 0（剩 10 血遇 22 扣血 → 0 而非 -12）", int(lose_run.get("hp", -1)), 0)
+	var min_hp := 9999
+	for h in lose_run.get("hp_seq", []):
+		min_hp = mini(min_hp, int(h))
+	_check("G18-5 逐回合血量恒 ≥ 0（最小 %d）" % min_hp, min_hp >= 0)
+
+	# --- G18-6 默认数值下 5 个基线 seed 全部跑满 10 回合且未被淘汰 ---
+	for seed_value in BASELINE_SEEDS:
+		var run := _g18_drive(int(seed_value), null)
+		_check_eq("G18-6 seed %d 跑满 10 回合" % int(seed_value), int(run.get("rounds_played", 0)), 10)
+		_check("G18-6 seed %d 未被淘汰" % int(seed_value), not bool(run.get("eliminated", true)))
+		_check("G18-6 seed %d 剩余血量 > 0（%d）" % [int(seed_value), int(run.get("hp", -1))], int(run.get("hp", -1)) > 0)
+		print("[INFO] G18 seed %d 剩余血量 %d ｜ 逐回合扣血 %s" % [int(seed_value), int(run.get("hp", -1)), str(run.get("losses", []))])
+
+	# --- G18-7 确定性：同 seed 两次对局的 player_hp 序列一致 ---
+	var det_a := _g18_drive(int(BASELINE_SEEDS[0]), null)
+	var det_b := _g18_drive(int(BASELINE_SEEDS[0]), null)
+	var seq_a: Array = det_a.get("hp_seq", [])
+	var seq_b: Array = det_b.get("hp_seq", [])
+	var seq_same := seq_a.size() == seq_b.size()
+	if seq_same:
+		for i in seq_a.size():
+			if int(seq_a[i]) != int(seq_b[i]):
+				seq_same = false
+			break
+	_check("G18-7 同 seed 两次对局 player_hp 序列一致（%d 回合）" % seq_a.size(), seq_same)
+
+	# --- G18-8 G12-2 仍绿：未知事件 type 计数为 0 ---
+	if not _require([PATH_STAGE], []):
+		return
+	var stage_scene := load(PATH_STAGE) as PackedScene
+	if stage_scene == null:
+		return
+	var stage = stage_scene.instantiate()
+	add_child(stage)
+	var battles := _g12_collect_battles(MATCH_SEED)
+	var seen_types: Dictionary = {}
+	for b in battles:
+		var bd: Dictionary = b
+		var res: Dictionary = bd.get("result", {})
+		for e in res.get("log", []):
+			var ed: Dictionary = e
+			seen_types[str(ed.get("type", ""))] = true
+	var unknown: Array[String] = []
+	for t in seen_types.keys():
+		if not bool(stage.call("handles_event_type", str(t))):
+			unknown.append(str(t))
+	_check("G18-8 G12-2 仍绿：%d 类事件全部被回放器识别" % seen_types.size(), unknown.is_empty())
+	_check_eq("G18-8 未知事件 type 计数 = 0", unknown.size(), 0)
+	stage.queue_free()
