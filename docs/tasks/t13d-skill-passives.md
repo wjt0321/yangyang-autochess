@@ -198,15 +198,128 @@ G10 保留给 T11，G11=A1、G12=A2、G13=A1b，**G14 归本任务**。G14 至�
 
 ---
 
-## A2 被动实装（A1 合并后定稿）
+## A2 被动实装（A1 已合并，本节为可执行规格）
 
-8 个被动：`move_speed_buff` / `apply_burn_stack` / `atk_buff_short`（**角色被动**，与羁绊同名但独立）/ `burn_spread`（on_skill_hit，25% 概率）/ `aura_heal_received` / `aura_protect_low_hp_ally` / `damage_reduction_when_low` / `reveal_enemy_intent`。
+分支：`feat/t13d-a2-passives`｜估时 0.5–1d
 
-- 复用 A1 建好的状态基础设施（`atk_debuff` 的对称实现、受疗/减伤乘区、灼烧叠层走既有 `add_burn`）。
-- `reveal_enemy_intent` 是 **UI 需求**（开战显示敌方主攻方向），战斗层只能产出数据：建议出一条既有 type 的事件承载「预测的敌方主攻单位」，具体显示方式留给 A3。
-- `aura_heal_received`（牧者 +10% 受疗）会与牧土 3 档羁绊（受疗 +15%）叠加——叠加口径列入 A2 裁决清单。
-- 同样禁止新增事件 type、禁止动 `ui/` 与 G1–G14。
+### A2-0 现状
+
+A1 已合并 main（`383bd65`，PR #16）。8 个 `skill_passive` 仍未实装；已实装的 2 个是 `dodge_when_backline`（`_roll_dodge`）与 `self_atk_speed_buff`（`_apply_on_hit`）。
+
+### A2-1 逐个被动语义
+
+1. **`move_speed_buff`**（YZ-QL-SCT-001，`condition: always`，`{value: 0.2}`）
+   移动间隔 × `1 / (1 + value)`（口径见 `_tick_move` 的 `interval` 取值）。开战瞬间施加一次，发 `status_applied`（`status: "move_speed_buff"`、`value`）。同一单位只一条，不叠多次。
+
+2. **`apply_burn_stack`**（YZ-QL-ARC-001，`condition: on_hit`，`{max_stacks: 3, dps_ratio_per_stack: 0.04}`）
+   普攻命中后给目标叠一层灼烧：`dps_per_stack = 有效攻击 × 0.04`，`max_stacks = 3`，`duration` 取 `balance.combat_mechanics.burn` 既有口径。
+   **group 必须与羁绊灼烧分开**（`source + "#burn_passive"`），否则会与朱雀 2 档 `attack_apply_burn` 抢同一个 group 的层数上限。事件走既有 `burn_applied`（带 `source` / `source_index`）。
+
+3. **`atk_buff_short`（角色被动）**（YZ-BH-ASA-001，`condition: on_kill`，`{value: 0.25, duration: 3.0}`）
+   击杀后**击杀者自身**获得攻击增益：`Status.add_atk_buff(killer, 0.25, 3.0)`。
+   **与白虎 4 档羁绊同名但独立**——羁绊走 `Mechanics.on_kill(killer, mechanic_effects, ...)` 遍历羁绊 effects；角色被动读 `killer.skill_passive`。两者**叠加**（各 +25%）。事件走既有 `atk_buff_applied`。
+
+4. **`burn_spread`（on_skill_hit）**（YZ-QH-MGE-001，`condition: on_skill_hit`，`{spread_chance: 0.25}`）
+   技能命中后按 `spread_chance` 概率（**seeded RNG**，消耗顺序固定：按技能目标数组序）把该目标身上的灼烧传播给 `Mechanics._spread_targets()` 选出的邻近敌方（`max_targets = 1`）。
+   与朱雀 4 档羁绊的 `burn_spread_on_tick`（每 tick、value=目标数）是**两条独立路径**，不要合并。事件走既有 `burn_spread`。
+
+5. **`aura_heal_received`**（YZ-MT-HRD-001，`condition: always`，`{value: 0.1, radius: "team"}`）
+   全队受疗加成 +10%，开战瞬间施加，发 `status_applied`（`status: "aura_heal_received"`、`value`）。与牧土 3 档羁绊（受疗 +15%）**相加**。
+
+6. **`aura_protect_low_hp_ally`**（YZ-MT-GRD-001，`condition: always`，`{hp_threshold: 0.35, damage_reduction: 0.12}`）
+   任意**友方**（含自身）`current_hp / max_hp < 0.35` 时，该友方受到的所有伤害 × `(1 − 0.12)`。
+   条件首次满足时发一条 `status_applied`（`status: "damage_reduction"`、`value`，`actor` = 该护卫、`target` = 该友方），此后不再重复发。
+
+7. **`damage_reduction_when_low`**（YZ-XW-GRD-001，`condition: on_hurt`，`{hp_threshold: 0.4, reduction: 0.15}`）
+   **自身** `current_hp / max_hp < 0.4` 时，自身受到的所有伤害 × `(1 − 0.15)`。事件口径同第 6 条（`actor` = `target` = 自身）。
+
+8. **`reveal_enemy_intent`**（YZ-XW-MGE-001，`condition: battle_start`，params 只有 comment）
+   **UI 需求，战斗层只产出数据**：开战瞬间发一条 `status_applied`（`status: "intent_reveal"`），`actor_*` = 该谋士，`target_*` = 预测的敌方主攻单位（敌方 `stats.atk` 最高者，并列取数组序第一个；无敌方则不发）。显示方式留给 A3，**A2 不改 `ui/`**。
+
+### A2-2 减伤乘区（新）
+
+- 新增 `Status.damage_reduction(unit) -> float`：汇总当前生效的减伤比例（第 6 / 7 条的条件在调用时判定，不落状态条目）。Σ clamp 到 0.9。
+- **所有伤害入口**统一乘 `(1 − 减伤)`：普攻、技能、灼烧 DoT。**在模拟器 / 机制层乘，不要改 `DamageFormula`（保持纯函数）**。
+- 无被动时减伤为 0 → **G9 现有灼烧数值断言不得破**。
+
+### A2-3 受疗乘区
+
+- 在既有 `Status.hot_ratio(unit)` 口径上加 `aura_heal_received` 的 value（与羁绊受疗加成相加）。
+
+### A2-4 事件契约
+
+同 A1：**不得新增事件 type**。全部挂 `status_applied`（新 `status` 值：`move_speed_buff` / `aura_heal_received` / `damage_reduction` / `intent_reveal`）+ 既有 `burn_applied` / `burn_spread` / `atk_buff_applied`。
+有 `actor` 必有 `actor_index`、有 `target` 必有 `target_index`（走 `EventLog.actor_fields()` / `target_fields()`）。既有字段零改名零删除。
+
+### A2-5 断言组 G15
+
+- **G15-1 逐被动生效**：8 个被动各一条。旧代码下 8 个全不触发 → 断言必然失败。
+- **G15-2 减伤**：第 6 / 7 条的阈值边界（高于阈值不生效、低于阈值生效）、A/B 伤害对比、Σ clamp 0.9、无被动时为 0。
+- **G15-3 受疗**：`aura_heal_received` 使 `hot_tick` 回复量上升；与羁绊受疗相加的口径。
+- **G15-4 移速**：`move_speed_buff` 使同一距离的移动 tick 数减少。
+- **G15-5 灼烧叠层**：被动灼烧与羁绊灼烧 group 分离、层数各自独立。
+- **G15-6 击杀增益**：角色被动与羁绊同名时各施加一次（叠加）。
+- **G15-7 事件契约**：无新增事件 type（白名单 = A1 后的 20 个 type）、index 齐备、基础键未被覆盖。
+- **G15-8 确定性**：同 snapshot+seed ×100 `replay_hash` 全同；`canonical_json(log)` 重算 == `replay_hash`。
+- **G15-9 对账**：回放终态与 `result.units` 逐场一致。
+
+### A2-6 所有权 / 验收 / 交付
+
+所有权与 A1 相同：只允许改 `core/combat/*.gd` + `tests/smoke.gd`（**仅新增 G15 组** + 头注 / `ALL_GROUPS` / `_ready()` 三处登记）。禁触清单同 A1。
+
+验收：G15 全绿 + **G1–G14 一行未改且全绿（基线 307 条）** + ≥5 seed 新基线表 + seed 20261202 逐回合 `replay_hash` + G9 机制态 hash + 契约符合性自查表 + 无头 smoke exit 0 + 编码硬约定。
+
+交付：本地 commit（1–3 个，`feat(t13d-a2): ...`）。**不要 push、不要开 PR。**
+
+### A2-7 裁决清单（取最保守方案并写进报告）
+
+1. `apply_burn_stack` 的 group 是否与羁绊灼烧分离（默认分离）。
+2. `atk_buff_short` 角色被动与白虎 4 档羁绊是否叠加（默认叠加）。
+3. `aura_heal_received` 与牧土 3 档受疗是否相加（默认相加）。
+4. `burn_spread`（on_skill_hit）概率是否消耗 RNG（默认消耗，seeded，顺序固定）。
+5. 减伤是否作用于灼烧 DoT（默认作用）。
+6. 减伤与护盾的先后（默认先减伤、再护盾吸收）。
+
+### A2-8 明确不做
+
+- 不做 A3 回放器演出、不改 `ui/`。
+- 不改 `characters/*.json` / `balance.json` / `synergies.json`。
+- 不做难度调参。
+- 不新增事件 type、不改既有字段名或语义。
 
 ## A3 回放器技能演出（A1/A2 合并后定稿）
 
 把 A1/A2 的新语义在 `ui/battle_stage.gd` 里演出来：技能名飘字、护盾条、嘲讽标记、破甲 / 攻击削弱图标、AoE 范围、多发与穿透弹道、闪现位移。**A3 才允许新增事件 type**（同时让回放器识别，G12-2 保持绿）。
+
+**A3 必修（由 A1 引入）**：`ui/battle_stage.gd:804` 的 `_ev_status_applied()` 把飘字写死为「攻速↑」/「攻速提升」并画在 `actor` 身上。改动前 `status_applied` 只承载 `self_atk_speed_buff`（正确），现在护盾 / 嘲讽 / 破甲 / 攻击削弱 / 持续治疗全走这个 type → 效果在**目标**身上、画面却在**施法者**头上飘「攻速↑」。`_ev_status_expired()` 对 `reason: "cleanse"` 走默认分支飘「状态结束」。A3 必须按 `status_applied.status` 分派文案与作用单位。
+
+---
+
+## A1 合并记录（2026-12-03）
+
+- **A1 已合并 main**：`383bd65`（`--no-ff`），来自分支 `feat/t13d-a1-actives`（本地提交 `df740d0` / `2561f81`）。**PR #16。**
+- 范围：`core/combat/` 4 个文件 + `tests/smoke.gd`（增 G14 71 条），共 +1377 / −19；`ui/`、`characters/*.json`、`balance.json`、`synergies.json`、`core/entities`、`core/game_loop`、`.tscn` 零改动。
+- 合并后主工作树复验：`通过 307 / 失败 0 / 跳过 0`、exit 0（G1–G13 计数 236 一条未变）。
+- **无新增事件 type**：改动后全部 type 字面量集合 = 改动前那 20 个；G12-2 与 G14-5 双路验证通过。新语义全部挂既有 type + additive 字段（见 PR 描述契约表）。
+- **G9 机制态 hash 改动前后完全相同**（`4411df9a7d21`）——机制层位级未受影响。
+- 新基线（复现：`tests/smoke.tscn -- --baseline`）：
+
+| seed | 胜率 | 总分 | Boss | 逐回合 replay_hash（头 8 位） |
+|---|---|---|---|---|
+| 20261202 | 7/10 | 10079 | 负 | `c05d4d74 f748fbdf 59dbd037 0c044cc3 676a36e9 5c9479aa a5bd3d8b c455951d 5dcd7527 f5bfb298` |
+| 20261203 | 8/10 | 11174 | 负 | `3620ea14 fba2cce0 5113006b cc30a95a d9e32332 1ba23dfe e7e73f62 8b4090de fad8dbca 1c1e5619` |
+| 20261204 | 7/10 | 10129 | 负 | `5f88a82c 9cd5827a 689a5d1c d2223a32 9ca47b48 65a79e9d a3e36ecf f932be76 082a6268 5e551d32` |
+| 20261205 | 9/10 | 12905 | 负 | `428f2274 30e2e94b 99651bdd d3d3c796 fabc9ebb 414e89ee eee6a461 e38c6d23 11a700b8 9da72716` |
+| 20261206 | 9/10 | 13285 | 负 | `80dc7096 7023bfce 8720fa97 45c1290f 279cfcb8 7360f2a4 2cb35d63 9775bb55 edfb445a 21e86b9c` |
+
+  胜率 / 总分变化来自「敌方也吃技能」——两边同时变强，玩家侧在 20261203 / 20261204 各掉 1–2 回合；Boss 5 个 seed 全负。未做难度调参（归 T11）。
+
+- **与任务书的偏差（已审核接受）**：
+  - **D1** `enemy_backline_lowest_hp` **不设射程门槛**——战场 4 行里我方只能占 row2/row3、敌方后排恒在 row0，斥候 `range=1` 时该技能按射程门槛永不释放；其余单体伤害类规则仍按 `skill_range` 门槛。
+  - **D2** blink 落点取「本方棋盘内战场曼哈顿距目标最近的空格」（并列取 x 小者）；无合法落点时原地不动、照常伤害。
+  - **D3** `Status.atk_bonus()` 口径不动（G9 依赖），新增 `Status.atk_multiplier()` = `max(0.1, 1 + Σatk_buff − Σatk_debuff)`。
+  - **D4** `armor_break` / `atk_debuff` 每次施放新增一条、独立计时；单只羊冷却 > 持续时间不会自累积。
+  - **D5** 破甲对**普攻**同样生效（有效破甲 = 攻击方 `armor_pen` + 目标破甲合计，clamp 0~0.9）。
+  - **D6** G14 构造快照把 `skill_active.cooldown` 压短，其余字段取角色表真值。
+- **设计限制（不在 T13d 内改）**：`_cell_free()` 把落点限制在本方 `rows=2` 棋盘内，我方单位永远在战场 row2/row3、敌方在 row0/row1，**没有单位能越过中线**。因此斥候的「穿林绕后」与斥候 2 档羁绊 `jump_to_backline` 实际都只是「在我方半区挪到离目标最近的空格」；配合 D1 的无射程门槛，`blink_strike` 相当于一次远程打击。真正的绕后需要改棋盘模型（允许跨中线）或给斥候一次性越线规则——会连带改战场映射与 A2 回放器坐标换算，建议归 T13c 或单开任务。
+
