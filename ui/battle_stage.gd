@@ -47,12 +47,86 @@ const MAX_GAP := 0.55
 const BANNER_HOLD := 0.9
 const SKIP_HOLD := 0.4
 
-## 已实装技能（_tick_skill 只认这三种 effect_type）的中文名，未实装的不做表现。
+## 已实装技能（T13d A1 共 10 种 effect_type）的中文名。
 const SKILL_EFFECT_NAMES := {
 	"dash_damage": "冲撞",
 	"blink_strike": "瞬闪",
 	"piercing_shot": "穿透",
+	"multi_shot": "多重射击",
+	"single_burst_armor_break": "破甲重击",
+	"aoe_magic_burn": "范围灼烧",
+	"shield_and_cleanse": "护盾驱散",
+	"taunt_shield": "嘲讽护盾",
+	"cleanse_allies_weaken_enemies": "驱散削弱",
+	"heal_over_time": "持续治疗",
 }
+
+## status_applied 演出分派表（T13d A3-1）。
+## landing = 效果落点：actor = 自身型（事件不带 target 字段），target = 目标型（其余 8 种）。
+## label = 飘字文案；ticker = ticker 文案模板（%s = 落点单位名）；
+## color = 飘字色；chip = 单位身上的状态小方块色。
+const STATUS_VISUALS := {
+	"self_atk_speed_buff": {
+		"landing": "actor", "label": "攻速↑", "ticker": "%s 攻速提升",
+		"color": "#7CFFB2", "chip": "#7CFFB2",
+	},
+	"move_speed_buff": {
+		"landing": "actor", "label": "移速↑", "ticker": "%s 移速提升",
+		"color": "#7FE3FF", "chip": "#7FE3FF",
+	},
+	"aura_heal_received": {
+		"landing": "target", "label": "受疗↑", "ticker": "%s 受疗加成提升",
+		"color": "#9CFF7C", "chip": "#9CFF7C",
+	},
+	"damage_reduction": {
+		"landing": "target", "label": "减伤", "ticker": "%s 获得减伤",
+		"color": "#8FB8FF", "chip": "#8FB8FF",
+	},
+	"intent_reveal": {
+		"landing": "target", "label": "意图暴露", "ticker": "%s 的意图被看破",
+		"color": "#C79BFF", "chip": "#C79BFF",
+	},
+	"armor_break": {
+		"landing": "target", "label": "破甲", "ticker": "%s 被破甲",
+		"color": "#FF8A5C", "chip": "#FF8A5C",
+	},
+	"shield": {
+		"landing": "target", "label": "护盾", "ticker": "%s 获得护盾",
+		"color": "#FFD166", "chip": "#FFD166",
+	},
+	"taunt": {
+		"landing": "target", "label": "嘲讽", "ticker": "%s 被嘲讽",
+		"color": "#FF9A3C", "chip": "#FF9A3C",
+	},
+	"atk_debuff": {
+		"landing": "target", "label": "攻↓", "ticker": "%s 攻击被削弱",
+		"color": "#FF6B6B", "chip": "#FF6B6B",
+	},
+	"hot": {
+		"landing": "target", "label": "持续治疗", "ticker": "%s 获得持续治疗",
+		"color": "#7CFFC4", "chip": "#7CFFC4",
+	},
+}
+
+## 未知 status 的中性兜底文案（不得再出现「攻速↑」误报）。
+const STATUS_FALLBACK_LABEL := "状态"
+const STATUS_FALLBACK_TICKER := "%s 获得状态"
+
+## 驱散文案（T13d A3-2）：core 侧 cleanse 的 status = 被移除的 debuff 类型。
+const CLEANSE_LABELS := {
+	"burn": "驱散·灼烧",
+	"atk_debuff": "驱散·削弱",
+	"armor_break": "驱散·破甲",
+	"taunt": "驱散·嘲讽",
+}
+
+## 护盾条配色（与血条颜色区分）。
+const COLOR_SHIELD := Color("#FFD166")
+
+## 状态小方块（占位美术：只用色块 + 文字 + 粒子，不引入新纹理）。
+const STATUS_CHIP_SIZE := 7.0
+const STATUS_CHIP_GAP := 1.0
+const STATUS_CHIP_MAX := 7
 
 ## 回放器认识的事件类型（core 契约的完整清单；未知类型静默忽略）。
 const KNOWN_EVENT_TYPES := [
@@ -76,6 +150,10 @@ var _last_time: float = -1.0
 var _warned_types: Dictionary = {}
 var _initial_hp: Dictionary = {"0": 0.0, "1": 0.0}
 var _current_hp: Dictionary = {"0": 0.0, "1": 0.0}
+## 演出侧账本（只记演出事实，不参与结算、不改 log / replay_hash）。
+var _status_landings: Array = []      # 每条 status_applied / status_expired 的落点
+var _ticker_history: Array = []       # ticker 文案序列（确定性对账用）
+var _shield_ledger: Dictionary = {}    # (side,index) → 护盾终值（跳过路径回退用）
 
 @onready var _root: Control = $Root
 @onready var _field: Control = $Root/Field
@@ -176,12 +254,15 @@ func setup(snapshot: Dictionary, result: Dictionary) -> void:
 	_skipped = false
 	_last_time = -1.0
 	_warned_types.clear()
+	_status_landings.clear()
+	_ticker_history.clear()
+	_shield_ledger = _build_shield_ledger()
 	_build_grid()
 	_build_units()
 	_update_summary()
 	_overtime_label.visible = false
 	_result_label.visible = false
-	_ticker_label.text = ""
+	_set_ticker("")
 	_round_label.text = "第 %d 回合" % int(_snapshot.get("round", _result.get("round", 0)))
 
 
@@ -251,6 +332,33 @@ func get_unit_states() -> Array:
 ## 未知事件类型计数（契约自检：应恒为 0）。
 func get_unknown_type_count() -> int:
 	return _warned_types.size()
+
+
+## 状态演出落点日志（无头自检 G17）：每条 status_applied / status_expired 的落点单位。
+func get_status_landings() -> Array:
+	return _status_landings.duplicate(true)
+
+
+## 单位身上的状态标记与护盾值（无头自检 G17）。
+func get_status_markers() -> Array:
+	var out: Array = []
+	for entry: Dictionary in _units:
+		var statuses: Dictionary = entry.get("statuses", {})
+		var cell: Vector2i = entry["cell"]
+		out.append({
+			"id": str(entry["id"]),
+			"side": int(entry["side"]),
+			"index": int(entry.get("index", -1)),
+			"cell": [cell.x, cell.y],
+			"statuses": statuses.keys(),
+			"shield": float(entry.get("shield", 0.0)),
+		})
+	return out
+
+
+## ticker 文案序列（无头自检 G17：同 seed 两次回放应完全一致）。
+func get_ticker_history() -> Array:
+	return _ticker_history.duplicate()
 
 
 # --- 播放节拍 ---
@@ -381,7 +489,8 @@ func _build_units() -> void:
 
 
 func _add_team(team: Array, side: int) -> void:
-	for raw: Dictionary in team:
+	for team_index in team.size():
+		var raw: Dictionary = team[team_index]
 		var unit_id := str(raw.get("id", ""))
 		var cell_data: Array = raw.get("cell", [0, 0])
 		var cell := Vector2i(0, 0)
@@ -403,6 +512,10 @@ func _add_team(team: Array, side: int) -> void:
 			"tween": null,
 			"burning": false,
 			"hot": false,
+			"index": team_index,
+			"shield": 0.0,
+			"statuses": {},
+			"chip_sig": "",
 		}
 		var node := _make_unit_node(entry)
 		entry["node"] = node
@@ -511,6 +624,33 @@ func _make_unit_node(entry: Dictionary) -> Control:
 	hp_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	node.add_child(hp_fill)
 
+	# 护盾条：贴在血条下方，无护盾时隐藏（与血条颜色区分）。
+	var shield_bg := ColorRect.new()
+	shield_bg.name = "ShieldBg"
+	shield_bg.position = Vector2((CELL_W - HP_BAR_W) * 0.5, 87.0)
+	shield_bg.size = Vector2(HP_BAR_W, 4.0)
+	shield_bg.color = Color(0.05, 0.07, 0.12, 0.9)
+	shield_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	shield_bg.visible = false
+	node.add_child(shield_bg)
+
+	var shield_fill := ColorRect.new()
+	shield_fill.name = "ShieldFill"
+	shield_fill.position = shield_bg.position
+	shield_fill.size = Vector2(HP_BAR_W, 4.0)
+	shield_fill.color = COLOR_SHIELD
+	shield_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	shield_fill.visible = false
+	node.add_child(shield_fill)
+
+	# 状态小方块行：占位美术用色块表示身上挂的状态（在 _update_unit_view 里刷新）。
+	var status_row := Control.new()
+	status_row.name = "StatusRow"
+	status_row.position = Vector2(2.0, 0.0)
+	status_row.size = Vector2(CELL_W - 4.0, STATUS_CHIP_SIZE)
+	status_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	node.add_child(status_row)
+
 	return node
 
 
@@ -595,7 +735,7 @@ func _apply_event(event: Dictionary) -> void:
 		return
 	match event_type:
 		"battle_start":
-			_ticker_label.text = "战斗开始"
+			_set_ticker("战斗开始")
 		"aura_applied":
 			_ev_aura(event)
 		"heal_over_time":
@@ -662,7 +802,7 @@ func _ev_aura(event: Dictionary) -> void:
 	entry["hp"] = clampf(float(entry["hp"]), 0.0, float(entry["max_hp"]))
 	_update_unit_view(idx)
 	_update_summary()
-	_ticker_label.text = "%s 获得 %s 光环" % [str(entry["name"]), stat]
+	_set_ticker("%s 获得 %s 光环" % [str(entry["name"]), stat])
 
 
 func _ev_heal_over_time(event: Dictionary) -> void:
@@ -673,11 +813,15 @@ func _ev_heal_over_time(event: Dictionary) -> void:
 		return
 	var entry: Dictionary = _units[idx]
 	entry["hot"] = true
+	_register_status(idx, "hot", 0.0, float(event.get("time", 0.0)))
+	_update_unit_view(idx)
 	_burst(idx, Color("#7CFF9E"), 6, 35.0)
-	_ticker_label.text = "%s 获得持续治疗" % str(entry["name"])
+	_set_ticker("%s 获得持续治疗" % str(entry["name"]))
 
 
 ## 位移：charge / jump_to_backline / move。落点一律取 to_cell（权威），起点取 from_cell。
+## T13d A3-5：blink == true（闪现）时**不滑动**——原位置留一个淡出残影，
+## 单位直接出现在落点并做一次缩放脉冲，ticker 文案用「瞬闪」。
 func _ev_displace(event: Dictionary, kind: String) -> void:
 	var side := int(event.get("actor_side", 0))
 	var unit_id := str(event.get("actor", ""))
@@ -689,10 +833,24 @@ func _ev_displace(event: Dictionary, kind: String) -> void:
 	if idx < 0:
 		return
 	var entry: Dictionary = _units[idx]
+	var node: Control = entry["node"]
+	var from_pos: Vector2 = entry["pos"]
+	if bool(event.get("blink", false)):
+		# 闪现：不滑动，原位置留残影，单位直接出现在落点并缩放脉冲。
+		entry["cell"] = to_cell
+		var blink_pos := battle_pos_for(side, to_cell)
+		entry["pos"] = blink_pos
+		node.position = blink_pos
+		_blink_ghost(idx, from_pos)
+		var blink_tw := _node_tween(idx)
+		blink_tw.tween_property(node, "scale", Vector2(1.28, 1.28), 0.10).set_trans(Tween.TRANS_QUAD)
+		blink_tw.tween_property(node, "scale", Vector2.ONE, 0.16).set_trans(Tween.TRANS_QUAD)
+		_burst(idx, _side_color(side), 10, 70.0)
+		_set_ticker("%s 瞬闪到 (%d,%d)" % [str(entry["name"]), to_cell.x, to_cell.y])
+		return
 	entry["cell"] = to_cell
 	var pos := battle_pos_for(side, to_cell)
 	entry["pos"] = pos
-	var node: Control = entry["node"]
 	var tw := _node_tween(idx)
 	if kind == "jump":
 		tw.tween_property(node, "position", pos, 0.26).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
@@ -704,7 +862,7 @@ func _ev_displace(event: Dictionary, kind: String) -> void:
 		tw.tween_property(node, "position", pos, 0.20).set_trans(Tween.TRANS_SINE)
 	_burst(idx, _side_color(side), 6, 45.0)
 	var verb := "冲锋" if kind == "charge" else ("跳后排" if kind == "jump" else "移动")
-	_ticker_label.text = "%s %s到 (%d,%d)" % [str(entry["name"]), verb, to_cell.x, to_cell.y]
+	_set_ticker("%s %s到 (%d,%d)" % [str(entry["name"]), verb, to_cell.x, to_cell.y])
 
 
 func _ev_overtime(event: Dictionary) -> void:
@@ -714,7 +872,7 @@ func _ev_overtime(event: Dictionary) -> void:
 	_overtime_label.modulate = Color(1, 1, 1, 0)
 	var tw := create_tween()
 	tw.tween_property(_overtime_label, "modulate:a", 1.0, 0.25)
-	_ticker_label.text = "进入加时！"
+	_set_ticker("进入加时！")
 
 
 func _ev_attack(event: Dictionary, is_skill: bool) -> void:
@@ -726,11 +884,23 @@ func _ev_attack(event: Dictionary, is_skill: bool) -> void:
 	var target_idx := _find_unit(target_side, target_id, _cell_from(event.get("target_cell", [])))
 
 	var amount := float(event.get("amount", 0.0))
+	# T13d A3-4：skill 事件的新语义（shot = 发序号 / pierce = 贯穿 / aoe = 范围）。
+	var shot := int(event.get("shot", 0))
+	var pierce := bool(event.get("pierce", false))
+	var aoe := bool(event.get("aoe", false))
 	if target_idx >= 0:
 		_apply_target_hp(event, target_idx)
 		_flash(target_idx, Color(1, 1, 1, 0.85))
 		_burst(target_idx, _side_color(actor_side), 10 if is_skill else 7, 70.0 if is_skill else 50.0)
 		_float_text(target_idx, "-%d" % int(round(abs(amount))), Color("#FFE08A") if is_skill else Color("#FFFFFF"))
+		if is_skill and shot > 0:
+			# 多发：core 每发一条 skill 事件（shot = 第几发）→ 每发补一次粒子 + 一次回弹。
+			_burst(target_idx, Color("#FFE08A"), 6, 55.0)
+			if actor_idx >= 0:
+				_pulse(actor_idx)
+		if is_skill and aoe:
+			# 范围：半径参数不可得，用固定视觉半径在 target 位置画范围圈。
+			_draw_aoe_ring(target_idx)
 	if actor_idx >= 0 and target_idx >= 0:
 		var a_pos: Vector2 = _units[actor_idx]["pos"]
 		var b_pos: Vector2 = _units[target_idx]["pos"]
@@ -738,15 +908,25 @@ func _ev_attack(event: Dictionary, is_skill: bool) -> void:
 		if dir.length() < 0.01:
 			dir = Vector2(0, -1)
 		_lunge(actor_idx, dir, 12.0 if is_skill else 8.0)
+		if is_skill and pierce:
+			# 贯穿：从 actor 穿过 target 继续延伸的弹道。
+			_draw_pierce_line(actor_idx, target_idx)
 	var verb := "释放技能" if is_skill else "攻击"
 	var detail := ""
 	if is_skill:
 		var effect_name := str(SKILL_EFFECT_NAMES.get(str(event.get("effect", "")), "技能"))
-		detail = "（%s）" % effect_name
-	_ticker_label.text = "%s %s%s %s，造成 %d 伤害" % [
+		detail = "（%s" % effect_name
+		if shot > 0:
+			detail += " 第%d发" % shot
+		if pierce:
+			detail += "·贯穿"
+		if aoe:
+			detail += "·范围"
+		detail += "）"
+	_set_ticker("%s %s%s %s，造成 %d 伤害" % [
 		_unit_name(actor_side, actor_id), verb, detail,
 		_unit_name(target_side, target_id), int(round(abs(amount))),
-	]
+	])
 
 
 func _ev_heal_tick(event: Dictionary, label: String, is_damage: bool) -> void:
@@ -759,7 +939,7 @@ func _ev_heal_tick(event: Dictionary, label: String, is_damage: bool) -> void:
 	_burst(idx, color, 5, 30.0)
 	var sign_text := "-" if is_damage else "+"
 	_float_text(idx, "%s%d" % [sign_text, int(round(abs(amount)))], color)
-	_ticker_label.text = "%s %s %d" % [str(entry["name"]), label, int(round(abs(amount)))]
+	_set_ticker("%s %s %d" % [str(entry["name"]), label, int(round(abs(amount)))])
 
 
 func _ev_burn_applied(event: Dictionary) -> void:
@@ -770,9 +950,11 @@ func _ev_burn_applied(event: Dictionary) -> void:
 		return
 	var entry: Dictionary = _units[idx]
 	entry["burning"] = true
+	_register_status(idx, "burn", 0.0, float(event.get("time", 0.0)))
+	_update_unit_view(idx)
 	_burst(idx, Color("#FF7A3C"), 8, 40.0)
 	_float_text(idx, "灼烧", Color("#FF7A3C"))
-	_ticker_label.text = "%s 被施加灼烧" % str(entry["name"])
+	_set_ticker("%s 被施加灼烧" % str(entry["name"]))
 
 
 func _ev_burn_spread(event: Dictionary) -> void:
@@ -783,9 +965,11 @@ func _ev_burn_spread(event: Dictionary) -> void:
 		return
 	var entry: Dictionary = _units[idx]
 	entry["burning"] = true
+	_register_status(idx, "burn", 0.0, float(event.get("time", 0.0)))
+	_update_unit_view(idx)
 	_burst(idx, Color("#FF7A3C"), 8, 45.0)
 	_float_text(idx, "灼烧扩散", Color("#FF7A3C"))
-	_ticker_label.text = "灼烧扩散到 %s" % str(entry["name"])
+	_set_ticker("灼烧扩散到 %s" % str(entry["name"]))
 
 
 func _ev_dodge(event: Dictionary) -> void:
@@ -798,19 +982,42 @@ func _ev_dodge(event: Dictionary) -> void:
 		return
 	var entry: Dictionary = _units[idx]
 	_float_text(idx, "闪避", Color("#9FD8FF"))
-	_ticker_label.text = "%s 闪避了攻击" % str(entry["name"])
+	_set_ticker("%s 闪避了攻击" % str(entry["name"]))
 
 
+## status_applied 分派（T13d A3-1）：按 status 决定文案与落点。
+## 8 种目标型落在 target，2 种自身型（事件不带 target 字段）落在 actor；
+## 未知 status 走中性兜底文案，不再误报「攻速↑」。
 func _ev_status_applied(event: Dictionary) -> void:
-	var side := int(event.get("actor_side", 0))
-	var unit_id := str(event.get("actor", ""))
-	var idx := _find_unit(side, unit_id, _cell_from(event.get("actor_cell", [])))
-	if idx < 0:
+	var status := str(event.get("status", ""))
+	var actor_side := int(event.get("actor_side", 0))
+	var actor_id := str(event.get("actor", ""))
+	var actor_idx := _find_unit(actor_side, actor_id, _cell_from(event.get("actor_cell", [])))
+	var target_idx := -1
+	var target_id := str(event.get("target", ""))
+	if not target_id.is_empty():
+		target_idx = _find_unit(int(event.get("target_side", actor_side)), target_id, _cell_from(event.get("target_cell", [])))
+	var visual: Dictionary = STATUS_VISUALS.get(status, {})
+	var landing := str(visual.get("landing", ""))
+	if landing.is_empty():
+		landing = "target" if target_idx >= 0 else "actor"
+	var land_idx := target_idx if landing == "target" else actor_idx
+	if land_idx < 0:
 		return
-	var entry: Dictionary = _units[idx]
-	_float_text(idx, "攻速↑", Color("#7CFFB2"))
-	_burst(idx, Color("#7CFFB2"), 5, 30.0)
-	_ticker_label.text = "%s 攻速提升" % str(entry["name"])
+	var entry: Dictionary = _units[land_idx]
+	var label := str(visual.get("label", STATUS_FALLBACK_LABEL))
+	var ticker_text := str(visual.get("ticker", STATUS_FALLBACK_TICKER))
+	var color := Color(str(visual.get("color", "#C9D4E0")))
+	_float_text(land_idx, label, color)
+	_burst(land_idx, color, 6, 38.0)
+	_register_status(land_idx, status, float(event.get("duration", 0.0)), float(event.get("time", 0.0)))
+	if status == "shield":
+		entry["shield"] = maxf(0.0, float(entry.get("shield", 0.0)) + float(event.get("amount", 0.0)))
+	elif status == "hot":
+		entry["hot"] = true
+	_update_unit_view(land_idx)
+	_set_ticker(ticker_text.replace("%s", str(entry["name"])))
+	_record_landing("applied", status, "", land_idx)
 
 
 func _ev_atk_buff(event: Dictionary) -> void:
@@ -820,36 +1027,65 @@ func _ev_atk_buff(event: Dictionary) -> void:
 	if idx < 0:
 		return
 	var entry: Dictionary = _units[idx]
+	_register_status(idx, "atk_buff", 0.0, float(event.get("time", 0.0)))
+	_update_unit_view(idx)
 	_float_text(idx, "攻击↑", Color("#FFD166"))
 	_burst(idx, Color("#FFD166"), 6, 35.0)
-	_ticker_label.text = "%s 获得击杀增伤" % str(entry["name"])
+	_set_ticker("%s 获得击杀增伤" % str(entry["name"]))
 
 
-## status_expired 一词两义：模拟器侧固定 self_atk_speed_buff，机制侧是 burn / hot / atk_buff。
+## status_expired 一词两义：模拟器侧固定 self_atk_speed_buff，机制侧是 burn / hot / atk_buff；
+## A1/A2 又加了 armor_break / atk_debuff / taunt 的自然到期。
+## T13d A3-2：reason == "cleanse" 时按被移除的 debuff 分派「驱散」文案，**不得落默认「状态结束」**。
 func _ev_status_expired(event: Dictionary) -> void:
 	var side := int(event.get("actor_side", 0))
 	var unit_id := str(event.get("actor", ""))
 	var status := str(event.get("status", ""))
+	var reason := str(event.get("reason", ""))
 	var idx := _find_unit(side, unit_id, _cell_from(event.get("actor_cell", [])))
 	if idx < 0:
 		return
 	var entry: Dictionary = _units[idx]
+	if reason == "cleanse":
+		_float_text(idx, str(CLEANSE_LABELS.get(status, "驱散·状态")), Color("#B9F5FF"))
+		_burst(idx, Color("#B9F5FF"), 8, 45.0)
+		if status == "burn":
+			entry["burning"] = false
+		elif status == "hot":
+			entry["hot"] = false
+		_clear_status(idx, status)
+		_update_unit_view(idx)
+		_set_ticker("%s %s" % [str(entry["name"]), str(CLEANSE_LABELS.get(status, "驱散·状态"))])
+		_record_landing("expired", status, reason, idx)
+		return
 	match status:
 		"self_atk_speed_buff":
 			_float_text(idx, "攻速失效", Color("#8FA8B8"))
-			_ticker_label.text = "%s 攻速增益结束" % str(entry["name"])
+			_set_ticker("%s 攻速增益结束" % str(entry["name"]))
 		"burn":
 			entry["burning"] = false
 			_float_text(idx, "灼烧结束", Color("#FF9A6C"))
-			_ticker_label.text = "%s 灼烧结束" % str(entry["name"])
+			_set_ticker("%s 灼烧结束" % str(entry["name"]))
 		"hot":
 			entry["hot"] = false
-			_ticker_label.text = "%s 持续治疗结束" % str(entry["name"])
+			_set_ticker("%s 持续治疗结束" % str(entry["name"]))
 		"atk_buff":
 			_float_text(idx, "增伤结束", Color("#C9B08A"))
-			_ticker_label.text = "%s 击杀增伤结束" % str(entry["name"])
+			_set_ticker("%s 击杀增伤结束" % str(entry["name"]))
+		"armor_break":
+			_float_text(idx, "破甲结束", Color("#FF8A5C"))
+			_set_ticker("%s 破甲结束" % str(entry["name"]))
+		"atk_debuff":
+			_float_text(idx, "削弱结束", Color("#FF6B6B"))
+			_set_ticker("%s 攻击削弱结束" % str(entry["name"]))
+		"taunt":
+			_float_text(idx, "嘲讽结束", Color("#FF9A3C"))
+			_set_ticker("%s 嘲讽结束" % str(entry["name"]))
 		_:
-			_ticker_label.text = "%s 状态结束" % str(entry["name"])
+			_set_ticker("%s 状态结束" % str(entry["name"]))
+	_clear_status(idx, status)
+	_update_unit_view(idx)
+	_record_landing("expired", status, reason, idx)
 
 
 func _ev_death(event: Dictionary) -> void:
@@ -861,6 +1097,7 @@ func _ev_death(event: Dictionary) -> void:
 	var entry: Dictionary = _units[idx]
 	entry["alive"] = false
 	entry["hp"] = 0.0
+	_clear_all_statuses(idx)
 	_update_unit_view(idx)
 	_update_summary()
 	var node: Control = entry["node"]
@@ -871,20 +1108,23 @@ func _ev_death(event: Dictionary) -> void:
 	var killer := str(event.get("killer", ""))
 	var cause := str(event.get("cause", ""))
 	if killer.is_empty():
-		_ticker_label.text = "%s 阵亡" % str(entry["name"])
+		_set_ticker("%s 阵亡" % str(entry["name"]))
 	else:
-		_ticker_label.text = "%s 被 %s 击杀（%s）" % [
-			str(entry["name"]), _unit_name(int(event.get("killer_side", 0)), killer), cause]
+		_set_ticker("%s 被 %s 击杀（%s）" % [
+			str(entry["name"]), _unit_name(int(event.get("killer_side", 0)), killer), cause])
 
 
 func _ev_battle_end(event: Dictionary) -> void:
+	# 战斗结束：整场有效的状态标记清空（带 duration 的已随到期事件清掉）。
+	for i in _units.size():
+		_clear_all_statuses(i)
 	var winner := int(event.get("winner", -1))
 	var text := "平局"
 	if winner == 0:
 		text = "我方胜利"
 	elif winner == 1:
 		text = "敌方胜利"
-	_ticker_label.text = "战斗结束：%s" % text
+	_set_ticker("战斗结束：%s" % text)
 
 
 ## 伤害 / 治疗事件统一落血条：用事件给的 target_hp_after / target_max_hp，不自行累加。
@@ -901,6 +1141,11 @@ func _apply_target_hp(event: Dictionary, target_idx: int = -1) -> int:
 	if event.has("target_max_hp"):
 		entry["max_hp"] = float(event["target_max_hp"])
 	entry["hp"] = clampf(float(entry["hp"]), 0.0, float(entry["max_hp"]))
+	if event.has("absorbed"):
+		# 护盾吸收：护盾无时长，吸收多少扣多少（core 侧 DamageFormula 已同步扣 unit["shield"]）。
+		var absorbed := float(event.get("absorbed", 0.0))
+		if absorbed > 0.0:
+			entry["shield"] = maxf(0.0, float(entry.get("shield", 0.0)) - absorbed)
 	_update_unit_view(target_idx)
 	_update_summary()
 	return target_idx
@@ -923,6 +1168,14 @@ func _apply_final_state() -> void:
 		entry["hp"] = float(raw.get("hp", 0.0))
 		entry["max_hp"] = float(raw.get("max_hp", entry["max_hp"]))
 		entry["alive"] = bool(raw.get("is_alive", false))
+		if raw.has("shield"):
+			entry["shield"] = maxf(0.0, float(raw["shield"]))
+		else:
+			# result.units 未带 shield 时回退到 log 推导的护盾账本，
+			# 保证「跳过终态」与「完整回放终态」的护盾一致。
+			entry["shield"] = maxf(0.0, float(_shield_ledger.get(
+				_index_key(int(entry["side"]), int(entry.get("index", -1))), 0.0)))
+		_clear_all_statuses(i)
 		var node: Control = entry["node"]
 		var old: Variant = entry["tween"]
 		if old is Tween:
@@ -943,6 +1196,8 @@ func _update_unit_view(idx: int) -> void:
 	var ratio := clampf(float(entry["hp"]) / max_hp, 0.0, 1.0)
 	fill.size.x = HP_BAR_W * ratio
 	fill.color = COLOR_OURS if ratio > 0.3 else Color("#FF6B6B")
+	_update_shield_view(idx)
+	_update_status_chips(idx)
 	if not bool(entry["alive"]):
 		node.modulate = Color(0.45, 0.45, 0.52, 0.55)
 		node.scale = Vector2(0.82, 0.82)
@@ -988,6 +1243,138 @@ func _show_result_banner() -> void:
 
 # --- 演出小工具 ---
 
+## ticker 文案统一入口：顺带记进历史序列（无头自检 G17 的确定性对账用）。
+func _set_ticker(text: String) -> void:
+	_ticker_label.text = text
+	if not text.is_empty():
+		_ticker_history.append(text)
+
+
+## 状态标记登记：status → {duration, expire}。
+## 带 duration 的登记到期时间（事件时间 + duration）；无 duration 的按「整场有效」处理（expire = -1）。
+func _register_status(idx: int, status: String, duration: float, at_time: float) -> void:
+	if idx < 0 or status.is_empty():
+		return
+	var entry: Dictionary = _units[idx]
+	var statuses: Dictionary = entry["statuses"]
+	var expire := -1.0
+	if duration > 0.0:
+		expire = at_time + duration
+	statuses[status] = {"duration": duration, "expire": expire}
+
+
+## 清掉单个状态标记（到期 / 驱散）。
+func _clear_status(idx: int, status: String) -> void:
+	if idx < 0 or status.is_empty():
+		return
+	var entry: Dictionary = _units[idx]
+	var statuses: Dictionary = entry["statuses"]
+	if statuses.has(status):
+		statuses.erase(status)
+
+
+## 清掉该单位身上全部状态标记（阵亡 / 战斗结束）。
+func _clear_all_statuses(idx: int) -> void:
+	if idx < 0:
+		return
+	var entry: Dictionary = _units[idx]
+	var statuses: Dictionary = entry["statuses"]
+	if statuses.is_empty():
+		return
+	statuses.clear()
+
+
+## 状态小方块配色：取分派表里的 chip 色，未知状态用中性灰。
+func _status_chip_color(status: String) -> Color:
+	var visual: Dictionary = STATUS_VISUALS.get(status, {})
+	if visual.is_empty():
+		return Color("#8FA8B8")
+	return Color(str(visual.get("chip", "#8FA8B8")))
+
+
+## 刷新单位身上的状态小方块行（占位美术：只用色块）。
+func _update_status_chips(idx: int) -> void:
+	var entry: Dictionary = _units[idx]
+	var node: Control = entry["node"]
+	var statuses: Dictionary = entry.get("statuses", {})
+	var sig := ""
+	for key: Variant in statuses.keys():
+		sig += str(key) + "|"
+	if str(entry.get("chip_sig", "")) == sig:
+		return
+	entry["chip_sig"] = sig
+	var row: Control = node.get_node("StatusRow")
+	for child in row.get_children():
+		row.remove_child(child)
+		child.queue_free()
+	var x := 0.0
+	for key2: Variant in statuses.keys():
+		if x + STATUS_CHIP_SIZE > STATUS_CHIP_MAX * (STATUS_CHIP_SIZE + STATUS_CHIP_GAP):
+			break
+		var chip := ColorRect.new()
+		chip.color = _status_chip_color(str(key2))
+		chip.position = Vector2(x, 0.0)
+		chip.size = Vector2(STATUS_CHIP_SIZE, STATUS_CHIP_SIZE)
+		chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_child(chip)
+		x += STATUS_CHIP_SIZE + STATUS_CHIP_GAP
+
+
+## 刷新护盾条：无护盾时隐藏；宽度按「护盾 / 血量上限」。
+func _update_shield_view(idx: int) -> void:
+	var entry: Dictionary = _units[idx]
+	var node: Control = entry["node"]
+	var bg: ColorRect = node.get_node("ShieldBg")
+	var fill: ColorRect = node.get_node("ShieldFill")
+	var shield := maxf(0.0, float(entry.get("shield", 0.0)))
+	var has := shield > 0.0
+	bg.visible = has
+	fill.visible = has
+	if not has:
+		return
+	var max_hp := maxf(0.0001, float(entry["max_hp"]))
+	fill.size.x = HP_BAR_W * clampf(shield / max_hp, 0.0, 1.0)
+
+
+## 护盾账本：扫一遍 log，按 (side, 实例序号) 累加 status_applied(shield) 的 amount 与事件里的 absorbed。
+## result.units 未带 shield 字段时用它落终态（跳过路径），保证跳过与完整回放的终态护盾一致。
+func _build_shield_ledger() -> Dictionary:
+	var ledger: Dictionary = {}
+	for e in _log:
+		var ed: Dictionary = e
+		if str(ed.get("type", "")) == "status_applied" and str(ed.get("status", "")) == "shield":
+			var key := _index_key(int(ed.get("target_side", 0)), int(ed.get("target_index", -1)))
+			ledger[key] = float(ledger.get(key, 0.0)) + float(ed.get("amount", 0.0))
+		elif ed.has("absorbed"):
+			var absorbed := float(ed.get("absorbed", 0.0))
+			if absorbed > 0.0:
+				var key2 := _index_key(int(ed.get("target_side", 0)), int(ed.get("target_index", -1)))
+				ledger[key2] = maxf(0.0, float(ledger.get(key2, 0.0)) - absorbed)
+	return ledger
+
+
+## (side, 实例序号) 键：core 侧 index 是单位在该侧队伍数组里的下标。
+func _index_key(side: int, index: int) -> String:
+	return "%d:%d" % [side, index]
+
+
+## 记录状态演出的落点（只记演出事实，不参与结算、不改 log / replay_hash）。
+func _record_landing(event_kind: String, status: String, reason: String, idx: int) -> void:
+	if idx < 0:
+		return
+	var entry: Dictionary = _units[idx]
+	var cell: Vector2i = entry["cell"]
+	_status_landings.append({
+		"event": event_kind,
+		"status": status,
+		"reason": reason,
+		"landing_side": int(entry["side"]),
+		"landing_id": str(entry["id"]),
+		"landing_index": int(entry.get("index", -1)),
+		"landing_cell": [cell.x, cell.y],
+	})
+
+
 ## 取（并终止）该单位的旧 Tween，避免位移与前冲互相打架。
 func _node_tween(idx: int) -> Tween:
 	var entry: Dictionary = _units[idx]
@@ -999,6 +1386,82 @@ func _node_tween(idx: int) -> Tween:
 	var tw := create_tween()
 	entry["tween"] = tw
 	return tw
+
+
+## 贯穿弹道：从 actor 穿过 target 继续延伸的线（占位美术：Line2D，无纹理）。
+func _draw_pierce_line(actor_idx: int, target_idx: int) -> void:
+	var a: Vector2 = _units[actor_idx]["pos"]
+	var b: Vector2 = _units[target_idx]["pos"]
+	var delta := b - a
+	if delta.length() < 0.01:
+		return
+	var dir := delta.normalized()
+	var line := Line2D.new()
+	line.name = "PierceLine"
+	line.width = 3.0
+	line.default_color = Color("#FFE08A")
+	line.points = PackedVector2Array([a, b, b + dir * CELL_W * 1.6])
+	_fx_layer.add_child(line)
+	var tw := create_tween()
+	tw.tween_property(line, "modulate:a", 0.0, 0.40)
+	tw.tween_callback(line.queue_free)
+
+
+## 范围圈：target 位置画固定视觉半径的圆（半径参数不可得，按 1.2 格）。
+func _draw_aoe_ring(idx: int) -> void:
+	var center: Vector2 = _units[idx]["pos"] + Vector2(CELL_W * 0.5, CELL_H * 0.5)
+	var radius := CELL_W * 1.2
+	var pts := PackedVector2Array()
+	for i in 25:
+		var ang := TAU * float(i) / 24.0
+		pts.append(center + Vector2(cos(ang), sin(ang)) * radius)
+	var ring := Line2D.new()
+	ring.name = "AoeRing"
+	ring.width = 2.0
+	ring.default_color = Color("#FF9A6C")
+	ring.points = pts
+	_fx_layer.add_child(ring)
+	var tw := create_tween()
+	tw.tween_property(ring, "modulate:a", 0.0, 0.50)
+	tw.tween_callback(ring.queue_free)
+
+
+## 闪现残影：原位置留一个淡出残影（占位美术：同贴图 + 阵营色调）。
+func _blink_ghost(idx: int, at: Vector2) -> void:
+	var entry: Dictionary = _units[idx]
+	var ghost := Control.new()
+	ghost.name = "BlinkGhost"
+	ghost.position = at
+	ghost.size = Vector2(CELL_W, CELL_H)
+	ghost.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ghost.pivot_offset = Vector2(CELL_W * 0.5, CELL_H * 0.5)
+	ghost.modulate = Color(_side_color(int(entry["side"])), 0.45)
+	var art := TextureRect.new()
+	art.position = Vector2((CELL_W - ART_SIZE) * 0.5, 4.0)
+	art.size = Vector2(ART_SIZE, ART_SIZE)
+	art.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	var asset_id := _asset_id_for(str(entry["id"]))
+	if not asset_id.is_empty():
+		art.texture = AssetResolver.resolve(asset_id)
+		art.modulate = AssetResolver.tint_for(asset_id)
+	ghost.add_child(art)
+	_fx_layer.add_child(ghost)
+	var tw := create_tween()
+	tw.tween_property(ghost, "scale", Vector2(1.12, 1.12), 0.30)
+	tw.parallel().tween_property(ghost, "modulate:a", 0.0, 0.30)
+	tw.tween_callback(ghost.queue_free)
+
+
+## 缩放脉冲（多发补击 / 通用强调；用独立 tween，不打断前冲）。
+func _pulse(idx: int) -> void:
+	if idx < 0:
+		return
+	var node: Control = _units[idx]["node"]
+	var tw := create_tween()
+	tw.tween_property(node, "scale", Vector2(1.10, 1.10), 0.07).set_trans(Tween.TRANS_QUAD)
+	tw.tween_property(node, "scale", Vector2.ONE, 0.11).set_trans(Tween.TRANS_QUAD)
 
 
 func _lunge(idx: int, dir: Vector2, distance: float) -> void:
