@@ -16,6 +16,7 @@ extends Node
 ##   G9 机制   灼烧 DoT 数值/传播、击杀增益触发与到期、skill_mult 星级成长、机制开关零效果
 ##   G11 可见化（T13a A1）事件契约 / 移动回归 / 战场映射 / 敌方羁绊 / 羁绊去重 / 确定性 / 对账 / 零战斗
 ##   G12 回放层（T13a A2）回放器可实例化 / 事件类型覆盖 / 终态对账 / 跳过不改 log / 战场映射一致
+##   G13 实例序号（T13a A1b）灼烧击杀归属（同名卡）/ 事件与终态表补 index / (side,index) 定位 / 确定性
 ##
 ## 动态化纪律：生产类一律经 ResourceLoader.exists() + load() + Script.call() 取用，
 ## autoload 一律经 root.get_node_or_null() 取用——本文件不出现任何生产类名/自动加载标识符，
@@ -48,7 +49,7 @@ var _pass_count := 0
 var _group := "G0"
 var _group_checks: Dictionary = {}      # 断言组 → 本组实际执行的断言条数（防运行时错误静默中断）
 var _group_done: Dictionary = {}        # 断言组 → 是否执行到组尾（防运行时错误把整组静默中断）
-const ALL_GROUPS := ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9", "G11", "G12"]
+const ALL_GROUPS := ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9", "G11", "G12", "G13"]
 
 
 # ---------------------------------------------------------------- 断言工具
@@ -205,6 +206,8 @@ func _ready() -> void:
 	_group_done["G11"] = true
 	_g12_replay_layer()
 	_group_done["G12"] = true
+	_g13_instance_index()
+	_group_done["G13"] = true
 	_self_check()
 	print("--- 汇总 ---")
 	print("通过 %d / 失败 %d / 跳过 %d" % [_pass_count, _failures.size(), _skips.size()])
@@ -1610,4 +1613,265 @@ func _g12_replay_layer() -> void:
 		_check("G12-5 我方逻辑 (0,0) → 战场 row2", int(targets.battle_cell(0, Vector2i(0, 0)).y) == 2)
 		_check("G12-5 敌方逻辑 (0,0) → 战场 row1", int(targets.battle_cell(1, Vector2i(0, 0)).y) == 1)
 
+	stage.queue_free()
+# ---------------------------------------------------------------- G13 事件实例序号（T13a · A1b）
+#
+# G13-1  核心回归：同侧两张同名卡，其中一张被灼烧烧死 → death 的 killer / killer_index
+#                 必须指向真正的施加者实例（同名另一实例不算）
+# G13-1b 击杀增益归属：on_kill 收到的 killer 必须是真正的击杀者实例（白虎 4 档击杀增伤）
+# G13-2  事件契约：带 actor / target 的事件都带 actor_index / target_index；
+#                 终态表每项都有 index 且同侧内唯一
+# G13-3  定位口径：(side, index) 精确匹配 与 (side, id) 首个匹配回退 两条路径都可用
+# G13-4  确定性：同 snapshot+seed ×100 hash 全同；canonical_json(log) 重算 == replay_hash
+# G13-5  回放器未被打破：新增字段后 A2 回放器终态仍与 result.units 逐项一致
+
+
+## G13 专用单位（复用 G11 的扁平形态构造，保证 snapshot 契约一致）。
+func _g13_unit(id: String, side: int, element: String, tags: Array, hp: float, atk: float, armor: float,
+		interval: float, cell: Array, extra: Dictionary = {}) -> Dictionary:
+	return _g11_unit(id, side, element, tags, hp, atk, armor, interval, cell, extra)
+
+
+## G13 专用 snapshot（复用 G11 形态；extra 可传 synergies_b / element_mods）。
+func _g13_snapshot(units_a: Array, units_b: Array, synergies: Array, camp_elements: Dictionary, extra: Dictionary = {}) -> Dictionary:
+	return _g11_snapshot(units_a, units_b, synergies, camp_elements, extra)
+
+
+## G13 专用事件筛选（复用 G11 的取事件实现，保持出现顺序）。
+func _g13_events(log: Array, event_type: String) -> Array:
+	return _g11_events(log, event_type)
+
+
+## G13 同侧同名卡场景（朱雀 2 档灼烧）：index 0 是打不出伤害的诱饵，index 1 才是施加者。
+func _g13_dup_snapshot(resolver: GDScript, syn_table: Dictionary, camp: Dictionary) -> Dictionary:
+	var dup0 := _g13_unit("g13_dup", 0, "fire", ["朱雀", "火"], 100000.0, 0.0, 0.0, 1.0, [4, 1], {"range": 0.0})
+	var dup1 := _g13_unit("g13_dup", 0, "fire", ["朱雀", "火"], 50.0, 50.0, 0.0, 1.0, [0, 0], {"range": 1.0})
+	# 受害者护甲 1000：物理普攻几乎打不动（灼烧是魔法伤害不吃护甲）→ 最终死于灼烧。
+	var victim := _g13_unit("g13_victim", 1, "earth", [], 7.0, 50.0, 1000.0, 1.0, [0, 0])
+	var active: Array = resolver.call("resolve_active", [dup0, dup1], syn_table)
+	return _g13_snapshot([dup0, dup1], [victim], active, camp)
+
+
+## G13 总入口（组内顺序固定）。
+func _g13_instance_index() -> void:
+	_g13_burn_attribution()
+	_g13_kill_buff_attribution()
+	_g13_event_contract()
+	_g13_lookup_paths()
+	_g13_determinism()
+	_g13_replay_intact()
+
+
+## G13-1 核心回归：同侧两张同名卡，灼烧致死时击杀归属必须指向真正的施加者实例。
+func _g13_burn_attribution() -> void:
+	_group = "G13"
+	if not _require([PATH_SIM, PATH_SYNERGY], ["DataRegistry"]):
+		return
+	var sim := _script(PATH_SIM)
+	var resolver := _script(PATH_SYNERGY)
+	var reg := _autoload("DataRegistry")
+	var syn_table: Dictionary = reg.get("synergies")
+	var camp := _g11_camp_elements()
+	var snap := _g13_dup_snapshot(resolver, syn_table, camp)
+	var res: Dictionary = sim.call("simulate", snap, MECH_SEED)
+	var log: Array = res.get("log", [])
+	var burns := _g13_events(log, "burn_applied")
+	_check_eq("G13-1 灼烧只被施加 1 次（施加者打一轮就被反杀）", burns.size(), 1)
+	if not burns.is_empty():
+		var ba: Dictionary = burns[0]
+		_check_eq("G13-1 施加者是同名卡 g13_dup", str(ba.get("actor", "")), "g13_dup")
+		_check_eq("G13-1 施加者实例序号 actor_index = 1", int(ba.get("actor_index", -1)), 1)
+		_check_eq("G13-1 灼烧来源序号 source_index = 1", int(ba.get("source_index", -1)), 1)
+	# 诱饵（同名卡 index 0）从未出手——否则灼烧来源会指向它。
+	var dup0_attacks := 0
+	for e in _g13_events(log, "attack"):
+		var ed: Dictionary = e
+		if int(ed.get("actor_side", -1)) == 0 and int(ed.get("actor_index", -1)) == 0:
+			dup0_attacks += 1
+	_check_eq("G13-1 同名诱饵（index 0）没有出手", dup0_attacks, 0)
+	# 灼烧致死 → death.cause = burn，killer 指向 index 1 的施加者实例。
+	var burn_death: Dictionary = {}
+	for e in _g13_events(log, "death"):
+		var ed: Dictionary = e
+		if str(ed.get("cause", "")) == "burn":
+			burn_death = ed
+			break
+	_check("G13-1 存在灼烧致死的 death 事件", not burn_death.is_empty())
+	if not burn_death.is_empty():
+		_check_eq("G13-1 death.killer = 施加者 id", str(burn_death.get("killer", "")), "g13_dup")
+		_check_eq("G13-1 death.killer_side = 施加者阵营", int(burn_death.get("killer_side", -2)), 0)
+		_check_eq("G13-1 death.killer_index = 真正施加者实例（1，不是同名另一实例 0）", int(burn_death.get("killer_index", -1)), 1)
+		_check_eq("G13-1 death.actor_index = 受害者实例序号", int(burn_death.get("actor_index", -1)), 0)
+
+## G13-1b 击杀增益归属：on_kill 收到的 killer 必须是真正的击杀者实例（白虎 4 档击杀增伤）。
+func _g13_kill_buff_attribution() -> void:
+	_group = "G13"
+	if not _require([PATH_SIM, PATH_SYNERGY], ["DataRegistry"]):
+		return
+	var sim := _script(PATH_SIM)
+	var resolver := _script(PATH_SYNERGY)
+	var reg := _autoload("DataRegistry")
+	var syn_table: Dictionary = reg.get("synergies")
+	var camp := _g11_camp_elements()
+	# 同侧两张同名卡（index 0 诱饵 / index 1 真正的击杀者）+ 两个凑白虎 4 档的占位。
+	var k0 := _g13_unit("g13_kdup", 0, "metal", ["白虎", "金"], 100000.0, 0.0, 0.0, 1.0, [4, 1], {"range": 0.0})
+	var k1 := _g13_unit("g13_kdup", 0, "metal", ["白虎", "金"], 100000.0, 100.0, 0.0, 1.0, [0, 0], {"range": 1.0})
+	var k2 := _g13_unit("g13_k2", 0, "metal", ["白虎", "金"], 100000.0, 0.0, 0.0, 1.0, [1, 1], {"range": 0.0})
+	var k3 := _g13_unit("g13_k3", 0, "metal", ["白虎", "金"], 100000.0, 0.0, 0.0, 1.0, [2, 1], {"range": 0.0})
+	var victim := _g13_unit("g13_kvictim", 1, "earth", [], 30.0, 0.0, 0.0, 1.0, [0, 0])
+	var active: Array = resolver.call("resolve_active", [k0, k1, k2, k3], syn_table)
+	var res: Dictionary = sim.call("simulate", _g13_snapshot([k0, k1, k2, k3], [victim], active, camp), MECH_SEED)
+	var log: Array = res.get("log", [])
+	var buffs := _g13_events(log, "atk_buff_applied")
+	_check("G13-1b 击杀增伤事件存在（白虎 4 档 on_kill 生效）", not buffs.is_empty())
+	if not buffs.is_empty():
+		var bb: Dictionary = buffs[0]
+		_check_eq("G13-1b 击杀增伤施加者 id = 同名卡", str(bb.get("actor", "")), "g13_kdup")
+		_check_eq("G13-1b 击杀增伤给真正的击杀者实例（actor_index = 1）", int(bb.get("actor_index", -1)), 1)
+	var deaths := _g13_events(log, "death")
+	_check("G13-1b 存在 death 事件", not deaths.is_empty())
+	if not deaths.is_empty():
+		var dd: Dictionary = deaths[0]
+		_check_eq("G13-1b death.killer_index = 真正的击杀者实例", int(dd.get("killer_index", -1)), 1)
+
+
+## G13-2 事件契约：带 actor / target 的事件都带实例序号；终态表每项都有 index 且同侧内唯一。
+func _g13_event_contract() -> void:
+	_group = "G13"
+	if not _require([PATH_SIM], []):
+		return
+	var sim := _script(PATH_SIM)
+	# 真实对局覆盖全部事件类型（同名卡场景由 G13-1 单独覆盖）。
+	var battles := _g12_collect_battles(MATCH_SEED)
+	_check("G13-2 收集到真实战斗（%d 场）" % battles.size(), battles.size() > 0)
+	var missing_actor: Array[String] = []
+	var missing_target: Array[String] = []
+	var key_conflict: Array[String] = []
+	var event_count := 0
+	for b in battles:
+		var bd: Dictionary = b
+		var res: Dictionary = bd.get("result", {})
+		for e in res.get("log", []):
+			var ed: Dictionary = e
+			event_count += 1
+			var etype := str(ed.get("type", ""))
+			if ed.has("actor") and not (ed.has("actor_index") and ed.get("actor_index") is int):
+				missing_actor.append(etype)
+			if ed.has("target") and not (ed.has("target_index") and ed.get("target_index") is int):
+				missing_target.append(etype)
+			if not (ed.get("tick") is int) or not (ed.get("time") is float) or not (ed.get("type") is String):
+				key_conflict.append(etype)
+	_check("G13-2 带 actor 的事件都带 actor_index（%d 条事件）" % event_count, missing_actor.is_empty())
+	_check("G13-2 带 target 的事件都带 target_index", missing_target.is_empty())
+	_check("G13-2 基础键 tick / time / type 未被新增字段覆盖", key_conflict.is_empty())
+	if not missing_actor.is_empty():
+		_check("G13-2 缺 actor_index 的事件类型：" + "、".join(missing_actor), false)
+	if not missing_target.is_empty():
+		_check("G13-2 缺 target_index 的事件类型：" + "、".join(missing_target), false)
+	# 终态表：每项都有 index，同侧内唯一且是 0..n-1 的连续序号。
+	var table_missing := 0
+	var table_dup := 0
+	var table_gap := 0
+	for b in battles:
+		var bd: Dictionary = b
+		var res: Dictionary = bd.get("result", {})
+		var per_side := {}
+		for u in res.get("units", []):
+			var ud: Dictionary = u
+			if not ud.has("index") or not (ud.get("index") is int):
+				table_missing += 1
+				continue
+			var side := int(ud.get("side", -1))
+			var idx := int(ud.get("index", -1))
+			var m: Dictionary = per_side.get(side, {})
+			if m.has(idx):
+				table_dup += 1
+			m[idx] = true
+			per_side[side] = m
+		for side in per_side.keys():
+			var m: Dictionary = per_side[side]
+			for i in m.size():
+				if not m.has(i):
+					table_gap += 1
+					break
+	_check("G13-2 终态表每项都有 index", table_missing == 0)
+	_check("G13-2 终态表 index 同侧内唯一", table_dup == 0)
+	_check("G13-2 终态表 index 同侧内是 0..n-1 连续序号", table_gap == 0)
+
+## G13-3 定位口径：(side, index) 精确匹配 与 (side, id) 首个匹配回退 两条路径都可用。
+func _g13_lookup_paths() -> void:
+	_group = "G13"
+	if not _require([PATH_SIM], []):
+		return
+	var sim := _script(PATH_SIM)
+	# 同侧两张同名卡 + 敌方一张同名卡。
+	var units: Array = [
+		{"id": "g13_dup", "side": 0, "index": 0},
+		{"id": "g13_dup", "side": 0, "index": 1},
+		{"id": "g13_dup", "side": 1, "index": 0},
+	]
+	var by_index: Dictionary = sim.call("_unit_by_side_id", units, 0, "g13_dup", 1)
+	_check_eq("G13-3 (side, index) 精确命中指定实例", int(by_index.get("index", -1)), 1)
+	var cross: Dictionary = sim.call("_unit_by_side_id", units, 1, "g13_dup", 1)
+	_check("G13-3 (side, index) 不跨侧命中", cross.is_empty())
+	var miss: Dictionary = sim.call("_unit_by_side_id", units, 0, "g13_dup", 7)
+	_check("G13-3 (side, index) 找不到时返回空（不回退到 id）", miss.is_empty())
+	var by_id: Dictionary = sim.call("_unit_by_side_id", units, 0, "g13_dup")
+	_check_eq("G13-3 (side, id) 回退取首个匹配（与改动前一致）", int(by_id.get("index", -1)), 0)
+	var empty_id: Dictionary = sim.call("_unit_by_side_id", units, 0, "")
+	_check("G13-3 空 id 回退路径返回空", empty_id.is_empty())
+
+
+## G13-4 确定性：新增字段不得破坏确定性（hash 全同 + canonical_json 重算一致）。
+func _g13_determinism() -> void:
+	_group = "G13"
+	if not _require([PATH_SIM, PATH_SYNERGY], ["DataRegistry"]):
+		return
+	var sim := _script(PATH_SIM)
+	var resolver := _script(PATH_SYNERGY)
+	var reg := _autoload("DataRegistry")
+	var syn_table: Dictionary = reg.get("synergies")
+	var camp := _g11_camp_elements()
+	var snap := _g13_dup_snapshot(resolver, syn_table, camp)
+	var first := str((sim.call("simulate", snap, MECH_SEED) as Dictionary).get("replay_hash", ""))
+	var stable := not first.is_empty()
+	for i in range(100):
+		if str((sim.call("simulate", snap, MECH_SEED) as Dictionary).get("replay_hash", "")) != first:
+			stable = false
+			break
+	_check("G13-4 同 snapshot+seed ×100 hash 全同（%s…）" % first.substr(0, 12), stable)
+	var res: Dictionary = sim.call("simulate", snap, MECH_SEED)
+	var canonical := str(sim.call("canonical_json", res.get("log", [])))
+	_check_eq("G13-4 canonical_json(log) 重算 == replay_hash", _sha256_hex(canonical), str(res.get("replay_hash", "")))
+
+
+## G13-5 回放器未被打破：新增字段后 A2 回放器终态仍与 result.units 逐项一致。
+func _g13_replay_intact() -> void:
+	_group = "G13"
+	if not _require([PATH_STAGE], []):
+		return
+	var stage_scene := load(PATH_STAGE) as PackedScene
+	if stage_scene == null:
+		_skip("battle_stage.tscn 未就绪")
+		return
+	var battles := _g12_collect_battles(MATCH_SEED)
+	_check("G13-5 收集到真实战斗（%d 场）" % battles.size(), battles.size() > 0)
+	if battles.is_empty():
+		return
+	var stage = stage_scene.instantiate()
+	add_child(stage)
+	# turbo：同步播完全部事件（无头自检口径，与 G12-3 一致）——否则读到的是初始态。
+	stage.call("set_turbo", true)
+	var diffs: Array[String] = []
+	for b in battles:
+		var bd: Dictionary = b
+		var res: Dictionary = bd.get("result", {})
+		stage.call("setup", bd.get("snapshot", {}), res)
+		stage.call("start_replay")
+		var states: Array = stage.call("get_unit_states")
+		for m in _g12_diff(states, res.get("units", [])):
+			diffs.append(m)
+	_check("G13-5 回放终态仍与 result.units 逐场一致", diffs.is_empty())
+	if not diffs.is_empty():
+		_check("G13-5 对账差异：" + "；".join(diffs.slice(0, 5)), false)
 	stage.queue_free()
