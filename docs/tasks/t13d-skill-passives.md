@@ -293,6 +293,98 @@ A1 已合并 main（`383bd65`，PR #16）。8 个 `skill_passive` 仍未实装�
 
 **A3 必修（由 A1 引入）**：`ui/battle_stage.gd:804` 的 `_ev_status_applied()` 把飘字写死为「攻速↑」/「攻速提升」并画在 `actor` 身上。改动前 `status_applied` 只承载 `self_atk_speed_buff`（正确），现在护盾 / 嘲讽 / 破甲 / 攻击削弱 / 持续治疗全走这个 type → 效果在**目标**身上、画面却在**施法者**头上飘「攻速↑」。`_ev_status_expired()` 对 `reason: "cleanse"` 走默认分支飘「状态结束」。A3 必须按 `status_applied.status` 分派文案与作用单位。
 
+### A3-0 分支、范围与所有权
+
+分支 `feat/t13d-a3-stage`｜工作树 `D:/mydev/games/_wt/t13d-a3-stage`｜基点 main `c7c5d8b`（A2b 已合并 + EOF 空行修复）｜估时 1d
+
+- **只改 `ui/battle_stage.gd`**（必要时 `ui/battle_stage.tscn`，但优先与既有 `_make_unit_node()` 一样用代码建节点）+ `tests/smoke.gd`（增 G17 断言组）。
+- **不改 `core/` 任何文件**——A1/A2/A2b 的 core 契约已冻结。若发现「不改 core 就演不出来」，**停下来提请裁决**，不得自行改 core。
+- 不改 `characters/*.json` / `balance.json` / `synergies.json`。
+- 允许新增事件 type（同时加进 `KNOWN_EVENT_TYPES`，G12-2 保持绿），但**仅限既有 type 无法承载时**；本任务书列的演出项全部可由既有 type 承载，**预期零新增**。
+
+### A3-1 `status_applied` 按 status 分派（必修，最高优先级）
+
+core 实际发出的 10 种 status（已逐条核对 `core/combat/*.gd` 的 `_record` 点）：
+
+| status | actor | target | 附加字段 | 效果落在谁身上 |
+|---|---|---|---|---|
+| `self_atk_speed_buff` | 自身 | 无 | `stacks` / `duration` | actor |
+| `move_speed_buff` | 自身 | 无 | `value` | actor |
+| `aura_heal_received` | 光环源 | 受加成的友方 | `value` | **target** |
+| `damage_reduction` | 保护者 | 被保护的友方 | `value` | **target** |
+| `intent_reveal` | 谋士 | 被预测的敌方主攻 | 无 | **target** |
+| `armor_break` | 施法者 | 被破甲的敌方 | `ratio` / `duration` | **target** |
+| `shield` | 施法者 | 得盾者 | `amount` | **target** |
+| `taunt` | 嘲讽者 | 被迫转火嘲讽者的敌方 | `duration` | **target** |
+| `atk_debuff` | 施法者 | 被削弱的敌方 | `value` / `duration` | **target** |
+| `hot` | 施法者 | 受持续治疗的友方 | `ratio` / `duration` | **target** |
+
+要求：
+
+- 飘字 / 粒子 / ticker 文案按 status 分派；**效果单位按上表最后一列**（有 target 的必须画在 target，只有 actor 的画在 actor）。
+- 找不到对应单位时静默 `return`（与既有分支一致），不得 `push_error`。
+- 未知 status 走中性兜底文案，**不得再出现「攻速↑」误报**。
+- 带 `duration` 的 status 在单位 entry 上登记到期时间并在到期时清标记；无 `duration` 的（`shield` / `aura_heal_received` / `damage_reduction` / `intent_reveal` / `move_speed_buff`）按「整场有效」处理，单位阵亡或战斗结束时清空。
+- 状态标记的呈现建议在 `_make_unit_node()` 里加一行小图标（Label 或 ColorRect 色块），在 `_update_unit_view()` 里刷新。**不引入新纹理资源**（占位美术阶段只用色块 + 文字 + 粒子）。
+
+### A3-2 `status_expired` 的 cleanse 分支（必修）
+
+`_ev_status_expired()`（`ui/battle_stage.gd:829`）现在对 `reason: "cleanse"` 落默认分支飘「状态结束」。core 侧 cleanse 口径（`combat_simulator.gd:1153` `_cleanse_unit`）：`actor` = 状态拥有者，`status` = 被移除的 debuff 类型（`burn` / `atk_debuff` / `armor_break` / `taunt`），`reason = "cleanse"`。
+
+要求：`reason == "cleanse"` 时按被移除的 status 分派「驱散」文案（如「驱散·灼烧」），并清掉对应标记；不得落到默认「状态结束」。
+
+### A3-3 护盾条
+
+core 口径：护盾**无时长**，累加进 `unit["shield"]`；伤害事件带 `absorbed`（G14-4 已断言 `attack` 事件 `absorbed > 0`）；终态 `result.units[i].shield` 是权威值。
+
+要求：
+
+- `status_applied` 且 `status == "shield"` → `entry["shield"] += amount`；
+- 带 `absorbed` 的事件（`attack` / `skill` / `burn_tick` 等）→ `entry["shield"] = max(0, shield − absorbed)`；
+- `_apply_final_state()` 按 `result.units[i].shield` 落终态；
+- 血条旁加护盾条（与血条颜色区分），无护盾时隐藏。
+
+### A3-4 `skill` 事件的新语义
+
+`skill` 事件新增 additive 字段（core `combat_simulator.gd:918-923` 已发）：`shot`（int，>0 才发）、`pierce`（bool）、`aoe`（bool）。
+
+要求：
+
+- `SKILL_EFFECT_NAMES`（`ui/battle_stage.gd:51`）现在只有 3 项，A1 实装了 10 种 `effect_type`：`dash_damage` / `blink_strike` / `piercing_shot` / `multi_shot` / `single_burst_armor_break` / `aoe_magic_burn` / `shield_and_cleanse` / `taunt_shield` / `cleanse_allies_weaken_enemies` / `heal_over_time`。补全中文名表，不留空项。
+- `shot > 0` 演出多发（每发一次前冲 / 粒子，文案带发数）；`pierce` 画贯穿弹道（从 actor 穿过 target 继续延伸的线）；`aoe` 在 target 位置画范围圈（半径参数不可得时用固定视觉半径，**不得为演出改 core 或 JSON**）。
+
+### A3-5 闪现位移
+
+`move` 事件带 `blink: true`（core `combat_simulator.gd:977`）。`_ev_displace()`（`ui/battle_stage.gd:681`）现在一律 tween 滑动。
+
+要求：`blink == true` 时不滑动——原位置留一个淡出残影，单位直接出现在落点并做一次缩放脉冲；ticker 文案用「瞬闪」。
+
+### A3-6 断言（G17）
+
+在 `tests/smoke.gd` 增 G17 断言组（smoke 已有无头实例化回放器的先例：`_g12` / `_g13` / `_g15` / `_g16` 里 `load(PATH_STAGE)` + `instantiate()`，G17 照此办理）：
+
+- **G17-1** 每个 status 的演出单位正确：8 种 target 型必须落在 target、2 种自身型落在 actor。
+- **G17-2** `reason == "cleanse"` 走驱散分支，不再落默认「状态结束」。
+- **G17-3** 护盾条随 `status_applied(shield)` 增加、随 `absorbed` 减少、终态与 `result.units[].shield` 一致。
+- **G17-4** `skill` 的 `shot` / `pierce` / `aoe` 与 `move` 的 `blink` 都有对应演出分支；字段缺失时不报错。
+- **G17-5** G12-2 仍绿；未知事件 type 计数仍为 0。
+- **G17-6** 确定性与对账：同 seed 两次回放的 ticker 序列一致；`skip()` 后终态一致。
+
+### A3-7 明确不做
+
+- 不改 `core/`；不改 `characters/*.json` / `balance.json` / `synergies.json`。
+- 不做难度调参、不动基线。
+- 不引入新美术资源。
+- 不改棋盘模型（斥候跨中线绕后归 T13c）。
+- 不做包体优化、不动 `export_presets.cfg`。
+
+### A3-8 验收
+
+- 无头 smoke：`通过 398 + G17 条 / 失败 0 / 跳过 0`，exit 0；**G1–G16 的计数与文案一字未改**。
+- `--baseline` 5 个 seed 的胜率 / 总分 / 逐回合 `replay_hash` 与 A2b **完全一致**（回放器改动不得影响模拟）。
+- `git diff --check <base>..HEAD` exit 0；GDScript 文件以换行结尾；不引入 CRLF。
+- 浏览器目视验证（推荐）：起试玩服务 → 打一场带技能的战斗 → 截图确认 status 飘字落在正确单位上；截图放工作树外或 `export/screenshots/`（已 gitignore），**不要提交进仓库**。
+
 ---
 
 ## A1 合并记录（2026-12-03）
@@ -403,4 +495,3 @@ A1 已合并 main（`383bd65`，PR #16）。8 个 `skill_passive` 仍未实装�
 - 不改 `balance.json` / `synergies.json` / `characters/*.json`。
 - 不做难度调参。
 - 不新增事件 type、不改既有字段名或语义、不改 `_spread_targets` 判据、不改羁绊传播路径。
-
