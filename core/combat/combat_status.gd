@@ -24,6 +24,13 @@ extends RefCounted
 const TYPE_BURN := "burn"
 const TYPE_HOT := "hot"
 const TYPE_ATK_BUFF := "atk_buff"
+## T13d A1：新增 3 种状态（破甲 / 攻击削弱 / 嘲讽）——字段固定、到期自动移除、结算顺序不变。
+const TYPE_ARMOR_BREAK := "armor_break"
+const TYPE_ATK_DEBUFF := "atk_debuff"
+const TYPE_TAUNT := "taunt"
+
+## 可被驱散（cleanse）清除的 debuff 类型——hot / atk_buff / 护盾**不动**。
+const DEBUFF_TYPES := [TYPE_BURN, TYPE_ATK_DEBUFF, TYPE_ARMOR_BREAK, TYPE_TAUNT]
 
 
 ## 取单位状态数组（引用，可就地修改）。
@@ -109,6 +116,8 @@ static func add_atk_buff(unit: Dictionary, value: float, duration: float) -> voi
 
 
 ## 攻击力加成比例合计（atk_buff 未到期条目求和）。
+## T13d A1：口径**不变**（仍是 Σ atk_buff.value）——削弱走 atk_debuff 单独汇总，
+## 两者在 atk_multiplier() 里同乘区相减。
 static func atk_bonus(unit: Dictionary) -> float:
 	var total := 0.0
 	for st in statuses(unit):
@@ -116,6 +125,78 @@ static func atk_bonus(unit: Dictionary) -> float:
 		if str(sd.get("type", "")) == TYPE_ATK_BUFF:
 			total += float(sd.get("value", 0.0))
 	return total
+
+
+## 施加破甲（可叠加，各自独立计时）。ratio = 破甲比例（0~0.9）。
+static func add_armor_break(unit: Dictionary, ratio: float, duration: float) -> void:
+	var list := statuses(unit)
+	list.append({"type": TYPE_ARMOR_BREAK, "remaining": duration, "ratio": ratio})
+	unit["status_effects"] = list
+
+
+## 施加攻击削弱（可叠加，各自独立计时）。value = 攻击削弱比例。
+static func add_atk_debuff(unit: Dictionary, value: float, duration: float) -> void:
+	var list := statuses(unit)
+	list.append({"type": TYPE_ATK_DEBUFF, "remaining": duration, "value": value})
+	unit["status_effects"] = list
+
+
+## 施加嘲讽（记被谁嘲讽）。到期自动移除；嘲讽者死亡后目标选择自动忽略（见 target_selector）。
+static func add_taunt(unit: Dictionary, source: String, source_index: int, duration: float) -> void:
+	var list := statuses(unit)
+	list.append({"type": TYPE_TAUNT, "remaining": duration, "source": source, "source_index": source_index})
+	unit["status_effects"] = list
+
+
+## 破甲比例合计（armor_break 条目 ratio 之和）。
+static func armor_break_total(unit: Dictionary) -> float:
+	var total := 0.0
+	for st in statuses(unit):
+		var sd: Dictionary = st
+		if str(sd.get("type", "")) == TYPE_ARMOR_BREAK:
+			total += float(sd.get("ratio", 0.0))
+	return total
+
+
+## 攻击削弱比例合计（atk_debuff 条目 value 之和）。
+static func atk_debuff_total(unit: Dictionary) -> float:
+	var total := 0.0
+	for st in statuses(unit):
+		var sd: Dictionary = st
+		if str(sd.get("type", "")) == TYPE_ATK_DEBUFF:
+			total += float(sd.get("value", 0.0))
+	return total
+
+
+## 攻击有效倍率：max(0.1, 1 + Σ atk_buff − Σ atk_debuff)（同乘区相减，下限 0.1）。
+static func atk_multiplier(unit: Dictionary) -> float:
+	return maxf(0.1, 1.0 + atk_bonus(unit) - atk_debuff_total(unit))
+
+
+## 嘲讽来源（未到期的 taunt 条目；没有则返回空字典）。
+static func taunt_source(unit: Dictionary) -> Dictionary:
+	for st in statuses(unit):
+		var sd: Dictionary = st
+		if str(sd.get("type", "")) == TYPE_TAUNT:
+			return sd
+	return {}
+
+
+## 驱散全部 debuff（burn / atk_debuff / armor_break / taunt）。
+## 不动 hot / atk_buff / 护盾（护盾是 unit["shield"] 字段，不在状态容器里）。
+## 返回被移除的条目（施加序）——调用方负责记 status_expired 事件。
+static func cleanse_debuffs(unit: Dictionary) -> Array:
+	var list := statuses(unit)
+	var kept: Array = []
+	var removed: Array = []
+	for st in list:
+		var sd: Dictionary = st
+		if DEBUFF_TYPES.has(str(sd.get("type", ""))):
+			removed.append(sd)
+		else:
+			kept.append(sd)
+	unit["status_effects"] = kept
+	return removed
 
 
 ## 灼烧每秒伤害合计（burn 条目 dps 之和；dps 已含层数）。

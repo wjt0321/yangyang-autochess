@@ -66,6 +66,35 @@ static func on_attack_hit(attacker: Dictionary, target: Dictionary, effects: Arr
 		_apply_burn(attacker, target, effect, effects, camp_elements, log, tick, elapsed)
 
 
+## T13d A1：技能附灼烧（朱雀谋士主动「aoe_magic_burn」）——
+## 事件口径**复用 _apply_burn**（burn_applied：source / source_index / stacks / dps），
+## 数值口径由调用方按技能口径给出（有效攻击 × burn_dps_ratio），每次施放叠 1 层
+## （上限取 balance.json combat_mechanics.burn.max_stacks）。
+static func apply_skill_burn(attacker: Dictionary, target: Dictionary, dps_per_stack: float,
+		duration: float, max_stacks: int, log: Array, tick: int, elapsed: float) -> void:
+	if not bool(target.get("is_alive", false)):
+		return
+	var source := str(attacker.get("id", ""))
+	var source_index := int(attacker.get("index", -1))
+	var group := source + GROUP_BURN
+	Status.add_burn(target, source, group, dps_per_stack, duration, max_stacks, false, true, source_index)
+	var stacks := 0
+	var dps := 0.0
+	for st in Status.statuses(target):
+		var sd: Dictionary = st
+		if str(sd.get("type", "")) == Status.TYPE_BURN and str(sd.get("group", "")) == group:
+			stacks = int(sd.get("stacks", 0))
+			dps = float(sd.get("dps", 0.0))
+	var applied_fields := {}
+	applied_fields.merge(EventLog.actor_fields(attacker))
+	applied_fields.merge(EventLog.target_fields(target))
+	applied_fields["source"] = source
+	applied_fields["source_index"] = source_index
+	applied_fields["stacks"] = stacks
+	applied_fields["dps"] = dps
+	_record(log, tick, elapsed, "burn_applied", applied_fields)
+
+
 ## 击杀后的机制结算（`on_kill` 事件：白虎·金 4 档攻击增益）。
 static func on_kill(killer: Dictionary, effects: Array, camp_elements: Dictionary, log: Array, tick: int, elapsed: float) -> void:
 	for effect: Dictionary in effects:

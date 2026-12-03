@@ -15,6 +15,23 @@ const Status = preload("res://core/combat/combat_status.gd")
 const EventLog = preload("res://core/combat/combat_event_log.gd")
 const TICK_SECONDS := 0.1
 const MAX_TICKS := 400
+
+## T13d A1：已实装的主动技能 effect_type 清单（10 种 = 7 个新实装 + 3 个语义补全）。
+const SKILL_EFFECTS := [
+	"dash_damage", "blink_strike", "piercing_shot", "multi_shot",
+	"single_burst_armor_break", "aoe_magic_burn", "shield_and_cleanse",
+	"taunt_shield", "cleanse_allies_weaken_enemies", "heal_over_time",
+]
+
+## T13d A1：target_rule 清单（8 种）——并列一律按单位数组序取第一个。
+const RULE_NEAREST := "nearest_enemy"
+const RULE_BACKLINE_LOW_HP := "enemy_backline_lowest_hp"
+const RULE_HIGHEST_ATK := "enemy_highest_atk"
+const RULE_CLUSTER := "enemy_cluster_aoe"
+const RULE_ALL_ALLIES := "all_allies"
+const RULE_ALL_BOTH := "all_allies_and_enemies"
+const RULE_ALLY_LOW_HP := "ally_lowest_hp"
+const RULE_SELF_AROUND := "self_around_enemies"
 const OVERTIME_START := 25.0
 const OVERTIME_WINDOW := 15.0
 const OVERTIME_CC_IMMUNE_AT := 33.0
@@ -102,7 +119,8 @@ static func simulate(snapshot: Dictionary, seed: int) -> Dictionary:
 			_tick_move(unit, enemies, units, board, tick, elapsed, log)
 			_tick_attack(unit, enemies, tick, elapsed, log, rng, modifiers, element_mods, all_mechanics, camp_elements)
 			if _has_living(enemies):
-				_tick_skill(unit, enemies, tick, elapsed, log, modifiers, element_mods, all_mechanics, camp_elements)
+				# T13d A1：技能需要「全体单位」（群体目标）与战场尺寸（位移落点），一并传入。
+				_tick_skill(unit, enemies, units, board, tick, elapsed, log, rng, modifiers, element_mods, all_mechanics, camp_elements)
 			if not _has_living(enemies):
 				break
 		if not _has_living(units_a) or not _has_living(units_b):
@@ -237,9 +255,10 @@ static func _tick_move(unit: Dictionary, enemies: Array, units: Array, board: Di
 	if not _has_living(enemies):
 		return
 	# 够得着就不动（射程口径含技能位移格数，与 _tick_skill 一致）。
-	if Targets.nearest_enemy(unit, enemies, _effective_reach(unit)) != null:
+	# T13d A1：尊重嘲讽——嘲讽者在射程外时也算「够不着」，照常向嘲讽者靠近。
+	if Targets.nearest_enemy(unit, enemies, _effective_reach(unit), true) != null:
 		return
-	var target: Variant = Targets.nearest_enemy(unit, enemies)
+	var target: Variant = Targets.nearest_enemy(unit, enemies, INF, true)
 	if target == null:
 		return
 	var side := int(unit.get("side", 0))
@@ -282,7 +301,8 @@ static func _tick_attack(unit: Dictionary, enemies: Array, tick: int, elapsed: f
 	var stats: Dictionary = unit.stats
 	var interval := maxf(0.05, float(stats.get("atk_interval", 1.0)))
 	while float(unit.attack_remaining) <= EPSILON:
-		var target: Variant = Targets.nearest_enemy(unit, enemies, float(stats.get("range", 1.0)))
+		# T13d A1：普攻目标选择尊重嘲讽（技能目标不受影响）。
+		var target: Variant = Targets.nearest_enemy(unit, enemies, float(stats.get("range", 1.0)), true)
 		if target == null:
 			unit["attack_remaining"] = 0.0
 			return
@@ -294,7 +314,8 @@ static func _tick_attack(unit: Dictionary, enemies: Array, tick: int, elapsed: f
 		var gen_bonus := Effects.generating_bonus(unit, element_mods)
 		var ov_bonus := Effects.overcoming_bonus(unit, target, element_mods)
 		var raw_damage := _effective_atk(unit) * float(modifiers.damage) * (1.0 + gen_bonus) * (1.0 + ov_bonus)
-		var hit := Damage.apply_detailed(target, raw_damage, false, float(unit.get("armor_pen", 0.0)))
+		# T13d A1：有效破甲 = 攻击方 armor_pen + 目标破甲合计（clamp 0~0.9）。
+		var hit := Damage.apply_detailed(target, raw_damage, false, _effective_pen(unit, target))
 		var hp_damage := float(hit.get("hp_damage", 0.0))
 		# T13a A1-1：伤害事件带 actor/target 引用 + 伤害后血量 + 护盾吸收量。
 		var fields := {}
@@ -311,9 +332,10 @@ static func _tick_attack(unit: Dictionary, enemies: Array, tick: int, elapsed: f
 		_record_death(target, unit, tick, elapsed, log, mechanic_effects, camp_elements, "attack")
 
 ## T10：攻击力有效值 = 基础攻击 × (1 + 攻击增益)（击杀强化 buff，combat_status 汇总）。
+## T13d A1：同乘区再减攻击削弱 → 基础攻击 × max(0.1, 1 + Σatk_buff − Σatk_debuff)。
 static func _effective_atk(unit: Dictionary) -> float:
 	var stats: Dictionary = unit.get("stats", {})
-	return float(stats.get("atk", 0.0)) * (1.0 + Status.atk_bonus(unit))
+	return float(stats.get("atk", 0.0)) * Status.atk_multiplier(unit)
 
 
 ## T1b：hp_regen 光环（玄武·水 tier4）——每秒回复 max_hp×value；
@@ -380,7 +402,14 @@ static func _apply_on_hit(unit: Dictionary, tick: int, elapsed: float, log: Arra
 	_record(log, tick, elapsed, "status_applied", fields)
 
 
-static func _tick_skill(unit: Dictionary, enemies: Array, tick: int, elapsed: float, log: Array, modifiers: Dictionary, element_mods: Dictionary, mechanic_effects: Array, camp_elements: Dictionary) -> void:
+## T13d A1：主动技能实装。
+## - `target_rule` 真正分派（8 种规则见 _skill_targets）——不再一律打最近敌人。
+## - 10 种 `effect_type` 全部实装（7 个新实装 + 3 个语义补全）。
+## - 事件契约：**不新增事件 type**，新语义一律挂在既有 type 上（skill / status_applied /
+##   status_expired / move / burn_applied），只加字段（shot / pierce / aoe / status /
+##   ratio / value / duration / amount / reason / blink）。
+## - 确定性：无 time / os 熵；遍历按数组序；并列取数组序第一个；多发按 shot 序消耗 RNG。
+static func _tick_skill(unit: Dictionary, enemies: Array, units: Array, board: Dictionary, tick: int, elapsed: float, log: Array, rng: RandomNumberGenerator, modifiers: Dictionary, element_mods: Dictionary, mechanic_effects: Array, camp_elements: Dictionary) -> void:
 	var active: Dictionary = unit.skill_active
 	if active.is_empty() or active.get("trigger", "") != "cooldown":
 		return
@@ -388,37 +417,531 @@ static func _tick_skill(unit: Dictionary, enemies: Array, tick: int, elapsed: fl
 	if float(unit.skill_remaining) > EPSILON:
 		return
 	var effect := str(active.get("effect_type", ""))
-	if effect not in ["dash_damage", "blink_strike", "piercing_shot"]:
+	if effect not in SKILL_EFFECTS:
 		return
 	var params: Dictionary = active.get("params", {})
+	var rule := str(active.get("target_rule", RULE_NEAREST))
 	var stats: Dictionary = unit.stats
 	var skill_range := float(stats.get("range", 1.0))
 	if effect == "dash_damage":
 		skill_range += maxf(0.0, float(params.get("dash_cells", 0.0)))
-	var target: Variant = Targets.nearest_enemy(unit, enemies, skill_range)
-	if target == null:
+	var targets := _skill_targets(unit, enemies, units, rule, params, board, skill_range)
+	if targets.is_empty():
+		# 没有合法目标（不在射程内 / 规则无候选）→ 不消耗冷却，下一 tick 再试（沿用改动前行为）。
 		unit["skill_remaining"] = 0.0
 		return
-	# T1b 乘区顺序固定：技能伤害 × 加时伤害 × 技能威力光环 × (1+相生) × (1+相克) → 护甲减免。
-	# T10：升星技能倍率 skill_mult 乘在技能倍率位（快照顶层键，缺省 1.0）；攻击增益同普攻计入攻击力项。
+	# 冷却在效果结算前锁定（多发 / 穿透的 RNG 与事件顺序因此固定）。
+	unit["skill_remaining"] = float(unit.skill_remaining) + maxf(0.0, float(active.get("cooldown", 0.0)))
+	match effect:
+		"dash_damage":
+			_skill_dash(unit, targets[0], units, board, params, tick, elapsed, log, modifiers, element_mods, mechanic_effects, camp_elements)
+		"blink_strike":
+			_skill_blink(unit, targets[0], units, board, params, tick, elapsed, log, modifiers, element_mods, mechanic_effects, camp_elements)
+		"piercing_shot":
+			_skill_pierce(unit, targets[0], enemies, params, tick, elapsed, log, modifiers, element_mods, mechanic_effects, camp_elements)
+		"multi_shot":
+			_skill_multi_shot(unit, targets[0], params, tick, elapsed, log, rng, modifiers, element_mods, mechanic_effects, camp_elements)
+		"single_burst_armor_break":
+			_skill_burst_break(unit, targets[0], params, tick, elapsed, log, modifiers, element_mods, mechanic_effects, camp_elements)
+		"aoe_magic_burn":
+			_skill_aoe_burn(unit, targets, params, tick, elapsed, log, modifiers, element_mods, mechanic_effects, camp_elements)
+		"shield_and_cleanse":
+			_skill_shield_cleanse(unit, targets[0], params, tick, elapsed, log)
+		"taunt_shield":
+			_skill_taunt_shield(unit, targets, params, tick, elapsed, log)
+		"cleanse_allies_weaken_enemies":
+			_skill_cleanse_weaken(unit, targets, params, tick, elapsed, log)
+		"heal_over_time":
+			_skill_heal_over_time(unit, targets, params, tick, elapsed, log)
+
+
+## 技能目标选取（8 种 target_rule；并列一律取单位数组序第一个）。
+## - nearest_enemy：沿用 Targets.nearest_enemy（受 skill_range 约束）。
+## - enemy_backline_lowest_hp：敌方后排（逻辑 y=1）里 current_hp 最低者。
+##   T13d A1 裁决：闪现是位移技能（位移不受 dash_cells 限制），**不设射程门槛**——
+##   4 行战场上我方最近只能到战场 row2，敌方后排恒在 row0（曼哈顿 ≥2），
+##   若按 melee 射程门槛该技能将永不释放（与 G14-1「10 只羊各释放一次」冲突）。
+## - enemy_highest_atk：射程内 stats.atk 最高者（射程门槛与 nearest_enemy 同口径）。
+## - enemy_cluster_aoe：敌方最密集格（半径 params.radius_cells）内的全部敌方。
+## - all_allies：全体存活友方（含施法者自身）。
+## - all_allies_and_enemies：全体存活单位（友方在前、敌方在后，各自数组序）。
+## - ally_lowest_hp：友方 current_hp 最低者（含自身）。
+## - self_around_enemies：以自身为中心、战场曼哈顿 ≤1 的存活敌方。
+static func _skill_targets(unit: Dictionary, enemies: Array, units: Array, rule: String, params: Dictionary, board: Dictionary, skill_range: float) -> Array:
+	match rule:
+		RULE_BACKLINE_LOW_HP:
+			return _backline_lowest_hp(enemies)
+		RULE_HIGHEST_ATK:
+			return _highest_atk_in_range(unit, enemies, skill_range)
+		RULE_CLUSTER:
+			return _cluster_targets(enemies, params)
+		RULE_ALL_ALLIES:
+			return _living_side(units, int(unit.get("side", 0)))
+		RULE_ALL_BOTH:
+			var out: Array = []
+			out.append_array(_living_side(units, int(unit.get("side", 0))))
+			out.append_array(_living_side(units, 1 - int(unit.get("side", 0))))
+			return out
+		RULE_ALLY_LOW_HP:
+			return _ally_lowest_hp(units, int(unit.get("side", 0)))
+		RULE_SELF_AROUND:
+			return _around_enemies(unit, enemies)
+		_:
+			# nearest_enemy 与未知规则都走最近敌人（未知规则保守回落）。
+			var t: Variant = Targets.nearest_enemy(unit, enemies, skill_range)
+			return [] if t == null else [t]
+
+
+## 敌方后排（逻辑 y=1）里当前血量最低者；并列取数组序第一个。
+static func _backline_lowest_hp(enemies: Array) -> Array:
+	var best: Dictionary = {}
+	for enemy: Dictionary in enemies:
+		if not bool(enemy.get("is_alive", false)):
+			continue
+		var cell: Vector2i = enemy.get("cell", Vector2i.ZERO)
+		if cell.y != 1:
+			continue
+		if best.is_empty() or float(enemy.get("current_hp", 0.0)) < float(best.get("current_hp", 0.0)):
+			best = enemy
+	return [] if best.is_empty() else [best]
+
+
+## 射程内攻击力最高的敌方；并列取数组序第一个。
+static func _highest_atk_in_range(unit: Dictionary, enemies: Array, skill_range: float) -> Array:
+	var origin := Targets.battle_cell(int(unit.get("side", 0)), unit.get("cell", Vector2i.ZERO))
+	var best: Dictionary = {}
+	var best_atk := -INF
+	for enemy: Dictionary in enemies:
+		if not bool(enemy.get("is_alive", false)):
+			continue
+		var ecell := Targets.battle_cell(int(enemy.get("side", 0)), enemy.get("cell", Vector2i.ZERO))
+		if float(Targets.grid_distance(origin, ecell)) > skill_range:
+			continue
+		var estats: Dictionary = enemy.get("stats", {})
+		var eatk := float(estats.get("atk", 0.0))
+		if eatk > best_atk:
+			best_atk = eatk
+			best = enemy
+	return [] if best.is_empty() else [best]
+
+
+## 敌方最密集格：以每个存活敌方为中心，半径 params.radius_cells 内敌方数最多者；
+## 并列取数组序第一个；该中心格半径内的全部存活敌方为受影响目标。
+static func _cluster_targets(enemies: Array, params: Dictionary) -> Array:
+	var radius := maxi(0, int(params.get("radius_cells", 0)))
+	var center: Dictionary = {}
+	var best_count := -1
+	for enemy: Dictionary in enemies:
+		if not bool(enemy.get("is_alive", false)):
+			continue
+		var ecell := Targets.battle_cell(int(enemy.get("side", 0)), enemy.get("cell", Vector2i.ZERO))
+		var count := 0
+		for other: Dictionary in enemies:
+			if not bool(other.get("is_alive", false)):
+				continue
+			var ocell := Targets.battle_cell(int(other.get("side", 0)), other.get("cell", Vector2i.ZERO))
+			if Targets.grid_distance(ecell, ocell) <= radius:
+				count += 1
+		if count > best_count:
+			best_count = count
+			center = enemy
+	if center.is_empty():
+		return []
+	var ccell := Targets.battle_cell(int(center.get("side", 0)), center.get("cell", Vector2i.ZERO))
+	var out: Array = []
+	for other: Dictionary in enemies:
+		if not bool(other.get("is_alive", false)):
+			continue
+		var ocell := Targets.battle_cell(int(other.get("side", 0)), other.get("cell", Vector2i.ZERO))
+		if Targets.grid_distance(ccell, ocell) <= radius:
+			out.append(other)
+	return out
+
+
+## 某阵营全部存活单位（数组序）。
+static func _living_side(units: Array, side: int) -> Array:
+	var out: Array = []
+	for unit: Dictionary in units:
+		if int(unit.get("side", 0)) != side:
+			continue
+		if not bool(unit.get("is_alive", false)):
+			continue
+		out.append(unit)
+	return out
+
+
+## 友方当前血量最低者（含自身）；并列取数组序第一个。
+static func _ally_lowest_hp(units: Array, side: int) -> Array:
+	var best: Dictionary = {}
+	for unit: Dictionary in units:
+		if int(unit.get("side", 0)) != side:
+			continue
+		if not bool(unit.get("is_alive", false)):
+			continue
+		if best.is_empty() or float(unit.get("current_hp", 0.0)) < float(best.get("current_hp", 0.0)):
+			best = unit
+	return [] if best.is_empty() else [best]
+
+
+## 以自身为中心、战场曼哈顿距离 ≤1 的全部存活敌方。
+static func _around_enemies(unit: Dictionary, enemies: Array) -> Array:
+	var origin := Targets.battle_cell(int(unit.get("side", 0)), unit.get("cell", Vector2i.ZERO))
+	var out: Array = []
+	for enemy: Dictionary in enemies:
+		if not bool(enemy.get("is_alive", false)):
+			continue
+		var ecell := Targets.battle_cell(int(enemy.get("side", 0)), enemy.get("cell", Vector2i.ZERO))
+		if Targets.grid_distance(origin, ecell) <= 1:
+			out.append(enemy)
+	return out
+
+
+## 技能伤害原始值（沿用改动前的乘区顺序：有效攻击 × 技能倍率 × 升星倍率 × 加时伤害 ×
+## 技能威力光环 × (1+相生) × (1+相克)）。
+static func _skill_raw_damage(unit: Dictionary, target: Dictionary, params: Dictionary, modifiers: Dictionary, element_mods: Dictionary, mult_key: String = "damage_mult") -> float:
 	var gen_bonus := Effects.generating_bonus(unit, element_mods)
 	var ov_bonus := Effects.overcoming_bonus(unit, target, element_mods)
 	var skill_power := 1.0 + float(unit.get("skill_power", 0.0))
 	var skill_mult := float(unit.get("skill_mult", 1.0))
-	var raw_damage := _effective_atk(unit) * float(params.get("damage_mult", 1.0)) * skill_mult * float(modifiers.damage) * skill_power * (1.0 + gen_bonus) * (1.0 + ov_bonus)
-	var hit := Damage.apply_detailed(target, raw_damage, false, float(unit.get("armor_pen", 0.0)))
-	var hp_damage := float(hit.get("hp_damage", 0.0))
-	unit["skill_remaining"] = float(unit.skill_remaining) + maxf(0.0, float(active.get("cooldown", 0.0)))
+	return _effective_atk(unit) * float(params.get(mult_key, 1.0)) * skill_mult * float(modifiers.damage) * skill_power * (1.0 + gen_bonus) * (1.0 + ov_bonus)
+
+
+## 有效破甲比例 = clamp(攻击方 armor_pen + 目标破甲合计, 0, 0.9)（魔法不吃破甲）。
+static func _effective_pen(attacker: Dictionary, target: Dictionary) -> float:
+	return clampf(float(attacker.get("armor_pen", 0.0)) + Status.armor_break_total(target), 0.0, 0.9)
+
+
+## 技能伤害结算（物理吃破甲 / 魔法吃魔抗）。
+static func _skill_apply_damage(unit: Dictionary, target: Dictionary, raw: float, is_magic: bool) -> Dictionary:
+	if is_magic:
+		return Damage.apply_detailed(target, raw, true, 0.0)
+	return Damage.apply_detailed(target, raw, false, _effective_pen(unit, target))
+
+
+## 技能伤害事件（既有 type「skill」+ additive 字段 shot / pierce / aoe）。
+static func _record_skill_hit(unit: Dictionary, target: Dictionary, effect: String, hit: Dictionary,
+		log: Array, tick: int, elapsed: float, shot: int = 0, pierce: bool = false, aoe: bool = false) -> void:
 	var fields := {}
 	fields.merge(EventLog.actor_fields(unit))
 	fields.merge(EventLog.target_fields(target))
 	fields["effect"] = effect
-	fields["amount"] = _round4(hp_damage)
+	fields["amount"] = _round4(float(hit.get("hp_damage", 0.0)))
 	fields["absorbed"] = _round4(float(hit.get("absorbed", 0.0)))
 	fields["target_hp_after"] = _round4(float(target.get("current_hp", 0.0)))
 	fields["target_max_hp"] = _round4(float(target.get("max_hp", 0.0)))
+	if shot > 0:
+		fields["shot"] = shot
+	if pierce:
+		fields["pierce"] = true
+	if aoe:
+		fields["aoe"] = true
 	_record(log, tick, elapsed, "skill", fields)
+
+
+## dash_damage（冲锋）：先向目标冲刺最多 dash_cells 格（发既有 move 事件），再结算物理伤害。
+static func _skill_dash(unit: Dictionary, target: Dictionary, units: Array, board: Dictionary, params: Dictionary,
+		tick: int, elapsed: float, log: Array, modifiers: Dictionary, element_mods: Dictionary,
+		mechanic_effects: Array, camp_elements: Dictionary) -> void:
+	_dash_towards(unit, target, maxi(0, int(params.get("dash_cells", 0.0))), units, board, tick, elapsed, log)
+	var raw := _skill_raw_damage(unit, target, params, modifiers, element_mods)
+	var hit := _skill_apply_damage(unit, target, raw, false)
+	_record_skill_hit(unit, target, "dash_damage", hit, log, tick, elapsed)
 	_record_death(target, unit, tick, elapsed, log, mechanic_effects, camp_elements, "skill")
+
+
+## 向目标冲刺最多 cells 格（复用 step_towards + occupied 口径；落点非法则原地不动）。
+static func _dash_towards(unit: Dictionary, target: Dictionary, cells: int, units: Array, board: Dictionary,
+		tick: int, elapsed: float, log: Array) -> void:
+	if cells <= 0:
+		return
+	var rows := maxi(1, int(board.get("rows", 2)))
+	var cols := maxi(1, int(board.get("cols", 5)))
+	var occupied := Targets.occupied_cells(units)
+	var from_cell: Vector2i = unit.get("cell", Vector2i.ZERO)
+	var to_cell := from_cell
+	var side := int(unit.get("side", 0))
+	var target_side := int(target.get("side", 1 - side))
+	for i in cells:
+		var next_cell := Targets.step_towards(side, to_cell, target_side, target.get("cell", Vector2i.ZERO), rows, cols, occupied)
+		if next_cell == to_cell:
+			break
+		to_cell = next_cell
+	if to_cell == from_cell:
+		return
+	unit["cell"] = to_cell
+	var fields := {}
+	fields.merge(EventLog.actor_fields(unit))
+	fields.merge(EventLog.move_fields(from_cell, to_cell))
+	_record(log, tick, elapsed, "move", fields)
+
+
+## blink_strike（斥候）：闪现到与目标相邻的空格（move 事件带 blink: true），再结算伤害。
+## 无合法落点 → 原地不动、照常伤害。
+static func _skill_blink(unit: Dictionary, target: Dictionary, units: Array, board: Dictionary, params: Dictionary,
+		tick: int, elapsed: float, log: Array, modifiers: Dictionary, element_mods: Dictionary,
+		mechanic_effects: Array, camp_elements: Dictionary) -> void:
+	var landing := _blink_landing(unit, target, units, board)
+	if not landing.is_empty():
+		var from_cell: Vector2i = unit.get("cell", Vector2i.ZERO)
+		var to_cell: Vector2i = landing.get("cell", from_cell)
+		unit["cell"] = to_cell
+		var fields := {}
+		fields.merge(EventLog.actor_fields(unit))
+		fields.merge(EventLog.move_fields(from_cell, to_cell))
+		fields["blink"] = true
+		_record(log, tick, elapsed, "move", fields)
+	var raw := _skill_raw_damage(unit, target, params, modifiers, element_mods)
+	var hit := _skill_apply_damage(unit, target, raw, false)
+	_record_skill_hit(unit, target, "blink_strike", hit, log, tick, elapsed)
+	_record_death(target, unit, tick, elapsed, log, mechanic_effects, camp_elements, "skill")
+
+
+## 闪现落点：在本方棋盘内、与目标**逻辑格**曼哈顿距离 = 1 的空格中，取战场距离最近者
+## （并列取 x 小者）——即「尽量贴近目标、且不越出本方棋盘」。
+## T13d A1 裁决：任务书「优先靠近我方一侧」在 4 行战场上与「贴近目标」互斥
+## （敌方后排在战场 row0，本方只能在 row2~row3），取「贴近目标」口径并在此说明。
+## 返回空字典 = 无合法落点。
+static func _blink_landing(unit: Dictionary, target: Dictionary, units: Array, board: Dictionary) -> Dictionary:
+	var rows := maxi(1, int(board.get("rows", 2)))
+	var cols := maxi(1, int(board.get("cols", 5)))
+	var side := int(unit.get("side", 0))
+	var tcell: Vector2i = target.get("cell", Vector2i.ZERO)
+	var tbattle := Targets.battle_cell(int(target.get("side", 0)), tcell)
+	var occupied := Targets.occupied_cells(units)
+	var candidates: Array = []
+	for x in cols:
+		for y in rows:
+			var lcell := Vector2i(x, y)
+			if Targets.grid_distance(lcell, tcell) != 1:
+				continue
+			var lbattle := Targets.battle_cell(side, lcell)
+			if occupied.has(lbattle):
+				continue
+			candidates.append([Targets.grid_distance(lbattle, tbattle), x, y])
+	candidates.sort_custom(func(a, b):
+		var ad: Array = a
+		var bd: Array = b
+		if int(ad[0]) != int(bd[0]):
+			return int(ad[0]) < int(bd[0])
+		if int(ad[1]) != int(bd[1]):
+			return int(ad[1]) < int(bd[1])
+		return int(ad[2]) < int(bd[2]))
+	if candidates.is_empty():
+		return {}
+	var c: Array = candidates[0]
+	return {"cell": Vector2i(int(c[1]), int(c[2]))}
+
+
+## piercing_shot（射手）：主目标伤害后，沿「攻击者 → 主目标」的格向量方向逐格向后扫
+## （最多 2 格），第一个存活的敌方单位作为次级目标（skill 事件带 pierce: true）。
+static func _skill_pierce(unit: Dictionary, target: Dictionary, enemies: Array, params: Dictionary,
+		tick: int, elapsed: float, log: Array, modifiers: Dictionary, element_mods: Dictionary,
+		mechanic_effects: Array, camp_elements: Dictionary) -> void:
+	var raw := _skill_raw_damage(unit, target, params, modifiers, element_mods)
+	var hit := _skill_apply_damage(unit, target, raw, false)
+	_record_skill_hit(unit, target, "piercing_shot", hit, log, tick, elapsed)
+	_record_death(target, unit, tick, elapsed, log, mechanic_effects, camp_elements, "skill")
+	var secondary: Variant = _pierce_secondary(unit, target, enemies)
+	if secondary == null:
+		return
+	var sec: Dictionary = secondary
+	var raw2 := _skill_raw_damage(unit, sec, params, modifiers, element_mods)
+	var hit2 := _skill_apply_damage(unit, sec, raw2, false)
+	_record_skill_hit(unit, sec, "piercing_shot", hit2, log, tick, elapsed, 0, true)
+	_record_death(sec, unit, tick, elapsed, log, mechanic_effects, camp_elements, "skill")
+
+
+## 穿透次级目标：从主目标格起沿格向量方向逐格向后扫（最多 2 格），取第一个存活的敌方单位。
+## 格向量为 0（攻击者与主目标同格）→ 无次级目标。
+static func _pierce_secondary(unit: Dictionary, target: Dictionary, enemies: Array) -> Variant:
+	var from_cell := Targets.battle_cell(int(unit.get("side", 0)), unit.get("cell", Vector2i.ZERO))
+	var to_cell := Targets.battle_cell(int(target.get("side", 0)), target.get("cell", Vector2i.ZERO))
+	var dx := to_cell.x - from_cell.x
+	var dy := to_cell.y - from_cell.y
+	if dx == 0 and dy == 0:
+		return null
+	var step := Vector2i(signi(dx), signi(dy))
+	var probe := to_cell
+	for i in 2:
+		probe += step
+		for enemy: Dictionary in enemies:
+			if not bool(enemy.get("is_alive", false)):
+				continue
+			var ecell := Targets.battle_cell(int(enemy.get("side", 0)), enemy.get("cell", Vector2i.ZERO))
+			if ecell == probe:
+				return enemy
+	return null
+
+
+## multi_shot（射手）：对同一目标按 shot 序连续结算 shots 次物理伤害，每次一条 skill 事件
+## （带 shot 序号）。每次独立闪避判定（RNG 消耗按 shot 序固定）；目标中途死亡则后续不再结算。
+static func _skill_multi_shot(unit: Dictionary, target: Dictionary, params: Dictionary,
+		tick: int, elapsed: float, log: Array, rng: RandomNumberGenerator, modifiers: Dictionary,
+		element_mods: Dictionary, mechanic_effects: Array, camp_elements: Dictionary) -> void:
+	var shots := maxi(1, int(params.get("shots", 1)))
+	for shot in range(1, shots + 1):
+		if not bool(target.get("is_alive", false)):
+			break
+		if _roll_dodge(target, tick, elapsed, log, rng):
+			continue
+		var raw := _skill_raw_damage(unit, target, params, modifiers, element_mods, "damage_mult_per_shot")
+		var hit := _skill_apply_damage(unit, target, raw, false)
+		_record_skill_hit(unit, target, "multi_shot", hit, log, tick, elapsed, shot)
+		_record_death(target, unit, tick, elapsed, log, mechanic_effects, camp_elements, "skill")
+
+
+## single_burst_armor_break（突击）：单体物理爆发 + 破甲状态。
+static func _skill_burst_break(unit: Dictionary, target: Dictionary, params: Dictionary,
+		tick: int, elapsed: float, log: Array, modifiers: Dictionary, element_mods: Dictionary,
+		mechanic_effects: Array, camp_elements: Dictionary) -> void:
+	var raw := _skill_raw_damage(unit, target, params, modifiers, element_mods)
+	var hit := _skill_apply_damage(unit, target, raw, false)
+	_record_skill_hit(unit, target, "single_burst_armor_break", hit, log, tick, elapsed)
+	_record_death(target, unit, tick, elapsed, log, mechanic_effects, camp_elements, "skill")
+	if not bool(target.get("is_alive", false)):
+		return
+	var ratio := clampf(float(params.get("armor_break_ratio", 0.0)), 0.0, 0.9)
+	var duration := maxf(0.0, float(params.get("armor_break_duration", 0.0)))
+	if ratio <= 0.0 or duration <= 0.0:
+		return
+	Status.add_armor_break(target, ratio, duration)
+	var fields := {}
+	fields.merge(EventLog.actor_fields(unit))
+	fields.merge(EventLog.target_fields(target))
+	fields["status"] = "armor_break"
+	fields["ratio"] = ratio
+	fields["duration"] = duration
+	_record(log, tick, elapsed, "status_applied", fields)
+
+
+## aoe_magic_burn（谋士）：对选出的全部敌方各结算一次魔法伤害，并各附一层灼烧。
+static func _skill_aoe_burn(unit: Dictionary, targets: Array, params: Dictionary,
+		tick: int, elapsed: float, log: Array, modifiers: Dictionary, element_mods: Dictionary,
+		mechanic_effects: Array, camp_elements: Dictionary) -> void:
+	var burn_ratio := float(params.get("burn_dps_ratio", 0.0))
+	var burn_duration := maxf(0.0, float(params.get("burn_duration", 0.0)))
+	var max_stacks := int(Effects.mechanics().get("burn", {}).get("max_stacks", 3))
+	for t in targets:
+		var target: Dictionary = t
+		if not bool(target.get("is_alive", false)):
+			continue
+		var raw := _skill_raw_damage(unit, target, params, modifiers, element_mods)
+		var hit := _skill_apply_damage(unit, target, raw, true)
+		_record_skill_hit(unit, target, "aoe_magic_burn", hit, log, tick, elapsed, 0, false, true)
+		_record_death(target, unit, tick, elapsed, log, mechanic_effects, camp_elements, "skill")
+		if not bool(target.get("is_alive", false)):
+			continue
+		if burn_ratio <= 0.0 or burn_duration <= 0.0:
+			continue
+		Mechanics.apply_skill_burn(unit, target, _effective_atk(unit) * burn_ratio, burn_duration, max_stacks, log, tick, elapsed)
+
+
+## shield_and_cleanse（护卫）：给血量最低友方加护盾（累加进 unit["shield"]），并驱散其 debuff。
+static func _skill_shield_cleanse(unit: Dictionary, target: Dictionary, params: Dictionary,
+		tick: int, elapsed: float, log: Array) -> void:
+	_apply_shield(unit, target, clampf(float(params.get("shield_ratio_max_hp", 0.0)), 0.0, 1.0), tick, elapsed, log)
+	if bool(params.get("cleanse_debuffs", false)):
+		_cleanse_unit(target, tick, elapsed, log)
+
+
+## 护盾：累加进既有 unit["shield"] 字段（DamageFormula 已按 shield 吸收并回传 absorbed）。
+## 事件走既有 type「status_applied」+ 新字段 status:"shield" / amount。护盾无时长。
+static func _apply_shield(caster: Dictionary, target: Dictionary, ratio: float, tick: int, elapsed: float, log: Array) -> void:
+	if ratio <= 0.0:
+		return
+	var amount := float(target.get("max_hp", 0.0)) * ratio
+	if amount <= 0.0:
+		return
+	target["shield"] = maxf(0.0, float(target.get("shield", 0.0))) + amount
+	var fields := {}
+	fields.merge(EventLog.actor_fields(caster))
+	fields.merge(EventLog.target_fields(target))
+	fields["status"] = "shield"
+	fields["amount"] = _round4(amount)
+	_record(log, tick, elapsed, "status_applied", fields)
+
+
+## 驱散 debuff（burn / atk_debuff / armor_break / taunt）——不动 hot / atk_buff / 护盾。
+## 事件走既有 type「status_expired」+ 新字段 reason:"cleanse" / status（被移除的类型）。
+## actor = 状态拥有者（与既有 status_expired 口径一致：状态在谁身上过期）。
+static func _cleanse_unit(target: Dictionary, tick: int, elapsed: float, log: Array) -> void:
+	for removed in Status.cleanse_debuffs(target):
+		var rd: Dictionary = removed
+		var fields := {}
+		fields.merge(EventLog.actor_fields(target))
+		fields["status"] = str(rd.get("type", ""))
+		fields["reason"] = "cleanse"
+		_record(log, tick, elapsed, "status_expired", fields)
+
+
+## taunt_shield（护卫）：对周围敌方施加嘲讽，自身获得护盾。
+static func _skill_taunt_shield(unit: Dictionary, targets: Array, params: Dictionary,
+		tick: int, elapsed: float, log: Array) -> void:
+	var duration := maxf(0.0, float(params.get("taunt_duration", 0.0)))
+	for t in targets:
+		var enemy: Dictionary = t
+		if not bool(enemy.get("is_alive", false)):
+			continue
+		if duration <= 0.0:
+			continue
+		Status.add_taunt(enemy, str(unit.get("id", "")), int(unit.get("index", -1)), duration)
+		var fields := {}
+		fields.merge(EventLog.actor_fields(unit))
+		fields.merge(EventLog.target_fields(enemy))
+		fields["status"] = "taunt"
+		fields["duration"] = duration
+		_record(log, tick, elapsed, "status_applied", fields)
+	_apply_shield(unit, unit, clampf(float(params.get("shield_ratio_max_hp", 0.0)), 0.0, 1.0), tick, elapsed, log)
+
+
+## cleanse_allies_weaken_enemies（谋士）：全体友方驱散 debuff，全体敌方施加攻击削弱。
+static func _skill_cleanse_weaken(unit: Dictionary, targets: Array, params: Dictionary,
+		tick: int, elapsed: float, log: Array) -> void:
+	var side := int(unit.get("side", 0))
+	var value := clampf(float(params.get("enemy_atk_reduction", 0.0)), 0.0, 0.9)
+	var duration := maxf(0.0, float(params.get("duration", 0.0)))
+	for t in targets:
+		var other: Dictionary = t
+		if int(other.get("side", 0)) == side:
+			if bool(params.get("cleanse_debuffs", false)):
+				_cleanse_unit(other, tick, elapsed, log)
+			continue
+		if value <= 0.0 or duration <= 0.0:
+			continue
+		Status.add_atk_debuff(other, value, duration)
+		var fields := {}
+		fields.merge(EventLog.actor_fields(unit))
+		fields.merge(EventLog.target_fields(other))
+		fields["status"] = "atk_debuff"
+		fields["value"] = value
+		fields["duration"] = duration
+		_record(log, tick, elapsed, "status_applied", fields)
+
+
+## heal_over_time（技能版·牧者）：全体友方挂持续治疗。
+## 总量 = 施法者有效攻击 × heal_ratio_atk × skill_mult，在 duration 秒内均摊；
+## 换算成既有 hot 状态的 ratio（每秒回复 max_hp × ratio）——受疗加成 / 相生 / 加时衰减照常生效。
+## 与羁绊版 heal_over_time（Mechanics._apply_heal_over_time）是两条独立路径。
+static func _skill_heal_over_time(unit: Dictionary, targets: Array, params: Dictionary,
+		tick: int, elapsed: float, log: Array) -> void:
+	var duration := maxf(0.0, float(params.get("duration", 0.0)))
+	if duration <= 0.0:
+		return
+	var total := _effective_atk(unit) * float(params.get("heal_ratio_atk", 0.0)) * float(unit.get("skill_mult", 1.0))
+	for t in targets:
+		var ally: Dictionary = t
+		var max_hp := float(ally.get("max_hp", 0.0))
+		if max_hp <= 0.0:
+			continue
+		var ratio := total / (max_hp * duration)
+		Status.add_hot(ally, ratio, duration)
+		var fields := {}
+		fields.merge(EventLog.actor_fields(unit))
+		fields.merge(EventLog.target_fields(ally))
+		fields["status"] = "hot"
+		fields["ratio"] = ratio
+		fields["duration"] = duration
+		_record(log, tick, elapsed, "status_applied", fields)
 
 
 ## T10：死亡结算——记录 death 事件（每单位只记一次），并把击杀归属给攻击者（on_kill 触发点）。
