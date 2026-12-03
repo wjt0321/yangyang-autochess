@@ -84,9 +84,13 @@ static func simulate(snapshot: Dictionary, seed: int) -> Dictionary:
 			# T10：状态结算（灼烧 DoT → 持续治疗 → 计时到期）——顺序固定。
 			var status_result: Dictionary = Mechanics.tick_statuses(unit, element_mods, modifiers, log, tick, elapsed)
 			# T10：灼烧致死也要记 death 事件并把击杀归属给灼烧来源（否则日志与胜负判定失真）。
-			# T13a：灼烧来源一定在敌方阵营 → 按 (side, id) 定位，避免敌我同 id 归错。
+			# T13a：灼烧来源一定在敌方阵营 → 按 (side, index) 定位（A1b），避免敌我同 id / 同侧同名归错。
 			if bool(status_result.get("died", false)):
-				_record_death(unit, _unit_by_side_id(units, 1 - int(unit.side), str(status_result.get("killer_id", ""))),
+				# T13a A1b：灼烧致死按 (side, index) 定位施加者——同侧同名多实例时，
+				# 裸 id 只能取首个匹配，会把击杀归属给同名另一实例。
+				_record_death(unit, _unit_by_side_id(units, 1 - int(unit.side),
+						str(status_result.get("killer_id", "")),
+						int(status_result.get("killer_index", -1))),
 					tick, elapsed, log, all_mechanics, camp_elements, "burn")
 		# T10：灼烧扩散（朱雀 4 档）——每 tick 一次，扩散目标按单位序固定（不消耗 RNG）。
 		Mechanics.tick_spread(units, all_mechanics, camp_elements, log, tick, elapsed)
@@ -419,6 +423,7 @@ static func _tick_skill(unit: Dictionary, enemies: Array, tick: int, elapsed: fl
 
 ## T10：死亡结算——记录 death 事件（每单位只记一次），并把击杀归属给攻击者（on_kill 触发点）。
 ## T13a A1-1.5：death 事件补 killer / killer_side / cause（attack / skill / burn）。
+## T13a A1b：补 killer_index（击杀者实例序号，未知时 -1）。
 ## T13a A1-4：击杀事件（白虎 4 档）改为按**击杀者自身 side** 判定——敌方也吃羁绊。
 static func _record_death(target: Dictionary, killer: Dictionary, tick: int, elapsed: float, log: Array, mechanic_effects: Array, camp_elements: Dictionary, cause: String = "attack") -> void:
 	if bool(target.get("is_alive", false)):
@@ -430,15 +435,26 @@ static func _record_death(target: Dictionary, killer: Dictionary, tick: int, ela
 	fields.merge(EventLog.actor_fields(target))
 	fields["killer"] = str(killer.get("id", "")) if not killer.is_empty() else ""
 	fields["killer_side"] = int(killer.get("side", -1)) if not killer.is_empty() else -1
+	# T13a A1b：击杀者的实例序号——同侧同名多实例时用它区分真正的击杀者。
+	fields["killer_index"] = int(killer.get("index", -1)) if not killer.is_empty() else -1
 	fields["cause"] = cause
 	_record(log, tick, elapsed, "death", fields)
 	if not killer.is_empty():
 		Mechanics.on_kill(killer, mechanic_effects, camp_elements, log, tick, elapsed)
 
 
-## 按 (side, id) 找单位（灼烧致死的击杀归属用）；找不到返回空字典。
+## 按 (side, index) 或 (side, id) 找单位（灼烧致死的击杀归属用）；找不到返回空字典。
 ## T13a：敌我可能抽到同一个角色 id → 必须带 side 一起定位，否则击杀归属会归错。
-static func _unit_by_side_id(units: Array, side: int, unit_id: String) -> Dictionary:
+## T13a A1b：同侧可以同时上两张同名卡，(side, id) 仍不唯一 → 传 index 时按 (side, index) 精确匹配；
+## 未传 index（-1）时回退 (side, id) 首个匹配（保持向后兼容）。
+static func _unit_by_side_id(units: Array, side: int, unit_id: String, index: int = -1) -> Dictionary:
+	if index >= 0:
+		for unit: Dictionary in units:
+			if int(unit.get("side", 0)) != side:
+				continue
+			if int(unit.get("index", -1)) == index:
+				return unit
+		return {}
 	if unit_id.is_empty():
 		return {}
 	for unit: Dictionary in units:
@@ -491,12 +507,14 @@ static func _finish(winner: int, units_a: Array, units_b: Array, log: Array, tic
 	}
 
 
-## 终态表单项：{id, side, cell, hp, max_hp, is_alive}。
+## 终态表单项：{id, side, index, cell, hp, max_hp, is_alive}。
+## T13a A1b：补 `index`（实例序号）——同侧同名多实例时 (side, index) 才是唯一键。
 static func _unit_state(unit: Dictionary) -> Dictionary:
 	var cell: Vector2i = unit.get("cell", Vector2i.ZERO)
 	return {
 		"id": str(unit.get("id", "")),
 		"side": int(unit.get("side", 0)),
+		"index": int(unit.get("index", -1)),
 		"cell": EventLog.cell_array(cell),
 		"hp": _round4(float(unit.get("current_hp", 0.0))),
 		"max_hp": _round4(float(unit.get("max_hp", 0.0))),

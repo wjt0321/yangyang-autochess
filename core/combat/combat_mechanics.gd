@@ -116,25 +116,29 @@ static func tick_spread(units: Array, effects: Array, camp_elements: Dictionary,
 			if not bool(sd.get("spreadable", false)):
 				continue
 			var source := str(sd.get("source", ""))
+			# T13a A1b：传播出去的灼烧 source 仍是原施加者，实例序号一并带过去。
+			var source_index := int(sd.get("source_index", -1))
 			var spread_group := source + GROUP_SPREAD
 			for target: Dictionary in _spread_targets(carrier, units, source, radius, max_targets):
 				var dps := float(sd.get("dps", 0.0)) * dps_ratio
-				Status.add_burn(target, source, spread_group, dps, duration, 1, false, false)
+				Status.add_burn(target, source, spread_group, dps, duration, 1, false, false, source_index)
 				# 「同一来源对同一目标只传播一次」是整场战斗口径：标记独立于灼烧状态到期。
 				Status.mark_spread_source(target, source)
 				var spread_fields := {}
 				spread_fields.merge(EventLog.actor_fields(carrier))
 				spread_fields.merge(EventLog.target_fields(target))
 				spread_fields["source"] = source
+				spread_fields["source_index"] = source_index
 				spread_fields["dps"] = dps
 				_record(log, tick, elapsed, "burn_spread", spread_fields)
 
 
 ## 战斗内的状态结算：灼烧 DoT → 持续治疗 → 计时到期（顺序固定，逐单位调用）。
-## 返回 {"died": bool, "killer_id": String}——灼烧致死时把来源单位 id 交回给模拟器做击杀归属
-## （灼烧伤害由 Damage.apply 结算，会把目标 hp 打到 0）。
+## 返回 {"died": bool, "killer_id": String, "killer_index": int}——灼烧致死时把来源单位 id 与
+## 实例序号交回给模拟器做击杀归属（灼烧伤害由 Damage.apply 结算，会把目标 hp 打到 0）。
+## T13a A1b：killer_index 让模拟器按 (side, index) 定位真正的施加者（同侧同名多实例不串号）。
 static func tick_statuses(unit: Dictionary, element_mods: Dictionary, modifiers: Dictionary, log: Array, tick: int, elapsed: float) -> Dictionary:
-	var result := {"died": false, "killer_id": ""}
+	var result := {"died": false, "killer_id": "", "killer_index": -1}
 	if not bool(unit.get("is_alive", false)):
 		return result
 	# 灼烧 DoT（魔法伤害：吃魔抗不吃护甲）
@@ -150,6 +154,7 @@ static func tick_statuses(unit: Dictionary, element_mods: Dictionary, modifiers:
 		fields.merge(EventLog.actor_fields(unit))
 		fields.merge(EventLog.target_fields(unit))  # 灼烧伤害落在自身身上
 		fields["source"] = str(sd.get("source", ""))
+		fields["source_index"] = int(sd.get("source_index", -1))
 		fields["amount"] = float(hit.get("hp_damage", 0.0))
 		fields["absorbed"] = float(hit.get("absorbed", 0.0))
 		fields["target_hp_after"] = float(unit.get("current_hp", 0.0))
@@ -158,6 +163,7 @@ static func tick_statuses(unit: Dictionary, element_mods: Dictionary, modifiers:
 		if not bool(unit.get("is_alive", false)):
 			result["died"] = true
 			result["killer_id"] = str(sd.get("source", ""))
+			result["killer_index"] = int(sd.get("source_index", -1))
 			return result
 	# 持续治疗（受疗加成 / 五行相生 / 加时衰减照常生效）
 	var hot_ratio := Status.hot_ratio(unit)
@@ -207,6 +213,8 @@ static func _apply_burn(attacker: Dictionary, target: Dictionary, effect: Dictio
 	var stats: Dictionary = attacker.get("stats", {})
 	var per_stack := float(stats.get("atk", 0.0)) * ratio
 	var source := str(attacker.get("id", ""))
+	# T13a A1b：施加者的实例序号——同侧同名多实例时靠它定位真正的施加者。
+	var source_index := int(attacker.get("index", -1))
 	var group := source + GROUP_BURN
 	# 4 档灼烧扩散：只有「攻击附灼烧 + 灼烧扩散」同时在范围内的单位，其灼烧才可传播。
 	var spreadable := false
@@ -214,7 +222,7 @@ static func _apply_burn(attacker: Dictionary, target: Dictionary, effect: Dictio
 		if str(other.get("effect", "")) == EFFECT_SPREAD and in_scope(attacker, other, camp_elements):
 			spreadable = true
 	for i in stacks_per_hit:
-		Status.add_burn(target, source, group, per_stack, duration, max_stacks, spreadable, true)
+		Status.add_burn(target, source, group, per_stack, duration, max_stacks, spreadable, true, source_index)
 	var stacks := 0
 	var dps := 0.0
 	for st in Status.statuses(target):
@@ -225,6 +233,9 @@ static func _apply_burn(attacker: Dictionary, target: Dictionary, effect: Dictio
 	var applied_fields := {}
 	applied_fields.merge(EventLog.actor_fields(attacker))
 	applied_fields.merge(EventLog.target_fields(target))
+	# T13a A1b：灼烧来源 id + 来源实例序号（灼烧链路统一可解析）。
+	applied_fields["source"] = source
+	applied_fields["source_index"] = source_index
 	applied_fields["stacks"] = stacks
 	applied_fields["dps"] = dps
 	_record(log, tick, elapsed, "burn_applied", applied_fields)

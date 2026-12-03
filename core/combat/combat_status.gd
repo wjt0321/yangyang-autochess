@@ -4,12 +4,14 @@ extends RefCounted
 ##
 ## 状态挂在战斗归一化单位的 `status_effects` 数组上（每条一个 Dictionary，字段固定）：
 ##   burn      {"type":"burn","source":String,"group":String,"dps":float,"stacks":int,
-##              "remaining":float,"spreadable":bool,"spread_done":bool}
+##              "remaining":float,"spreadable":bool,"spread_done":bool,"source_index":int}
 ##   hot       {"type":"hot","remaining":float,"ratio":float}
 ##   atk_buff  {"type":"atk_buff","remaining":float,"value":float}
 ##
 ## 语义约定：
 ## - `source` = 施加者单位 id（灼烧传播产生的条目 source 仍是原施加者，便于击杀归属追溯）。
+## - `source_index` = 施加者的实例序号（T13a A1b，单位在 units_a / units_b 数组中的下标）——
+##   同侧同名多实例时靠它定位真正的施加者；同 group 同 source 合并时保留首次施加者的序号。
 ## - `group`  = 施加来源组（直接施加 = 施加者 id；传播 = "<施加者 id>#spread"，
 ##   与直接施加分开计数，传播不叠加直接施加的层数）。
 ## - `dps`    = 每秒伤害（**已含层数**）；灼烧按魔法伤害结算（吃魔抗，不吃护甲）。
@@ -34,7 +36,8 @@ static func statuses(unit: Dictionary) -> Array:
 ## - allow_stack=false：一次性施加（同 group 已存在只刷新持续时间，不叠层）——传播用。
 ## dps_per_stack = 单层每秒伤害（= 施加者攻击力 × burn.dps_ratio_per_stack）。
 static func add_burn(unit: Dictionary, source_id: String, group: String, dps_per_stack: float,
-		duration: float, max_stacks: int, spreadable: bool, allow_stack: bool = true) -> bool:
+		duration: float, max_stacks: int, spreadable: bool, allow_stack: bool = true,
+		source_index: int = -1) -> bool:
 	var list := statuses(unit)
 	for st in list:
 		var sd: Dictionary = st
@@ -48,11 +51,13 @@ static func add_burn(unit: Dictionary, source_id: String, group: String, dps_per
 			sd["dps"] = dps_per_stack * float(stacks)
 		sd["remaining"] = maxf(float(sd.get("remaining", 0.0)), duration)
 		sd["spreadable"] = bool(sd.get("spreadable", false)) or spreadable
+		# T13a A1b：同 group 同 source 合并时保留首次施加者的实例序号（确定性优先）。
 		unit["status_effects"] = list
 		return true
 	list.append({
 		"type": TYPE_BURN,
 		"source": source_id,
+		"source_index": source_index,
 		"group": group,
 		"dps": dps_per_stack,
 		"stacks": 1,
