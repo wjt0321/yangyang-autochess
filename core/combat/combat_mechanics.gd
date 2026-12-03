@@ -25,6 +25,7 @@ const Status = preload("res://core/combat/combat_status.gd")
 const Effects = preload("res://core/combat/combat_effects.gd")
 const Damage = preload("res://core/combat/damage_formula.gd")
 const Targets = preload("res://core/combat/target_selector.gd")
+const EventLog = preload("res://core/combat/combat_event_log.gd")
 
 ## 战斗 tick 步长（与 combat_simulator.TICK_SECONDS 一致；此处不反向引用以免 preload 环）。
 const TICK_SECONDS := 0.1
@@ -50,7 +51,7 @@ static func apply_battle_start(units: Array, effects: Array, camp_elements: Dict
 				continue
 			_apply_heal_over_time(effect, units, camp_elements, log)
 		elif name == EFFECT_CHARGE:
-			_apply_charge(effect, units, camp_elements, log)
+			_apply_charge(effect, units, camp_elements, board, log)
 		elif name == EFFECT_JUMP:
 			_apply_jump(effect, units, camp_elements, board, log)
 
@@ -78,21 +79,23 @@ static func on_kill(killer: Dictionary, effects: Array, camp_elements: Dictionar
 		var duration := float(cfg.get("duration", 3.0))
 		var value := float(effect.get("value", 0.0))
 		Status.add_atk_buff(killer, value, duration)
-		_record(log, tick, elapsed, "atk_buff_applied", {
-			"actor": str(killer.get("id", "")),
-			"value": value,
-			"duration": duration,
-		})
+		var fields := {}
+		fields.merge(EventLog.actor_fields(killer))
+		fields["value"] = value
+		fields["duration"] = duration
+		_record(log, tick, elapsed, "atk_buff_applied", fields)
 
 
 ## 每 tick 的灼烧传播（朱雀·火 4 档）——确定性：按单位序遍历，传播目标按曼哈顿距离 + 数组序。
 ## 不消耗 RNG（同来源对同目标只传播一次，传播出的灼烧不再二次传播）。
 static func tick_spread(units: Array, effects: Array, camp_elements: Dictionary, log: Array, tick: int, elapsed: float) -> void:
-	var max_targets := 0
+	# T13a A1-4：扩散目标数按 side 分开取（我方与敌方各用自己的档位值，不互相取大）。
+	var per_side := {}
 	for effect: Dictionary in effects:
 		if str(effect.get("effect", "")) == EFFECT_SPREAD:
-			max_targets = maxi(max_targets, int(effect.get("value", 1)))
-	if max_targets <= 0:
+			var effect_side := int(effect.get("side", 0))
+			per_side[effect_side] = maxi(int(per_side.get(effect_side, 0)), int(effect.get("value", 1)))
+	if per_side.is_empty():
 		return
 	var cfg: Dictionary = Effects.mechanics().get("burn_spread", {})
 	var radius := int(cfg.get("radius", 1))
@@ -100,6 +103,11 @@ static func tick_spread(units: Array, effects: Array, camp_elements: Dictionary,
 	var duration := float(Effects.mechanics().get("burn", {}).get("duration", 3.0))
 	for carrier: Dictionary in units:
 		if not bool(carrier.get("is_alive", false)):
+			continue
+		# 扩散档位取**来源方**（施加灼烧的那一方）的值——灼烧永远是跨阵营施加的，
+		# 来源方 = 携带者阵营的对面。
+		var max_targets := int(per_side.get(1 - int(carrier.get("side", 0)), 0))
+		if max_targets <= 0:
 			continue
 		for st in Status.statuses(carrier):
 			var sd: Dictionary = st
@@ -114,12 +122,12 @@ static func tick_spread(units: Array, effects: Array, camp_elements: Dictionary,
 				Status.add_burn(target, source, spread_group, dps, duration, 1, false, false)
 				# 「同一来源对同一目标只传播一次」是整场战斗口径：标记独立于灼烧状态到期。
 				Status.mark_spread_source(target, source)
-				_record(log, tick, elapsed, "burn_spread", {
-					"actor": str(carrier.get("id", "")),
-					"target": str(target.get("id", "")),
-					"source": source,
-					"dps": dps,
-				})
+				var spread_fields := {}
+				spread_fields.merge(EventLog.actor_fields(carrier))
+				spread_fields.merge(EventLog.target_fields(target))
+				spread_fields["source"] = source
+				spread_fields["dps"] = dps
+				_record(log, tick, elapsed, "burn_spread", spread_fields)
 
 
 ## 战斗内的状态结算：灼烧 DoT → 持续治疗 → 计时到期（顺序固定，逐单位调用）。
@@ -137,12 +145,16 @@ static func tick_statuses(unit: Dictionary, element_mods: Dictionary, modifiers:
 		var dps := float(sd.get("dps", 0.0))
 		if dps <= 0.0:
 			continue
-		var amount := Damage.apply(unit, dps * TICK_SECONDS, true, 0.0)
-		_record(log, tick, elapsed, "burn_tick", {
-			"actor": str(unit.get("id", "")),
-			"source": str(sd.get("source", "")),
-			"amount": amount,
-		})
+		var hit := Damage.apply_detailed(unit, dps * TICK_SECONDS, true, 0.0)
+		var fields := {}
+		fields.merge(EventLog.actor_fields(unit))
+		fields.merge(EventLog.target_fields(unit))  # 灼烧伤害落在自身身上
+		fields["source"] = str(sd.get("source", ""))
+		fields["amount"] = float(hit.get("hp_damage", 0.0))
+		fields["absorbed"] = float(hit.get("absorbed", 0.0))
+		fields["target_hp_after"] = float(unit.get("current_hp", 0.0))
+		fields["target_max_hp"] = float(unit.get("max_hp", 0.0))
+		_record(log, tick, elapsed, "burn_tick", fields)
 		if not bool(unit.get("is_alive", false)):
 			result["died"] = true
 			result["killer_id"] = str(sd.get("source", ""))
@@ -157,23 +169,27 @@ static func tick_statuses(unit: Dictionary, element_mods: Dictionary, modifiers:
 		if final_heal > 0.0:
 			var before := float(unit.get("current_hp", 0.0))
 			unit["current_hp"] = minf(float(unit.get("max_hp", 0.0)), before + final_heal)
-			_record(log, tick, elapsed, "hot_tick", {
-				"actor": str(unit.get("id", "")),
-				"amount": unit["current_hp"] - before,
-			})
+			var fields := {}
+			fields.merge(EventLog.actor_fields(unit))
+			fields.merge(EventLog.target_fields(unit))  # 持续治疗落在自身身上
+			fields["amount"] = unit["current_hp"] - before
+			fields["target_hp_after"] = float(unit.get("current_hp", 0.0))
+			fields["target_max_hp"] = float(unit.get("max_hp", 0.0))
+			_record(log, tick, elapsed, "hot_tick", fields)
 	# 计时到期
 	for expired in Status.advance(unit, TICK_SECONDS):
 		var ed: Dictionary = expired
-		_record(log, tick, elapsed, "status_expired", {
-			"actor": str(unit.get("id", "")),
-			"status": str(ed.get("type", "")),
-		})
+		var fields := {}
+		fields.merge(EventLog.actor_fields(unit))
+		fields["status"] = str(ed.get("type", ""))
+		_record(log, tick, elapsed, "status_expired", fields)
 	return result
 
 
-## 作用范围判定（我方 side 0）：team=全队；camp=阵营五行元素匹配；profession=职业标签匹配。
+## 作用范围判定：先判阵营归属（T13a A1-4：效果条目带 side 标记，只能作用于本方单位），
+## 再判范围——team=全队；camp=阵营五行元素匹配；profession=职业标签匹配。
 static func in_scope(unit: Dictionary, effect: Dictionary, camp_elements: Dictionary) -> bool:
-	if int(unit.get("side", 0)) != 0:
+	if int(unit.get("side", 0)) != int(effect.get("side", 0)):
 		return false
 	return Effects.matches_scope(unit, str(effect.get("tag", "")), str(effect.get("target", "team")), camp_elements)
 
@@ -206,12 +222,12 @@ static func _apply_burn(attacker: Dictionary, target: Dictionary, effect: Dictio
 		if str(sd.get("type", "")) == Status.TYPE_BURN and str(sd.get("group", "")) == group:
 			stacks = int(sd.get("stacks", 0))
 			dps = float(sd.get("dps", 0.0))
-	_record(log, tick, elapsed, "burn_applied", {
-		"actor": source,
-		"target": str(target.get("id", "")),
-		"stacks": stacks,
-		"dps": dps,
-	})
+	var applied_fields := {}
+	applied_fields.merge(EventLog.actor_fields(attacker))
+	applied_fields.merge(EventLog.target_fields(target))
+	applied_fields["stacks"] = stacks
+	applied_fields["dps"] = dps
+	_record(log, tick, elapsed, "burn_applied", applied_fields)
 
 
 static func _apply_heal_over_time(effect: Dictionary, units: Array, camp_elements: Dictionary, log: Array) -> void:
@@ -222,19 +238,21 @@ static func _apply_heal_over_time(effect: Dictionary, units: Array, camp_element
 		if not in_scope(unit, effect, camp_elements):
 			continue
 		Status.add_hot(unit, ratio, duration)
-		_record(log, 0, 0.0, "heal_over_time", {
-			"actor": str(unit.get("id", "")),
-			"ratio": ratio,
-			"duration": duration,
-		})
+		var fields := {}
+		fields.merge(EventLog.actor_fields(unit))
+		fields["ratio"] = ratio
+		fields["duration"] = duration
+		_record(log, 0, 0.0, "heal_over_time", fields)
 
 
-static func _apply_charge(effect: Dictionary, units: Array, camp_elements: Dictionary, log: Array) -> void:
+static func _apply_charge(effect: Dictionary, units: Array, camp_elements: Dictionary, board: Dictionary, log: Array) -> void:
 	var cells := int(effect.get("value", 1))
 	var max_cells := int(Effects.mechanics().get("charge", {}).get("max_cells", 3))
 	cells = clampi(cells, 0, max_cells)
 	if cells <= 0:
 		return
+	var rows := maxi(1, int(board.get("rows", 2)))
+	var cols := maxi(1, int(board.get("cols", 5)))
 	for unit: Dictionary in units:
 		if not in_scope(unit, effect, camp_elements):
 			continue
@@ -245,30 +263,48 @@ static func _apply_charge(effect: Dictionary, units: Array, camp_elements: Dicti
 		var target: Variant = Targets.nearest_enemy(unit, enemies)
 		if target == null:
 			continue
-		var cell: Vector2i = unit.get("cell", Vector2i.ZERO)
-		var goal: Vector2i = target.get("cell", Vector2i.ZERO)
+		# T13a A1-2：位移在**战场坐标**下算（两军对垒），落点必须仍在本方棋盘内且未被占用。
+		var occupied := Targets.occupied_cells(units)
+		var from_cell: Vector2i = unit.get("cell", Vector2i.ZERO)
+		var cell := from_cell
+		var target_side := int(target.get("side", 1 - int(unit.get("side", 0))))
 		for i in cells:
-			cell = _step_towards(cell, goal)
+			var next_cell := Targets.step_towards(int(unit.get("side", 0)), cell, target_side,
+				target.get("cell", Vector2i.ZERO), rows, cols, occupied)
+			if next_cell == cell:
+				break
+			cell = next_cell
+		if cell == from_cell:
+			continue
 		unit["cell"] = cell
-		_record(log, 0, 0.0, "charge", {
-			"actor": str(unit.get("id", "")),
-			"target": str(target.get("id", "")),
-			"cell": [cell.x, cell.y],
-		})
+		var fields := {}
+		fields.merge(EventLog.actor_fields(unit))
+		fields.merge(EventLog.target_fields(target))
+		fields.merge(EventLog.move_fields(from_cell, cell))
+		_record(log, 0, 0.0, "charge", fields)
 
 
 static func _apply_jump(effect: Dictionary, units: Array, camp_elements: Dictionary, board: Dictionary, log: Array) -> void:
-	var rows := int(board.get("rows", 2))
+	var rows := maxi(1, int(board.get("rows", 2)))
+	var cols := maxi(1, int(board.get("cols", 5)))
 	var row := clampi(int(effect.get("value", 1)), 0, maxi(0, rows - 1))
 	for unit: Dictionary in units:
 		if not in_scope(unit, effect, camp_elements):
 			continue
 		var cell: Vector2i = unit.get("cell", Vector2i.ZERO)
-		unit["cell"] = Vector2i(cell.x, row)
-		_record(log, 0, 0.0, "jump_to_backline", {
-			"actor": str(unit.get("id", "")),
-			"cell": [cell.x, row],
-		})
+		var to_cell := Vector2i(cell.x, row)
+		# T13a A1-2：移动上线后斥候落点合法性自检——越界或被占则不跳（不改跳法语义）。
+		if to_cell.x < 0 or to_cell.x >= cols or to_cell.y < 0 or to_cell.y >= rows:
+			continue
+		if Targets.occupied_cells(units).has(Targets.battle_cell(int(unit.get("side", 0)), to_cell)):
+			continue
+		if to_cell == cell:
+			continue
+		unit["cell"] = to_cell
+		var fields := {}
+		fields.merge(EventLog.actor_fields(unit))
+		fields.merge(EventLog.move_fields(cell, to_cell))
+		_record(log, 0, 0.0, "jump_to_backline", fields)
 
 
 ## 灼烧扩散目标：同侧、存活、曼哈顿距离 ≤ radius、且该来源尚未灼烧过（同一来源对同一目标只中一次）。
@@ -308,23 +344,6 @@ static func _has_burn_from(unit: Dictionary, source: String) -> bool:
 	return false
 
 
-## 朝目标走一格（先走曼哈顿距离较大的轴；同距先走 x 轴——固定序）。
-static func _step_towards(from_cell: Vector2i, to_cell: Vector2i) -> Vector2i:
-	var dx := to_cell.x - from_cell.x
-	var dy := to_cell.y - from_cell.y
-	if absi(dx) >= absi(dy):
-		if dx != 0:
-			return Vector2i(from_cell.x + signi(dx), from_cell.y)
-	elif dy != 0:
-		return Vector2i(from_cell.x, from_cell.y + signi(dy))
-	return from_cell
-
-
+## 事件落盘统一走 CombatEventLog（T13a A1-1.8：两套 _record 的取整口径统一为 4 位）。
 static func _record(log: Array, tick: int, elapsed: float, event_type: String, fields: Dictionary) -> void:
-	var event := {
-		"tick": tick,
-		"time": roundf(elapsed * 10000.0) / 10000.0,
-		"type": event_type,
-	}
-	event.merge(fields, true)
-	log.append(event)
+	EventLog.record(log, tick, elapsed, event_type, fields)

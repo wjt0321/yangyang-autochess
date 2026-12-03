@@ -9,6 +9,8 @@ extends RefCounted
 # --- 总纲契约信号 ---
 signal round_started(round: int)
 signal shop_refreshed(cards: Array)
+# T13a A1-6：回合开始即生成对手，开战前可见（载荷含 units_b + synergies_b）。
+signal opponent_ready(snapshot: Dictionary)
 signal battle_started(snapshot: Dictionary)
 signal battle_finished(result: Dictionary)
 signal match_finished(score: Dictionary)
@@ -27,6 +29,7 @@ var gold: int = 5
 var shop_offers: Array[Dictionary] = []
 var shop_locked: bool = false
 var active_synergies: Array[Dictionary] = []
+var enemy_synergies: Array[Dictionary] = []   # T13a A1-4：敌方也有自己的羁绊表
 var element_mods: Dictionary = {}     # T3 五行修正，随 snapshot 传给战斗层
 var last_result: Dictionary = {}
 var last_income: Dictionary = {}      # {base, win_bonus, interest}
@@ -73,6 +76,7 @@ func start_match(seed_value: int = -1) -> void:
 	total_score = 0
 	last_battle_won = false
 	refresh_shop(true)
+	_prepare_opponent()
 	round_started.emit(round_num)
 
 func total_rounds() -> int:
@@ -232,7 +236,7 @@ func start_battle() -> void:
 	for u in board.all_units():
 		u.owner_side = 0
 		u.reset_for_battle()
-	_build_enemy_board()
+	# T13a A1-6：敌方棋盘已在回合开始生成（_prepare_opponent），此处复用，不再重新抽。
 	var snapshot := _make_snapshot()
 	battle_started.emit(snapshot)
 	var battle_seed := int(rng.randi())
@@ -257,10 +261,38 @@ func _simulate(snapshot: Dictionary, battle_seed: int) -> Dictionary:
 	return {"winner": 1, "hp_remaining": [], "log": [], "replay_hash": "", "placeholder": true}
 
 ## 总纲契约单一形态（D2 收紧）：resolve_snapshot(units) -> {active, element_mods}。
+## T13a A1-4：双方各自解析——我方 active_synergies，敌方 enemy_synergies；
+## element_mods 已按 side 分键（"0" / "1"），合并两侧即可。
 func _resolve_synergies() -> void:
-	var resolved := SynergyResolver.resolve_snapshot(board.all_units(), DataRegistry.synergies, DataRegistry.balance)
-	active_synergies.assign(resolved.get("active", []))
-	element_mods = resolved.get("element_mods", {})
+	var mine := SynergyResolver.resolve_snapshot(board.all_units(), DataRegistry.synergies, DataRegistry.balance)
+	var theirs := SynergyResolver.resolve_snapshot(enemy_board.all_units(), DataRegistry.synergies, DataRegistry.balance)
+	active_synergies.assign(mine.get("active", []))
+	enemy_synergies.assign(theirs.get("active", []))
+	var mine_mods: Dictionary = mine.get("element_mods", {})
+	var theirs_mods: Dictionary = theirs.get("element_mods", {})
+	element_mods = mine_mods.duplicate(true)
+	element_mods.merge(theirs_mods, true)
+
+## T13a A1-6：对手预生成——回合开始（round_started 之前）就把敌方棋盘抽好并解析羁绊，
+## 玩家开战前即可看到对手阵容；start_battle() 复用已生成的棋盘，不再重新抽。
+## RNG 消耗顺序因此改变（确定性基线随之变化，见 A1-9）。
+func _prepare_opponent() -> void:
+	_build_enemy_board()
+	var resolved := SynergyResolver.resolve_snapshot(enemy_board.all_units(), DataRegistry.synergies, DataRegistry.balance)
+	enemy_synergies.assign(resolved.get("active", []))
+	opponent_ready.emit(_make_opponent_snapshot())
+
+
+## 战前对手快照：units_b + synergies_b。
+func _make_opponent_snapshot() -> Dictionary:
+	var units_b: Array[Dictionary] = []
+	for u in enemy_board.all_units():
+		units_b.append(u.to_snapshot())
+	return {
+		"units_b": units_b,
+		"synergies_b": enemy_synergies.duplicate(true),
+	}
+
 
 func _build_enemy_board() -> void:
 	var b: Dictionary = DataRegistry.balance.get("board", {})
@@ -286,6 +318,8 @@ func _make_snapshot() -> Dictionary:
 		"units_a": units_a,
 		"units_b": units_b,
 		"synergies": active_synergies.duplicate(true),
+		# T13a A1-4：敌方羁绊（我方 synergies 键名保持不变，避免破既有 snapshot 断言）。
+		"synergies_b": enemy_synergies.duplicate(true),
 		"element_mods": element_mods.duplicate(true),
 		# T1b 战斗层效果接入用：羁绊 tag（中文阵营名）→ 五行元素映射（主会话预置，D6）
 		"camp_elements": DataRegistry.synergies.get("element_synergy", {}).get("camp_elements", {}),
@@ -336,4 +370,5 @@ func next_round() -> void:
 	fsm.transition(MatchStateMachine.State.SHOP)
 	if not shop_locked:
 		refresh_shop(true)
+	_prepare_opponent()
 	round_started.emit(round_num)
