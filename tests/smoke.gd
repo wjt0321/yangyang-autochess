@@ -3444,4 +3444,3 @@ func _g16_event_contract() -> void:
 	if not diffs.is_empty():
 		_check("G16-3 对账差异：" + "；".join(diffs.slice(0, 5)), false)
 	stage.queue_free()
-
