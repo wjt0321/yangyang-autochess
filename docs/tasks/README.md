@@ -67,14 +67,14 @@
 
 | 任务 | 任务书 | 所有权 | 状态 |
 |---|---|---|---|
-| T13a 战斗可见化（骨架） | `t13a-battle-stage.md` | core/combat/*.gd、core/entities/synergy_resolver.gd、core/game_loop/{match_controller,opponent_builder}.gd、balance.json（**仅**新增 combat_mechanics.move）、ui/game.{gd,tscn} + ui/battle_stage.*（新建）、tests/smoke.gd（增 G11） | 任务书已就绪，待派发 |
+| T13a 战斗可见化（骨架） | `t13a-battle-stage.md` | core/combat/*.gd、core/entities/synergy_resolver.gd、core/game_loop/{match_controller,opponent_builder}.gd、balance.json（**仅**新增 combat_mechanics.move）、ui/game.{gd,tscn} + ui/battle_stage.*（新建）、tests/smoke.gd（增 G11 / G12 / G13） | **A1 / A2 / A1b 已合并 main**（PR #13 / #14 / #15）；A1b 任务书 `t13a-a1b-instance-index.md` |
 | T13b 血量与淘汰 | 待写 | 待定（预计 match_controller.gd、ui/game.*、balance.json） | 未写 |
 | T13c 对手成长 | 待写 | 待定（预计 opponent_builder.gd、balance.json） | 未写 |
 | T14 动画特效换皮 | 待写 | 待定（预计 ui/、assets/） | 未写（依赖风格锚终定 + mmx 配额） |
 
-**顺序**：T13a（两个 PR：**A1 core 契约与逻辑 → A2 表现层**）→ T13b → T13c → T14。T13b / T13c 的任务书等 T13a 合并后再写（契约与基线稳定后才好定数值）。
+**顺序**：T13a（三个 PR：**A1 core 契约与逻辑 → A2 表现层 → A1b 事件补实例序号**）→ T13b → T13c → T14。T13b / T13c 的任务书等 T13a 合并后再写（契约与基线稳定后才好定数值）。
 
-**T11 继续暂缓**，等 T13a 合并：T13a 会改确定性基线（移动 / 双侧羁绊 / 羁绊去重 / 对手预生成），并成为上表文件的本波次唯一写者；**G10 断言编号保留给 T11**，T13a 用 **G11**。
+**T11 继续暂缓**，等 T13a 合并：T13a 会改确定性基线（移动 / 双侧羁绊 / 羁绊去重 / 对手预生成），并成为上表文件的本波次唯一写者；**G10 断言编号保留给 T11**，T13a 用 **G11（A1）/ G12（A2）/ G13（A1b）**。
 
 **T12** 与 T13a 所有权不相交，可并行。
 

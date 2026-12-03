@@ -243,7 +243,7 @@
 
 ## A1 合并记录（2026-12-03）
 
-- **A1 已合并 main**：`86f378f`（`--no-ff`），来自分支 `feat/t13a-a1-core`（本地提交 `d88c423` / `2b67c38` / `41dbfa0`）。**未 push、未开 PR。**
+- **A1 已合并 main**：`86f378f`（`--no-ff`），来自分支 `feat/t13a-a1-core`（本地提交 `d88c423` / `2b67c38` / `41dbfa0`）。**PR #13 已 MERGED。**
 - 合并后在主工作树复验：`通过 191 / 失败 0 / 跳过 0`、exit 0（G1 10 / G2 16 / G3 21 / G4 10 / G5 34 / G6 7 / G7 8 / G8 5 / G9 41 / G11 39）。
 - **A1-5 已摘出**（见该节）：摘出后 G3 回到 21 条、G11 为 39 条（去掉 G11-5 的 2 条），`synergy_resolver.gd` 与 main 零 diff。
 - **新基线**（替代已作废的 seed 20261202 / 总分 12094 / 150 断言；复现：`tests/smoke.tscn -- --baseline`）：
@@ -260,3 +260,36 @@
 
 - **与任务书的偏差（已审核接受）**：`charge` / `jump_to_backline` 移除 `cell` 字段、只留 `from_cell` + `to_cell`；零战斗短路前移到光环施加之前（否则零战斗会留下 `aura_applied` 事件、违反 G11-8）；灼烧扩散档位改按**来源方**取；`regen` / `hot_tick` / `burn_tick` 补 `target`；新增 `core/combat/combat_event_log.gd` 统一两套 `_record` 的取整口径；`tests/smoke.gd` 增 `--baseline` 模式。
 - **A2 需注意的移动语义边界**：我方前排无法再前进（逻辑棋盘只有 2 行，跨到敌方半区会越界），只能缩列距；被己方前排挡住时原地等待，前线阵亡后自动继续。
+
+---
+
+## A2 合并记录（2026-12-03）
+
+- **A2 已合并 main**：`c004f18`（`--no-ff`），来自分支 `feat/t13a-a2-stage`（本地提交 `7e798e8` / `a12c8ca`）。**PR #14 已 MERGED。**
+- 范围：`ui/battle_stage.gd`（+1078）、`ui/battle_stage.tscn`（+349）、`ui/game.gd`（+228 / −6）、`ui/game.tscn`（+26）、`tests/smoke.gd`（+173，增 G12 14 条）；`core/` 零改动。
+- 合并后主工作树复验：`通过 205 / 失败 0 / 跳过 0`；`ui/game.tscn -- --t5-smoke` R1–R10 逐回合「回放终态与 `result.units` 一致」全 PASS。
+- 布局实测（`_check_layout()` 断言未改）：`vbox_min=336×607 board=336 bench=308 shop=336 preview=194×61 stage=360×640`。
+- 浏览器实测五项全过：战前对手预览可见、开战后 4×5 战场 / 血条 / 飘字 / 粒子 / 播报 / 双方总血条、1×/2×/4×/跳过可用、跳过直落结算、结算正常。
+
+---
+
+## A1b 合并记录（2026-12-03）
+
+任务书：`docs/tasks/t13a-a1b-instance-index.md`
+
+- **A1b 已合并 main**：`3a866f3`（`--no-ff`），来自分支 `feat/t13a-a1b-index`（本地提交 `e0d7374` / `4fe6fd7`）。**PR #15。**
+- 范围：`core/combat/` 5 个文件 + `tests/smoke.gd`（增 G13 31 条），共 +323 / −15；`ui/`、`core/data/`、`core/entities/`、`core/game_loop/`、`balance.json`、`.tscn` 零改动。
+- 合并后主工作树复验：`通过 236 / 失败 0 / 跳过 0`、exit 0（G1–G12 计数 205 一条未变）。
+- **纯 additive**：既有事件字段零改名零删除；新增 `actor_index` / `target_index` / `killer_index` / `source_index` / 终态表 `index` / `burn_applied.source`。
+- **A1 的 `replay_hash` 全部作废**（新字段进 log → hash 必变）；胜率 / 总分 / Boss 胜负与 A1 基线完全一致。当前基线（复现：`tests/smoke.tscn -- --baseline`）：
+
+| seed | 胜率 | 总分 | Boss | 逐回合 replay_hash（头 8 位） |
+|---|---|---|---|---|
+| 20261202 | 7/10 | 9995 | 负 | `86078a7e 875abc0f ea3163d2 37cc9978 110f5462 d8fbb0cb 86174357 56879ba3 c1355f35 0947cb2e` |
+| 20261203 | 9/10 | 12380 | 负 | `2b1ae418 405bc025 d79c94ca a8fb66a8 ce01ac72 0b0d8229 7b321396 c9f80816 31975fbb 7bd9b5c0` |
+| 20261204 | 9/10 | 12004 | 负 | `9979af4d b96ceb15 8c52ab30 ea62f18a ff3fab0f ad3ebd58 84bf3773 4d9eef68 da81f5e5 2582e943` |
+| 20261205 | 9/10 | 12829 | 负 | `b177002b 20f109d2 882ac6a1 bdfd5b53 274ac668 cd78c1cf b3097470 ac8a1256 adf709db da54758a` |
+| 20261206 | 9/10 | 13240 | 负 | `fb340ff3 75802500 4a7edd75 cc4748ec 77126116 7535bd65 5ac2008d 1dde67a5 63aaa49d 88926efd` |
+
+- **遗留（不阻塞）**：① 同名两实例都对同一目标施加灼烧时，合并条目只记首次施加者序号 → 击杀归属仍可能指向先施加者（与改前一致，非回归）；② `burn_applied.source_index`（本次施加者）与条目内 `source_index`（首次施加者）在合并场景下可能不一致；③ A2 回放器仍按 `(side,id)` + 坐标消歧，同侧同名多实例时画面仍可能指错单位（任务书划为后续可选优化）。
+
