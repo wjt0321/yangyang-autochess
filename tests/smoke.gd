@@ -343,7 +343,8 @@ func _g2_numeric() -> void:
 
 # ---------------------------------------------------------------- G3 羁绊
 
-## G3 专用单位。T13a A1-5 起羁绊按**角色 id 去重**计数 → 必须带 id，否则同名实例会被折叠成 1 个。
+## G3 专用单位。羁绊按**上场实例**计数（同 id 多实例各计 1）；id 仅用于区分实例。
+## 注：T13a A1-5「按不同角色计数」已于 2026-12-03 主人裁决摘出，待角色池扩容后另议。
 func _syn_unit(id: String, tags: Array, element: String, side: int = 0) -> Dictionary:
 	return {"id": id, "tags": tags, "element": element, "owner_side": side}
 
@@ -423,8 +424,6 @@ func _g3_synergy() -> void:
 	var ql4_entry := _active_by_tag(q4, "青龙")
 	_check_eq("4 件青龙 → tier 4", int(ql4_entry.get("tier", 0)), 4)
 	_check("4 件青龙 → atk_speed 光环 25%", _effect_exists(ql4_entry.get("active_effects", []), "atk_speed", 0.25))
-	# T13a A1-5：计数口径 = 不同角色数（同名多实例折叠为 1）——去重的成对断言见 G11-5。
-	_check_eq("羁绊 count = 不同角色数（2 个不同 id）", int(mt2_entry.get("count", 0)), 2)
 
 	# 五行：相生 +5%，最多 2 层；相克 +10%
 	var em: Dictionary = balance.get("element_matrix", {})
@@ -1066,7 +1065,6 @@ func _g9_stable(sim: GDScript, snap: Dictionary, seed_value: int, times: int) ->
 # G11-2 移动回归（核心）：近战够不到任何敌人 → 移动后必须打出伤害（回归「整场零输出挂机」）
 # G11-3 战场映射：逻辑 cell → 战场 cell（4 行 × 5 列）、前排对前排格距 = 1、闪避仍读逻辑 cell
 # G11-4 敌方羁绊：敌方 synergies_b 生效（aura 改属性，开/关对比）+ 对手预生成信号契约
-# G11-5 羁绊去重：同 id 多实例折叠为 1；不同 id 同 tag 满足 2 档
 # G11-6 确定性：移动 + 双侧羁绊下同 snapshot+seed ×100 hash 全同；canonical_json(log) 重算一致
 # G11-7 对账：终态表 hp 与 log 的 target_hp_after 逐条一致
 # G11-8 零战斗边界：一侧无单位时短路返回，log 仅 battle_start + battle_end
@@ -1133,7 +1131,6 @@ func _g11_battle_stage() -> void:
 	_g11_movement()
 	_g11_battle_mapping()
 	_g11_enemy_synergy()
-	_g11_synergy_dedup()
 	_g11_determinism()
 	_g11_reconcile()
 	_g11_zero_combat()
@@ -1326,23 +1323,6 @@ func _g11_enemy_synergy() -> void:
 	_check("G11-4 battle_started snapshot 含 synergies_b（我方 synergies 键名不变）",
 		not battle_snaps.is_empty() and (battle_snaps[0] as Dictionary).has("synergies_b")
 		and (battle_snaps[0] as Dictionary).has("synergies"))
-
-
-## G11-5 羁绊去重：同 id 多实例折叠为 1；不同 id 同 tag 满足 2 档。
-func _g11_synergy_dedup() -> void:
-	_group = "G11"
-	if not _require([PATH_SYNERGY], ["DataRegistry"]):
-		return
-	var resolver := _script(PATH_SYNERGY)
-	var reg := _autoload("DataRegistry")
-	var syn_table: Dictionary = reg.get("synergies")
-	var dup := [_syn_unit("dup", ["牧土", "土"], "earth"), _syn_unit("dup", ["牧土", "土"], "earth")]
-	var distinct := [_syn_unit("d1", ["牧土", "土"], "earth"), _syn_unit("d2", ["牧土", "土"], "earth")]
-	var dup_active: Array = resolver.call("resolve_active", dup, syn_table)
-	var distinct_active: Array = resolver.call("resolve_active", distinct, syn_table)
-	_check("G11-5 2 张同名卡不再满足 2 档（牧土未激活）", _active_by_tag(dup_active, "牧土").is_empty())
-	_check_eq("G11-5 2 个不同 id 同 tag 满足 2 档（牧土 tier 2）",
-		int(_active_by_tag(distinct_active, "牧土").get("tier", 0)), 2)
 
 
 ## G11-6 确定性：移动 + 双侧羁绊下 hash 稳定；canonical_json(log) 重算一致。

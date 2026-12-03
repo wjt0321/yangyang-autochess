@@ -8,10 +8,8 @@ extends RefCounted
 ## 旧调用点 resolve(board, synergy_table) 继续可用（T2/T5 迁移后即可收紧为 Dictionary）。
 ##
 ## 规则要点：
-## - 计数口径（T13a A1-5）：按「不同角色」计数——同一标签下按**角色 id 去重**，
-##   同一角色的多个上场实例只计 1（堆同名卡不再是最优解）；
+## - 计数口径：按「上场实例」计数——同 ID 多实例各计 1（GDD 4.4.1「同阵营上场人数」）；
 ##   板凳单位不计入（调用方只传上场棋子）。
-##   注：五行 element_mods 仍按实例计数（R03 两层五行，见 resolve_element_mods）。
 ## - 档位：取 synergies.json tiers 中已满足的最大阈值；tier_index 为 1 基档位序号
 ##   （结算分档 synergy_tier1 / synergy_tier2 用）。
 ## - 五行判定层：只用阵营五行（character.element 优先，缺省按 camp_elements 回退），
@@ -161,25 +159,18 @@ static func _resolve_active(units: Array, syn_table: Dictionary) -> Array[Dictio
 			})
 	return active
 
-## 标签计数（T13a A1-5）：同一标签下按**角色 id 去重**后计数——
-## 同一角色的多个实例只计 1，不同角色各计 1（单位自身重复标签仍只算一次）。
+## 标签计数：每个上场实例对其每个标签各计 1（同 ID 多实例各计 1）。
 static func _tag_counts(units: Array) -> Dictionary:
-	var ids_by_tag := {}
+	var counts := {}
 	for u in units:
 		var data := _unit_data(u)
-		var unit_id := str(data.get("id", ""))
 		var seen := {}
 		for tag in data.get("tags", []):
 			var t := str(tag)
 			if seen.has(t):
 				continue
 			seen[t] = true
-			var ids: Dictionary = ids_by_tag.get(t, {})
-			ids[unit_id] = true
-			ids_by_tag[t] = ids
-	var counts := {}
-	for tag: Variant in ids_by_tag.keys():
-		counts[tag] = (ids_by_tag[tag] as Dictionary).size()
+			counts[t] = int(counts.get(t, 0)) + 1
 	return counts
 
 static func _effects_at_tier(effects: Array, tier: int) -> Array:
