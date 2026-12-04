@@ -13,7 +13,7 @@
 | 纹理压缩 | `vram_texture_compression/for_mobile=true`（ETC2/ASTC），`for_desktop=false` | 4.5 默认档 |
 | 画布 | `html/canvas_resize_policy=2`（自适应，手机浏览器竖屏） | 逻辑分辨率 360×640 |
 | 脚本 | `script_export_mode=2`（压缩二进制 token） | 网页包体积 |
-| 体积 | `exclude_filter="*/style_anchor/*,export/screenshots/*,export/builds/*"` | style_anchor 是风格参考图 + 生成脚本（~21MB），运行时不引用，剔出网页包；冒烟截图与上一轮导出产物同样不是运行时资源（T9 追加） |
+| 体积 | `exclude_filter="*/style_anchor/*,export/screenshots/*,export/builds/*,*/anchor_review/*,tests/*,tools/*"` | style_anchor 是风格参考图 + 生成脚本（~21MB），运行时不引用，剔出网页包；冒烟截图与上一轮导出产物同样不是运行时资源（T9 追加）；anchor_review 是 gitignore 的选锚展示页副本（T9 追加，实测生效）；`tests/*`（无头测试产物）与 `tools/*`（出包与布局探针工具）运行时不引用，T15 追加（pck −169,808 B） |
 | 产物路径 | `export/builds/web/index.html`（`export/builds/` 已 gitignore） | 产物不混入源码目录 |
 
 ## 出包链路（T9 已打通 · 全绿）
@@ -54,16 +54,49 @@ D:/mydev/games/Godot_v4.5.1-stable_win64_console.exe \
 
 ### 4. 产物体积报告（Web release · 4.5.1）
 
+下表为 **T15 改动后重新导出**的实测值（分支 `feat/t15-export-slim`，commit 基线 `c10a792`）：
+
 | 项 | bytes | 折算 |
 |---|---|---|
-| 总包 | 38,831,969 | 37.03 MB |
+| 总包 | 38,920,369 | 37.12 MB |
 | index.wasm | 38,034,280 | 36.27 MB |
-| index.pck | 434,008 | 0.41 MB |
-| index.js | 315,456 | 0.30 MB |
+| index.pck | 522,408 | 0.50 MB |
+| index.js | 305,185 | 0.29 MB |
 | index.html | 5,445 | 5.3 KB |
+| index.apple-touch-icon.png | 14,728 | 14.4 KB |
+| index.icon.png | 6,609 | 6.5 KB |
+| index.png | 21,443 | 20.9 KB |
+| index.audio.position.worklet.js | 2,973 | 2.9 KB |
+| index.audio.worklet.js | 7,298 | 7.1 KB |
 | 字体（包内） | 314,388 | 307 KB |
 
-体积大头是 wasm 运行时（非游戏资源）；游戏资源 `.pck` 仅 0.41MB。连续两次导出的 `.pck` 字节数完全一致（434,008），即包体是确定性的。
+体积大头是 wasm 运行时（非游戏资源）；游戏资源 `.pck` 仅 0.50MB。连续两次导出的 `.pck` 字节数完全一致（522,408），即包体是确定性的。
+
+**T15 改动前后对照**（同一工程、同一引擎、同一预设，剔 `tests/*` + `tools/*` 前）：
+
+| 项 | 改动前 | 改动后 | 差值 |
+|---|---|---|---|
+| index.pck | 692,216 | 522,408 | **−169,808** |
+| 总包 | 39,090,177 | 38,920,369 | −169,808 |
+| index.wasm | 38,034,280 | 38,034,280 | 0 |
+| index.js | 305,185 | 305,185 | 0 |
+
+pck 条目数 **106 → 98**：剔掉 `tests/smoke.gdc`、`tests/smoke.tscn`（及 .remap）、`tools/export_verify_layout.gdc`、`tools/export_verify_layout.tscn`（及 .remap）与两份 `.godot/exported/*.scn` 编译产物。
+
+### 5. 包体防回归断言（`verify` 子命令）
+
+`python tools/export_verify.py verify` 除字体断言外，新增三条**硬断言**（超限即非零退出）：
+
+| 断言 | 阈值 | 改动后实测 |
+|---|---|---|
+| `index.wasm` | ≤ 40,000,000 B | 38,034,280 |
+| `index.pck` | ≤ 600,000 B | 522,408 |
+| 导出目录总包 | ≤ 40,000,000 B | 38,920,369 |
+| 字体（原有，未改） | ≤ 500 KB | 314,388 |
+
+另有一项**只报告不判定**的指标：`index.wasm` 的 brotli q11 压缩体积，以及它与抖音「主包 ≤ 4 MB」门槛的差距。压缩在内存/管道内完成，不落盘到导出目录（q11 压 38MB wasm 约需 1 分钟，加 `--no-brotli` 可跳过）。
+
+**为什么只防回归、不假装已达标**：包体真正的胜负手是换抖音 2D 裁剪模板 + 分包（需 ttsdk，属平台线，见下节）。本断言只保证「别悄悄变大」。
 
 ## 验证工具 `tools/export_verify.py`
 
@@ -97,6 +130,8 @@ D:/mydev/games/Godot_v4.5.1-stable_win64_console.exe \
 - **`project.godot` INI 段式键名**：段名是属性名第一段，`[rendering]` 段内写 `rendering/textures/...=true` 会变成 `rendering.rendering/...` 而**静默失效**；正确写法是段内只写 `textures/vram_compression/import_etc2_astc=true`。
 - **导出目录不会自动创建**：目标目录不存在时导出在写文件前就失败（`创建目录 export/builds/web 失败`），需先 `mkdir -p`。
 - **非运行时资源会被打进 pck**：Godot 导出的是项目里所有已导入资源。冒烟截图（`export/screenshots/*.png`）和上一轮导出产物（`export/builds/**/*.png`）若不剔出，会被当纹理打进 `.pck`（实测 +108KB），且**每导出一次就把上一轮产物再打进包里**，包体随导出次数膨胀。已在 preset `exclude_filter` 追加 `export/screenshots/*,export/builds/*`。
+- **测试产物也会被打进 pck（T15 修正）**：`tests/smoke.tscn`（无头测试 harness）与 `tools/export_verify_layout.tscn`（布局探针）虽然运行时不引用，但 Godot 导出会把它们连同 `.gdc` / `.remap` / `.godot/exported/*.scn` 编译产物一起打进 `.pck`（实测 pck 106 条目 / 692,216 B → 剔后 98 条目 / 522,408 B，**−169,808 B**）。已在 preset `exclude_filter` 追加 `tests/*,tools/*`。
+  - **安全边界**：`tests/smoke.tscn` 由**工程侧**跑（`Godot --headless --path . tests/smoke.tscn`），布局探针由 `tools/export_verify.py layout` 从**工程侧**跑（`tools/export_verify.py:223` 的 `--path REPO` + `tools/export_verify_layout.tscn`），浏览器冒烟同样先调 `cmd_layout`（`tools/export_verify.py:333`）拿布局 JSON——**两者都不从导出产物里取场景**，所以剔 `tools/*` 不影响冒烟闭环。
 - **浏览器冒烟坐标要采「初始态」**：Godot 侧探针若采到「购买后」布局（商店剩 4 张卡），浏览器初始态是 5 张卡，点击坐标会落进卡缝 → 表现为「点了没反应」的假绿。探针须同时输出初始态与购买后布局。
 
 ### T4 及更早
@@ -108,10 +143,38 @@ D:/mydev/games/Godot_v4.5.1-stable_win64_console.exe \
 
 ## 导出预设待办（接入 ttsdk 后配置）
 
-- 安装官方 `addons/ttsdk` + `addons/ttsdk.editor`（抖音开放平台文档页附件，author=bytedance）。
-- 导出平台选 `tt-minigame` / `tt-minigame-subpackage`；**Subpackage On 必开**（2D 裁剪引擎 wasm.br≈3.98MB，主包限 4MB）。
-- 模板变体选 `web_2d_trim`（2D 裁剪，release）；渲染 gl_compatibility、单线程、竖屏。
-- iOS：`Enable iOS Hpp`（高性能+），先保证高性能模式正常；上线前高性能/普通双模式均须可运行。
-- 网页备份：同 4.5.1 单线程 Web 导出，先在手机浏览器跑通（官方接入指引要求）。
+抖音限制（`research/R01:128-131`）：**单个主包 ≤ 4 MB、总包 ≤ 20 MB**。当前 Web 导出远不达标，必须换模板 + 分包。
+
+### 已实测的关键数字（勿重测）
+
+| 项 | bytes | 说明 |
+|---|---|---|
+| 官方 2D 裁剪模板 `web_2d_trim_release.zip` | 4,247,249 | zip 本体 |
+| 其中 `godot.wasm.br` | 4,169,467 | **压缩态**引擎，宿主解压后使用 |
+| 其中 `godot.js` | 286,679 | JS 胶水层 |
+| `godot.wasm.br` 解压后 wasm | 25,078,585 | 解压态体积 |
+| 当前完整 `index.wasm`（未裁剪） | 38,034,280 | 现有 Web 预设产物 |
+| 当前完整 `index.wasm` brotli q11 | 6,383,578 | **仍超 4 MB 主包上限** |
+| 当前 `index.pck` | 522,408 | 游戏资源包（T15 剔 tests/tools 后） |
+| 当前 `index.pck` brotli q11 | 449,930 | 参考值 |
+
+**结论**：当前完整 wasm 压到 brotli q11 仍是 6.38 MB，**超过 4 MB 主包上限 2,189,274 B**。所以「只换压缩」这条路走不通，**必须换 `web_2d` 裁剪模板 + 开 `Subpackage On` 分包**，把 wasm 与资源分到不同包里。
+
+### 可执行规格
+
+1. 安装官方 `addons/ttsdk` + `addons/ttsdk.editor`（抖音开放平台文档页附件，author=bytedance）。
+2. 导出平台选 `tt-minigame` / `tt-minigame-subpackage`；**Subpackage On 必开**。
+3. 模板变体选 `web_2d_trim`（2D 裁剪，release）；渲染 gl_compatibility、单线程、竖屏。
+4. **不要试图把普通 Web 预设的 `custom_template/release` 直接指向裁剪模板**——`web_2d_trim_release.zip` 内只有 `godot.wasm.br`，**缺 `godot.wasm` 成员**，普通 Web 预设要求 zip 内含未压缩的 `godot.wasm`，直接指过去会导致导出产物缺引擎或加载失败。裁剪模板只能由 `tt-minigame` 预设使用。
+5. **`.br` 由抖音宿主解压**，引擎侧与 `index.js` 均无 brotli 解压逻辑：不能指望在网页备份链路里复用 `.br` 产物，`.br` 方案只存在于抖音宿主内。
+6. iOS：`Enable iOS Hpp`（高性能+），先保证高性能模式正常；上线前高性能/普通双模式均须可运行。
+7. 网页备份：同 4.5.1 单线程 Web 导出，先在手机浏览器跑通（官方接入指引要求）。
+
+### 当前网页链路的定位
+
+普通 Web 预设（含本仓库 `export_presets.cfg`）是**网页备份链路**，不是抖音上线产物。它现在的职责是「能跑 + 别变大」：
+
+- `verify` 的包体断言守住 wasm / pck / 总包三条线，任何回退都会让验证变红。
+- 抖音主包 4MB 的达标路径属于平台线（ttsdk + 裁剪模板 + 分包），不在本仓库 Web 预设的职责内。
 
 导出产物统一放本目录，不混入源码目录。
