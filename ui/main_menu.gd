@@ -6,7 +6,7 @@ const COLOR_BG := Color("#0A0A12")
 const COLOR_GRID := Color("#1E3A4A")
 const COLOR_ACCENT := Color("#00E08A")
 const COLOR_DIM := Color("#7FA89E")
-const GRID_STEP := 32.0
+const GRID_STEP := 64.0
 
 @onready var continue_button: Button = $Center/VBox/ContinueButton
 @onready var best_label: Label = $Center/VBox/BestLabel
@@ -62,7 +62,7 @@ func _draw() -> void:
 	var rows := int(size.y / GRID_STEP) + 1
 	for i in range(cols + 1):
 		var x := float(i) * GRID_STEP
-		draw_line(Vector2(x, 0.0), Vector2(x, size.y), COLOR_GRID, 1.0)
+		draw_line(Vector2(x, 0.0), Vector2(x, size.y), COLOR_GRID, 2.0)
 	for j in range(rows + 1):
 		var y := float(j) * GRID_STEP
-		draw_line(Vector2(0.0, y), Vector2(size.x, y), COLOR_GRID, 1.0)
+		draw_line(Vector2(0.0, y), Vector2(size.x, y), COLOR_GRID, 2.0)

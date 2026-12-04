@@ -32,13 +32,13 @@ const COLOR_GOLD := Color("#FFD166")
 
 const FIELD_COLS := 5
 const FIELD_ROWS := 4
-const CELL_W := 64.0
-const CELL_H := 92.0
-const GAP_X := 6.0
-const GAP_Y := 10.0
-const FIELD_TOP := 58.0
-const HP_BAR_W := 54.0
-const ART_SIZE := 52.0
+const CELL_W := 128.0
+const CELL_H := 184.0
+const GAP_X := 12.0
+const GAP_Y := 20.0
+const FIELD_TOP := 116.0
+const HP_BAR_W := 108.0
+const ART_SIZE := 104.0
 
 ## 播放节奏：模拟时间（秒）→ 演出时间（秒）的折算 + 事件间隔上下限。
 const TIME_SCALE := 0.45
@@ -124,8 +124,8 @@ const CLEANSE_LABELS := {
 const COLOR_SHIELD := Color("#FFD166")
 
 ## 状态小方块（占位美术：只用色块 + 文字 + 粒子，不引入新纹理）。
-const STATUS_CHIP_SIZE := 7.0
-const STATUS_CHIP_GAP := 1.0
+const STATUS_CHIP_SIZE := 14.0
+const STATUS_CHIP_GAP := 2.0
 const STATUS_CHIP_MAX := 7
 
 ## 回放器认识的事件类型（core 契约的完整清单；未知类型静默忽略）。
@@ -430,26 +430,26 @@ func _build_grid() -> void:
 		child.queue_free()
 	var ours_sb := StyleBoxFlat.new()
 	ours_sb.bg_color = Color(0.043, 0.102, 0.078, 0.85)
-	ours_sb.border_width_left = 1
-	ours_sb.border_width_top = 1
-	ours_sb.border_width_right = 1
-	ours_sb.border_width_bottom = 1
+	ours_sb.border_width_left = 2
+	ours_sb.border_width_top = 2
+	ours_sb.border_width_right = 2
+	ours_sb.border_width_bottom = 2
 	ours_sb.border_color = Color(COLOR_OURS, 0.35)
-	ours_sb.corner_radius_top_left = 4
-	ours_sb.corner_radius_top_right = 4
-	ours_sb.corner_radius_bottom_right = 4
-	ours_sb.corner_radius_bottom_left = 4
+	ours_sb.corner_radius_top_left = 8
+	ours_sb.corner_radius_top_right = 8
+	ours_sb.corner_radius_bottom_right = 8
+	ours_sb.corner_radius_bottom_left = 8
 	var enemy_sb := StyleBoxFlat.new()
 	enemy_sb.bg_color = Color(0.106, 0.043, 0.062, 0.85)
-	enemy_sb.border_width_left = 1
-	enemy_sb.border_width_top = 1
-	enemy_sb.border_width_right = 1
-	enemy_sb.border_width_bottom = 1
+	enemy_sb.border_width_left = 2
+	enemy_sb.border_width_top = 2
+	enemy_sb.border_width_right = 2
+	enemy_sb.border_width_bottom = 2
 	enemy_sb.border_color = Color(COLOR_ENEMY, 0.35)
-	enemy_sb.corner_radius_top_left = 4
-	enemy_sb.corner_radius_top_right = 4
-	enemy_sb.corner_radius_bottom_right = 4
-	enemy_sb.corner_radius_bottom_left = 4
+	enemy_sb.corner_radius_top_left = 8
+	enemy_sb.corner_radius_top_right = 8
+	enemy_sb.corner_radius_bottom_right = 8
+	enemy_sb.corner_radius_bottom_left = 8
 	for row in FIELD_ROWS:
 		for col in FIELD_COLS:
 			var cell := Panel.new()
@@ -463,8 +463,8 @@ func _build_grid() -> void:
 	divider.name = "Divider"
 	divider.color = Color(COLOR_GOLD, 0.35)
 	divider.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	divider.position = Vector2(0.0, 2.0 * (CELL_H + GAP_Y) - GAP_Y * 0.5 - 1.0)
-	divider.size = Vector2(FIELD_COLS * CELL_W + (FIELD_COLS - 1) * GAP_X, 2.0)
+	divider.position = Vector2(0.0, 2.0 * (CELL_H + GAP_Y) - GAP_Y * 0.5 - 2.0)
+	divider.size = Vector2(FIELD_COLS * CELL_W + (FIELD_COLS - 1) * GAP_X, 4.0)
 	_grid_layer.add_child(divider)
 
 
@@ -544,21 +544,21 @@ func _make_unit_node(entry: Dictionary) -> Control:
 	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(COLOR_PANEL, 0.92)
-	sb.border_width_left = 2
-	sb.border_width_top = 2
-	sb.border_width_right = 2
-	sb.border_width_bottom = 2
+	sb.border_width_left = 4
+	sb.border_width_top = 4
+	sb.border_width_right = 4
+	sb.border_width_bottom = 4
 	sb.border_color = COLOR_OURS if side == 0 else COLOR_ENEMY
-	sb.corner_radius_top_left = 5
-	sb.corner_radius_top_right = 5
-	sb.corner_radius_bottom_right = 5
-	sb.corner_radius_bottom_left = 5
+	sb.corner_radius_top_left = 10
+	sb.corner_radius_top_right = 10
+	sb.corner_radius_bottom_right = 10
+	sb.corner_radius_bottom_left = 10
 	bg.add_theme_stylebox_override("panel", sb)
 	node.add_child(bg)
 
 	var art := TextureRect.new()
 	art.name = "Art"
-	art.position = Vector2((CELL_W - ART_SIZE) * 0.5, 4.0)
+	art.position = Vector2((CELL_W - ART_SIZE) * 0.5, 8.0)
 	art.size = Vector2(ART_SIZE, ART_SIZE)
 	art.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -579,16 +579,16 @@ func _make_unit_node(entry: Dictionary) -> Control:
 
 	var name_label := Label.new()
 	name_label.name = "Name"
-	name_label.position = Vector2(0.0, 56.0)
-	name_label.size = Vector2(CELL_W, 14.0)
+	name_label.position = Vector2(0.0, 112.0)
+	name_label.size = Vector2(CELL_W, 28.0)
 	name_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	name_label.clip_text = true
 	name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	name_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	var ls := LabelSettings.new()
-	ls.font_size = 9
+	ls.font_size = 18
 	ls.font_color = COLOR_TEXT
-	ls.outline_size = 3
+	ls.outline_size = 6
 	ls.outline_color = Color(0, 0, 0, 0.85)
 	name_label.label_settings = ls
 	name_label.text = str(entry["name"])
@@ -596,13 +596,13 @@ func _make_unit_node(entry: Dictionary) -> Control:
 
 	var stars := Label.new()
 	stars.name = "Stars"
-	stars.position = Vector2(0.0, 68.0)
-	stars.size = Vector2(CELL_W, 11.0)
+	stars.position = Vector2(0.0, 136.0)
+	stars.size = Vector2(CELL_W, 22.0)
 	stars.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	stars.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	stars.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	var sls := LabelSettings.new()
-	sls.font_size = 8
+	sls.font_size = 16
 	sls.font_color = COLOR_GOLD
 	stars.label_settings = sls
 	stars.text = "★".repeat(clampi(int(entry["star"]), 0, 3))
@@ -610,8 +610,8 @@ func _make_unit_node(entry: Dictionary) -> Control:
 
 	var hp_bg := ColorRect.new()
 	hp_bg.name = "HpBg"
-	hp_bg.position = Vector2((CELL_W - HP_BAR_W) * 0.5, 80.0)
-	hp_bg.size = Vector2(HP_BAR_W, 6.0)
+	hp_bg.position = Vector2((CELL_W - HP_BAR_W) * 0.5, 160.0)
+	hp_bg.size = Vector2(HP_BAR_W, 12.0)
 	hp_bg.color = Color(0.05, 0.07, 0.12, 0.9)
 	hp_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	node.add_child(hp_bg)
@@ -619,7 +619,7 @@ func _make_unit_node(entry: Dictionary) -> Control:
 	var hp_fill := ColorRect.new()
 	hp_fill.name = "HpFill"
 	hp_fill.position = hp_bg.position
-	hp_fill.size = Vector2(HP_BAR_W, 6.0)
+	hp_fill.size = Vector2(HP_BAR_W, 12.0)
 	hp_fill.color = COLOR_OURS
 	hp_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	node.add_child(hp_fill)
@@ -627,8 +627,8 @@ func _make_unit_node(entry: Dictionary) -> Control:
 	# 护盾条：贴在血条下方，无护盾时隐藏（与血条颜色区分）。
 	var shield_bg := ColorRect.new()
 	shield_bg.name = "ShieldBg"
-	shield_bg.position = Vector2((CELL_W - HP_BAR_W) * 0.5, 87.0)
-	shield_bg.size = Vector2(HP_BAR_W, 4.0)
+	shield_bg.position = Vector2((CELL_W - HP_BAR_W) * 0.5, 174.0)
+	shield_bg.size = Vector2(HP_BAR_W, 8.0)
 	shield_bg.color = Color(0.05, 0.07, 0.12, 0.9)
 	shield_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	shield_bg.visible = false
@@ -637,7 +637,7 @@ func _make_unit_node(entry: Dictionary) -> Control:
 	var shield_fill := ColorRect.new()
 	shield_fill.name = "ShieldFill"
 	shield_fill.position = shield_bg.position
-	shield_fill.size = Vector2(HP_BAR_W, 4.0)
+	shield_fill.size = Vector2(HP_BAR_W, 8.0)
 	shield_fill.color = COLOR_SHIELD
 	shield_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	shield_fill.visible = false
@@ -646,8 +646,8 @@ func _make_unit_node(entry: Dictionary) -> Control:
 	# 状态小方块行：占位美术用色块表示身上挂的状态（在 _update_unit_view 里刷新）。
 	var status_row := Control.new()
 	status_row.name = "StatusRow"
-	status_row.position = Vector2(2.0, 0.0)
-	status_row.size = Vector2(CELL_W - 4.0, STATUS_CHIP_SIZE)
+	status_row.position = Vector2(4.0, 0.0)
+	status_row.size = Vector2(CELL_W - 8.0, STATUS_CHIP_SIZE)
 	status_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	node.add_child(status_row)
 
@@ -1398,7 +1398,7 @@ func _draw_pierce_line(actor_idx: int, target_idx: int) -> void:
 	var dir := delta.normalized()
 	var line := Line2D.new()
 	line.name = "PierceLine"
-	line.width = 3.0
+	line.width = 6.0
 	line.default_color = Color("#FFE08A")
 	line.points = PackedVector2Array([a, b, b + dir * CELL_W * 1.6])
 	_fx_layer.add_child(line)
@@ -1417,7 +1417,7 @@ func _draw_aoe_ring(idx: int) -> void:
 		pts.append(center + Vector2(cos(ang), sin(ang)) * radius)
 	var ring := Line2D.new()
 	ring.name = "AoeRing"
-	ring.width = 2.0
+	ring.width = 4.0
 	ring.default_color = Color("#FF9A6C")
 	ring.points = pts
 	_fx_layer.add_child(ring)
@@ -1437,7 +1437,7 @@ func _blink_ghost(idx: int, at: Vector2) -> void:
 	ghost.pivot_offset = Vector2(CELL_W * 0.5, CELL_H * 0.5)
 	ghost.modulate = Color(_side_color(int(entry["side"])), 0.45)
 	var art := TextureRect.new()
-	art.position = Vector2((CELL_W - ART_SIZE) * 0.5, 4.0)
+	art.position = Vector2((CELL_W - ART_SIZE) * 0.5, 8.0)
 	art.size = Vector2(ART_SIZE, ART_SIZE)
 	art.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -1490,19 +1490,19 @@ func _float_text(idx: int, text: String, color: Color) -> void:
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	var ls := LabelSettings.new()
-	ls.font_size = 11
+	ls.font_size = 22
 	ls.font_color = color
-	ls.outline_size = 4
+	ls.outline_size = 8
 	ls.outline_color = Color(0, 0, 0, 0.9)
 	label.label_settings = ls
 	_fx_layer.add_child(label)
-	label.size = Vector2(80.0, 16.0)
-	label.pivot_offset = Vector2(40.0, 8.0)
+	label.size = Vector2(160.0, 32.0)
+	label.pivot_offset = Vector2(80.0, 16.0)
 	var base: Vector2 = entry["pos"]
-	var start := base + Vector2(CELL_W * 0.5 - 40.0, 18.0)
+	var start := base + Vector2(CELL_W * 0.5 - 80.0, 36.0)
 	label.position = start
 	var tw := create_tween()
-	tw.tween_property(label, "position:y", start.y - 20.0, 0.7).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_property(label, "position:y", start.y - 40.0, 0.7).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	tw.parallel().tween_property(label, "modulate:a", 0.0, 0.7)
 	tw.tween_callback(label.queue_free)
 
@@ -1520,11 +1520,11 @@ func _burst(idx: int, color: Color, amount: int, speed: float) -> void:
 	p.initial_velocity_min = speed * 0.4
 	p.initial_velocity_max = speed
 	p.gravity = Vector2(0, 140)
-	p.scale_amount_min = 1.5
-	p.scale_amount_max = 3.5
+	p.scale_amount_min = 3.0
+	p.scale_amount_max = 7.0
 	p.color = color
 	var base: Vector2 = entry["pos"]
-	p.position = base + Vector2(CELL_W * 0.5, 30.0)
+	p.position = base + Vector2(CELL_W * 0.5, 60.0)
 	_fx_layer.add_child(p)
 	p.emitting = true
 	var timer := get_tree().create_timer(1.2)

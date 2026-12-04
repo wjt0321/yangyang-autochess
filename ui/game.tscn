@@ -3,68 +3,68 @@
 [ext_resource type="Script" path="res://ui/game.gd" id="1_game"]
 
 [sub_resource type="LabelSettings" id="LS_hud"]
-font_size = 14
+font_size = 28
 font_color = Color(0.839216, 0.968627, 0.941176, 1)
 
 [sub_resource type="LabelSettings" id="LS_accent"]
-font_size = 14
+font_size = 28
 font_color = Color(0, 0.878431, 0.541176, 1)
 
 [sub_resource type="LabelSettings" id="LS_title"]
-font_size = 11
+font_size = 22
 font_color = Color(0.498039, 0.658824, 0.619608, 1)
 
 [sub_resource type="LabelSettings" id="LS_dim"]
-font_size = 10
+font_size = 20
 font_color = Color(0.498039, 0.658824, 0.619608, 1)
 
 [sub_resource type="StyleBoxFlat" id="SB_btn"]
 bg_color = Color(0.078431, 0.105882, 0.180392, 1)
-border_width_left = 1
-border_width_top = 1
-border_width_right = 1
-border_width_bottom = 1
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
 border_color = Color(0.117647, 0.227451, 0.290196, 1)
-corner_radius_top_left = 4
-corner_radius_top_right = 4
-corner_radius_bottom_right = 4
-corner_radius_bottom_left = 4
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
 
 [sub_resource type="StyleBoxFlat" id="SB_btn_hover"]
 bg_color = Color(0.117647, 0.164706, 0.254902, 1)
-border_width_left = 1
-border_width_top = 1
-border_width_right = 1
-border_width_bottom = 1
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
 border_color = Color(0, 0.878431, 0.541176, 1)
-corner_radius_top_left = 4
-corner_radius_top_right = 4
-corner_radius_bottom_right = 4
-corner_radius_bottom_left = 4
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
 
 [sub_resource type="StyleBoxFlat" id="SB_btn_disabled"]
 bg_color = Color(0.054902, 0.070588, 0.117647, 1)
-border_width_left = 1
-border_width_top = 1
-border_width_right = 1
-border_width_bottom = 1
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
 border_color = Color(0.117647, 0.156863, 0.203922, 1)
-corner_radius_top_left = 4
-corner_radius_top_right = 4
-corner_radius_bottom_right = 4
-corner_radius_bottom_left = 4
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
 
 [sub_resource type="StyleBoxFlat" id="SB_btn_primary"]
 bg_color = Color(0.039216, 0.180392, 0.137255, 1)
-border_width_left = 1
-border_width_top = 1
-border_width_right = 1
-border_width_bottom = 1
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
 border_color = Color(0, 0.878431, 0.541176, 1)
-corner_radius_top_left = 4
-corner_radius_top_right = 4
-corner_radius_bottom_right = 4
-corner_radius_bottom_left = 4
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
 
 [node name="Game" type="Control"]
 layout_mode = 3
@@ -92,18 +92,18 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
-theme_override_constants/margin_left = 8
-theme_override_constants/margin_top = 6
-theme_override_constants/margin_right = 8
-theme_override_constants/margin_bottom = 6
+theme_override_constants/margin_left = 16
+theme_override_constants/margin_top = 12
+theme_override_constants/margin_right = 16
+theme_override_constants/margin_bottom = 12
 
 [node name="VBox" type="VBoxContainer" parent="Margin"]
 layout_mode = 2
-theme_override_constants/separation = 8
+theme_override_constants/separation = 16
 
 [node name="HUD" type="HBoxContainer" parent="Margin/VBox"]
 layout_mode = 2
-theme_override_constants/separation = 10
+theme_override_constants/separation = 20
 
 [node name="GoldLabel" type="Label" parent="Margin/VBox/HUD"]
 layout_mode = 2
@@ -121,7 +121,7 @@ label_settings = SubResource("LS_hud")
 text = "上场 0/3"
 
 [node name="HpBar" type="ProgressBar" parent="Margin/VBox/HUD"]
-custom_minimum_size = Vector2(54, 10)
+custom_minimum_size = Vector2(108, 20)
 layout_mode = 2
 size_flags_vertical = 4
 value = 100.0
@@ -140,11 +140,11 @@ autowrap_mode = 3
 
 [node name="OpponentPreview" type="VBoxContainer" parent="Margin/VBox"]
 layout_mode = 2
-theme_override_constants/separation = 2
+theme_override_constants/separation = 4
 
 [node name="Head" type="HBoxContainer" parent="Margin/VBox/OpponentPreview"]
 layout_mode = 2
-theme_override_constants/separation = 6
+theme_override_constants/separation = 12
 
 [node name="Title" type="Label" parent="Margin/VBox/OpponentPreview/Head"]
 layout_mode = 2
@@ -160,8 +160,8 @@ text = ""
 [node name="Grid" type="GridContainer" parent="Margin/VBox/OpponentPreview"]
 layout_mode = 2
 size_flags_horizontal = 4
-theme_override_constants/h_separation = 2
-theme_override_constants/v_separation = 2
+theme_override_constants/h_separation = 4
+theme_override_constants/v_separation = 4
 columns = 5
 
 [node name="BoardTitle" type="Label" parent="Margin/VBox"]
@@ -172,8 +172,8 @@ text = "棋盘"
 [node name="BoardGrid" type="GridContainer" parent="Margin/VBox"]
 layout_mode = 2
 size_flags_horizontal = 4
-theme_override_constants/h_separation = 4
-theme_override_constants/v_separation = 4
+theme_override_constants/h_separation = 8
+theme_override_constants/v_separation = 8
 columns = 5
 
 [node name="BenchTitle" type="Label" parent="Margin/VBox"]
@@ -184,7 +184,7 @@ text = "板凳"
 [node name="BenchRow" type="HBoxContainer" parent="Margin/VBox"]
 layout_mode = 2
 size_flags_horizontal = 4
-theme_override_constants/separation = 4
+theme_override_constants/separation = 8
 
 [node name="HintLabel" type="Label" parent="Margin/VBox"]
 layout_mode = 2
@@ -199,17 +199,17 @@ text = "商店"
 [node name="ShopRow" type="HBoxContainer" parent="Margin/VBox"]
 layout_mode = 2
 size_flags_horizontal = 4
-theme_override_constants/separation = 4
+theme_override_constants/separation = 8
 
 [node name="Controls" type="GridContainer" parent="Margin/VBox"]
 layout_mode = 2
 size_flags_horizontal = 4
-theme_override_constants/h_separation = 6
-theme_override_constants/v_separation = 6
+theme_override_constants/h_separation = 12
+theme_override_constants/v_separation = 12
 columns = 2
 
 [node name="RefreshButton" type="Button" parent="Margin/VBox/Controls"]
-custom_minimum_size = Vector2(88, 28)
+custom_minimum_size = Vector2(176, 56)
 layout_mode = 2
 theme_override_styles/normal = SubResource("SB_btn")
 theme_override_styles/hover = SubResource("SB_btn_hover")
@@ -218,7 +218,7 @@ theme_override_styles/disabled = SubResource("SB_btn_disabled")
 text = "刷新"
 
 [node name="LockButton" type="Button" parent="Margin/VBox/Controls"]
-custom_minimum_size = Vector2(88, 28)
+custom_minimum_size = Vector2(176, 56)
 layout_mode = 2
 theme_override_styles/normal = SubResource("SB_btn")
 theme_override_styles/hover = SubResource("SB_btn_hover")
@@ -227,7 +227,7 @@ theme_override_styles/disabled = SubResource("SB_btn_disabled")
 text = "锁店"
 
 [node name="SellButton" type="Button" parent="Margin/VBox/Controls"]
-custom_minimum_size = Vector2(88, 28)
+custom_minimum_size = Vector2(176, 56)
 layout_mode = 2
 theme_override_styles/normal = SubResource("SB_btn")
 theme_override_styles/hover = SubResource("SB_btn_hover")
@@ -236,7 +236,7 @@ theme_override_styles/disabled = SubResource("SB_btn_disabled")
 text = "卖出"
 
 [node name="BattleButton" type="Button" parent="Margin/VBox/Controls"]
-custom_minimum_size = Vector2(88, 28)
+custom_minimum_size = Vector2(176, 56)
 layout_mode = 2
 theme_override_styles/normal = SubResource("SB_btn_primary")
 theme_override_styles/hover = SubResource("SB_btn_hover")
