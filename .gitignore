@@ -13,3 +13,6 @@ export/screenshots/
 # OS  junk
 Thumbs.db
 desktop.ini
+
+# 资产入库报告（tools/asset_intake.py 生成物，不入库）
+assets/intake_reports/
