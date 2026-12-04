@@ -801,7 +801,9 @@ func _g7_assets() -> void:
 	var resolver := _script(PATH_ASSET)
 	var reg := _autoload("DataRegistry")
 
-	var id := "YZ-QL-CHG-001/A4/sheet01"
+	# 夹具刻意用**永不存在的变体名**，避免与真实资产耦合（曾用 YZ-QL-CHG-001/A4/sheet01，
+	# 该资产在 T14 产出后入库即让下面两条 fallback 断言翻红）。
+	var id := "YZ-QL-CHG-001/A4/__g7_missing_fixture__"
 	var entry: Dictionary = resolver.call("resolve_entry", id)
 	_check("缺图回退占位纹理非空", entry.get("texture") != null)
 	_check("正式资产缺失标记 fallback", bool(entry.get("fallback", false)))
