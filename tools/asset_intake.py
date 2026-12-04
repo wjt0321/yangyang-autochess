@@ -17,7 +17,8 @@ S4 前置管道：把 mmx / 手工产出的原始图按清单编号落盘进 God
 工具不自动判图：QC 检查单里「人工判定项」只出清单，判定由人工录入（qc 子命令）。
 
 T14 起新增两个可选后端（默认行为不变）：
-  --seg {color,gmm}          color=纯色键控（默认）；gmm=GMM 颜色模型 + 测地膨胀（mmx 场景背景专用）
+  --seg {color,gmm}          color=纯色键控（默认）；gmm=GMM 颜色模型 + 测地膨胀（mmx 场景背景专用；
+                              掩膜 = A4 试点 seg_gmm.character_mask 移植，色板量化用精确距离）
   --downsample {box,lanczos,block}  block=块对齐 nearest + 几何 pitch（主体 bbox ÷ 画布目标）
 """
 
@@ -153,7 +154,10 @@ GMM_MARGIN = 10.0           # 对数似然差阈值：score > -margin 视为「�
 GMM_CLOSE_ITER = 4          # region / 重建后的闭运算迭代数
 GMM_GEO_ITER = 80           # 测地膨胀（形态学重建）最大迭代数
 GMM_MIN_BLOB = 200          # 小于该像素数的碎块丢弃
-GMM_BG_BAND_RATIO = 0.07    # 背景模型取样带宽度（相对短边）
+# 背景模型取样带宽度（相对短边）。试点 seg_gmm.character_mask 用的是硬编码像素
+# （1024 基准：上 90 / 下 60 / 左右 70）；实测统一 7% 更紧（背景模型多看到 12 px 地面 ->
+# 地面法阵 / 岩块更少被吸进前景），故保留工具口径。
+GMM_BG_BAND_RATIO = 0.07
 GMM_SEED_OPEN_ITER = 3      # 前景种子的开运算迭代数（去散点）
 GMM_SEED_MIN_PIXELS = 50    # 种子像素下限，低于此值判定「该图没有角色独有色」
 GMM_SEED_COLOR_TOL = 60.0   # --seg-seed-colors 指定的独有色容差（加权 RGB 距离）
@@ -574,6 +578,17 @@ def parse_seed_colors(text: str) -> tuple[tuple[int, int, int], ...]:
     return tuple(out)
 
 
+def _gmm_bg_band_mask(h: int, w: int) -> np.ndarray:
+    """背景模型取样带（画面外圈环带）：宽度 = GMM_BG_BAND_RATIO × 短边。"""
+    band = max(8, int(round(GMM_BG_BAND_RATIO * min(h, w))))
+    mask = np.zeros((h, w), bool)
+    mask[0:band, :] = True
+    mask[h - band :, :] = True
+    mask[:, 0:band] = True
+    mask[:, w - band :] = True
+    return mask
+
+
 def segment_scene_gmm(
     img: Image.Image,
     *,
@@ -583,20 +598,32 @@ def segment_scene_gmm(
     min_blob: int = GMM_MIN_BLOB,
     close_iter: int = GMM_CLOSE_ITER,
     geo_iter: int = GMM_GEO_ITER,
-    bg_band_ratio: float = GMM_BG_BAND_RATIO,
     seed_open_iter: int = GMM_SEED_OPEN_ITER,
 ) -> tuple[np.ndarray, dict[str, Any]]:
-    """场景背景图 -> 前景掩膜（HxW bool）。返回 (掩膜, 统计)。"""
+    """场景背景图 -> 前景掩膜（HxW bool）。返回 (掩膜, 统计)。
+
+    本函数 = A4 试点 `seg_gmm.character_mask` 的移植（算法同构，逐像素对照见
+    docs/tasks/t14-asset-production.md §6.2 的 IoU 证据）：
+      1. 前景种子：角色独有高饱和色（green/red 等色相族 + --seg-seed-colors 独有色），
+         开运算去散点；种子不足 -> 报错「该图没有可识别的角色独有色」。
+      2. 背景模型：画面外圈环带（宽度 = 7% 短边）。
+      3. 前景 / 背景各拟合一个 GMM -> score = ll_fg - ll_bg。
+      4. region = score > -margin 的片（闭运算 + 填洞）。
+      5. 形态学重建（测地膨胀）：在 region 内从种子扩张，只到 region 边界。
+      6. 闭运算 + 填洞 + 去小碎块。
+
+    与试点实现的两处**有意**差异（均为实测结论，不是随手改）：
+      a) 取样带宽度统一 7%（试点是硬编码 上90/下60/左右70）：统一带多看到 12 px 地面 ->
+         背景模型把地面法阵/岩块学得更像背景 -> 前景更紧（30 张候选里 23 张 bbox 更小，
+         青鸾羊 v2f_1034 因此从 pitch 15 回到 14）。
+      b) region 不与取样带求交（试点口径，工具旧版有这步）：这步会把贴到画幅边的角色
+         截断（v2b_1001 实测丢左侧身体），去掉后角色完整。
+    """
     rgb_u8 = np.asarray(img.convert("RGB"))
     a = rgb_u8.astype(np.float64)
     H, W, _ = a.shape
 
-    band = max(8, int(round(bg_band_ratio * min(H, W))))
-    bg_mask = np.zeros((H, W), bool)
-    bg_mask[0:band, :] = True
-    bg_mask[H - band :, :] = True
-    bg_mask[:, 0:band] = True
-    bg_mask[:, W - band :] = True
+    bg_mask = _gmm_bg_band_mask(H, W)
 
     # 背景模型：画面外圈环带
     gb = ColorGMM(k=GMM_COMPONENTS, seed=GMM_SEED + 1).fit(a[bg_mask])
@@ -627,7 +654,8 @@ def segment_scene_gmm(
     score = (ll_fg - ll_bg).reshape(H, W)
 
     region = _binary_fill_holes(_binary_close(score > -margin, close_iter))
-    region = region & ~bg_mask
+    # 注：region **不**与取样带求交（试点口径）—— 取样带只是背景模型的取样区，
+    # 角色贴到画幅边时若被取样带截断会丢身体部件（v2b_1001 实测丢左侧）。
     seed_in = seed & region
     if int(seed_in.sum()) < 10:
         seed_in = seed & ~bg_mask
@@ -663,20 +691,21 @@ def remove_background_gmm(img: Image.Image, **kwargs: Any) -> tuple[Image.Image,
     arr[~mask, :3] = 0
     out = Image.fromarray(arr, mode="RGBA")
     a = arr[:, :, 3].astype(np.float32) / 255.0
-    ratio = float(kwargs.get("bg_band_ratio", GMM_BG_BAND_RATIO))
-    band = max(8, int(round(ratio * min(arr.shape[0], arr.shape[1]))))
-    band_mask = np.zeros(arr.shape[:2], bool)
-    band_mask[0:band, :] = True
-    band_mask[-band:, :] = True
-    band_mask[:, 0:band] = True
-    band_mask[:, -band:] = True
+    band_mask = _gmm_bg_band_mask(arr.shape[0], arr.shape[1])
+    edge2 = np.zeros(arr.shape[:2], bool)
+    edge2[0:2, :] = True
+    edge2[-2:, :] = True
+    edge2[:, 0:2] = True
+    edge2[:, -2:] = True
     fg_px = max(int(mask.sum()), 1)
     stats.update(
         {
             "transparent_ratio": float((a < 0.02).mean()),
             "opaque_ratio": float((a >= 0.98).mean()),
-            # 背景残留：前景像素落进画面外圈取样带的比例（region 已排除该带 -> 应为 0）
-            "residual_bg_ratio": float((mask & band_mask).sum() / fg_px),
+            # 背景残留：前景贴到画幅最外圈 2 px 的比例（角色不该被画幅切断 -> 应为 0）
+            "residual_bg_ratio": float((mask & edge2).sum() / fg_px),
+            # 前景落进取样带的比例（仅统计：角色贴边时非 0，不代表背景残留）
+            "fg_in_bg_band_ratio": float((mask & band_mask).sum() / fg_px),
             "edge_touch": bool(
                 mask[0, :].any() or mask[-1, :].any() or mask[:, 0].any() or mask[:, -1].any()
             ),
@@ -961,10 +990,22 @@ def build_palette(img: Image.Image, max_colors: int, reserve_tiers: int = 3) -> 
     return palette
 
 
-def quantize_to_palette(img: Image.Image, palette: np.ndarray, alpha_steps: int = 0) -> Image.Image:
+def quantize_to_palette(
+    img: Image.Image,
+    palette: np.ndarray,
+    alpha_steps: int = 0,
+    exact: bool = False,
+) -> Image.Image:
+    """量化到色板（最近邻）。
+
+    exact=False（默认）：沿用 T12 起的 int16 距离计算，行为逐字节不变。
+    exact=True：用 int32 计算平方距离 —— int16 下 (255-0)**2 = 65025 > 32767 会溢出，
+    argmin 会选错色板项，画面被冲成白/青噪点（T14 A4 复盘实测：2704 px 里 2280 px 选错）。
+    """
     arr = np.asarray(img.convert("RGBA"))
-    rgb = arr[:, :, :3].reshape(-1, 3).astype(np.int16)
-    pal = palette.astype(np.int16)
+    dtype = np.int32 if exact else np.int16
+    rgb = arr[:, :, :3].reshape(-1, 3).astype(dtype)
+    pal = palette.astype(dtype)
     dist = ((rgb[:, None, :] - pal[None, :, :]) ** 2).sum(axis=2)
     idx = np.argmin(dist, axis=1)
     out_rgb = palette[idx].reshape(arr.shape[0], arr.shape[1], 3)
@@ -1383,7 +1424,8 @@ def intake_one(
     # --- 量化 ---
     if max_colors > 0:
         palette = build_palette(rgba, max_colors)
-        rgba = quantize_to_palette(rgba, palette, alpha_steps)
+        # 只有 gmm 路径开精确距离（--seg color 必须逐字节不变，见 T12 规矩）
+        rgba = quantize_to_palette(rgba, palette, alpha_steps, exact=(seg == "gmm"))
         entry["palette_size"] = int(len(palette))
     else:
         entry["palette_size"] = None
