@@ -27,6 +27,7 @@ extends Node
 ##   G20 斥候闪现落点（T13c-2 · 方案 C）战场最近空格 / 并列取 x 小者 / 无落点不动仍结算 / 棋盘内且不占格 / 事件契约 / 确定性 / jump 回归
 ##   G21 配置一致性护栏（T21）基线斥候闪现覆盖实测（只统计、如实记录）/ 两侧 Boss 回合同步 / 进度档不重不漏 / 棋盘尺寸两处一致
 ##   G22 敌方布阵（T22）按射程分前后排（远程后排 / 近战前排 / 溢出补位 / 落点合法唯一 / 确定性 / 真实对局后排非空 + 闪现真释放）
+##   G23 经济层（阶段 1 · T23）利息（每 10 金 +1 / cap / 存款封顶）/ 连胜连败计数与奖励表逐档 / 锁店开关生效 / 共享卡池买走扣减与卖出回池 / 同 seed 整局逐项一致 / last_income 逐项对账
 ##
 ## 动态化纪律：生产类一律经 ResourceLoader.exists() + load() + Script.call() 取用，
 ## autoload 一律经 root.get_node_or_null() 取用——本文件不出现任何生产类名/自动加载标识符，
@@ -52,6 +53,7 @@ const MATCH_SEED := 20261202
 const MECH_SEED := 20261202
 const BASELINE_ARG := "--baseline"          # A1-9 基线表模式：-- --baseline
 const G10_ARG := "--g10"                      # T11 标定探针模式：-- --g10（只跑 G10 难度曲线组）
+const G23_ARG := "--g23"                      # 阶段 1 经济层探针模式：-- --g23（只跑 G5 金币账本 + G23 经济层组）
 const BASELINE_SEEDS := [20261202, 20261203, 20261204, 20261205, 20261206]
 const G10_DISTRIBUTION_SEEDS := [20261207, 20261208, 20261209, 20261210, 20261211]  # T11 分布验证新 seed
 const G10_BASE_WIN_MIN := 0.6    # 基线 5 seed 胜率下限（60%）
@@ -66,7 +68,7 @@ var _pass_count := 0
 var _group := "G0"
 var _group_checks: Dictionary = {}      # 断言组 → 本组实际执行的断言条数（防运行时错误静默中断）
 var _group_done: Dictionary = {}        # 断言组 → 是否执行到组尾（防运行时错误把整组静默中断）
-const ALL_GROUPS := ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9", "G10", "G11", "G12", "G13", "G14", "G15", "G16", "G17", "G18", "G19", "G20", "G21", "G22"]
+const ALL_GROUPS := ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9", "G10", "G11", "G12", "G13", "G14", "G15", "G16", "G17", "G18", "G19", "G20", "G21", "G22", "G23"]
 
 
 # ---------------------------------------------------------------- 断言工具
@@ -209,6 +211,16 @@ func _ready() -> void:
 			print("  FAILED -> " + f)
 		get_tree().quit(0 if _failures.is_empty() else 1)
 		return
+	# 阶段 1 经济层探针模式：只跑 G5（金币账本）+ G23（经济层），用于快速回归与可证伪验证。
+	if G23_ARG in OS.get_cmdline_user_args():
+		_g5_economy()
+		_g23_economy()
+		print("--- G5 + G23 探针汇总 ---")
+		print("通过 %d / 失败 %d / 跳过 %d" % [_pass_count, _failures.size(), _skips.size()])
+		for f in _failures:
+			print("  FAILED -> " + f)
+		get_tree().quit(0 if _failures.is_empty() else 1)
+		return
 	print("=== T8 SMOKE START ===")
 	_g1_data()
 	_group_done["G1"] = true
@@ -258,6 +270,9 @@ func _ready() -> void:
 	# G22 敌方布阵（T22）：按射程分前后排的断言组；场景用例临时替换角色池与人数上限、组内原样还原。
 	_g22_formation()
 	_group_done["G22"] = true
+	# G23 经济层（阶段 1 · T23）：利息 / 连胜连败 / 锁店 / 共享卡池；组内临时改 balance 配置后原样还原。
+	_g23_economy()
+	_group_done["G23"] = true
 	_self_check()
 	print("--- 汇总 ---")
 	print("通过 %d / 失败 %d / 跳过 %d" % [_pass_count, _failures.size(), _skips.size()])
@@ -296,14 +311,17 @@ func _g1_data() -> void:
 	var balance_paths := [
 		["economy", "start_gold"], ["economy", "base_income_per_round"], ["economy", "win_bonus"],
 		["economy", "refresh_cost"], ["economy", "interest_enabled"],
-		["shop", "slots"], ["shop", "odds_by_progress"],
+		["economy", "interest_optional", "per_gold"], ["economy", "interest_optional", "cap"],
+		["economy", "interest_optional", "gold_cap"],
+		["economy", "streak"], ["economy", "streak", "enabled"], ["economy", "streak", "thresholds"],
+		["shop", "slots"], ["shop", "lock_enabled"], ["shop", "odds_by_progress"],
 		["board", "rows"], ["board", "cols"], ["board", "max_units_start"], ["board", "max_units_cap"],
 		["match_structure", "total_rounds"], ["match_structure", "boss_round"], ["match_structure", "unit_cap_by_round"],
 		["star_growth_default", "star2"], ["star_growth_default", "star3"],
 		["element_matrix", "generating"], ["element_matrix", "overcoming"],
 		["element_matrix", "generating_bonus"], ["element_matrix", "generating_max_stacks"],
 		["element_matrix", "overcoming_bonus"],
-		["score_formula", "win_bonus"], ["card_pool", "mode"],
+		["score_formula", "win_bonus"], ["card_pool", "mode"], ["card_pool", "shared"],
 	]
 	var missing_balance: Array[String] = []
 	for p in balance_paths:
@@ -664,6 +682,8 @@ func _run_match(seed_value: int) -> Dictionary:
 		"hashes": holder["hashes"], "transitions": holder["transitions"], "rounds": holder["rounds"],
 		"wins": holder["wins"], "total": mc.total_score, "fsm": mc.fsm.current,
 		"round_scores": mc.round_scores, "holder": holder,
+		# 共享卡池状态（G23 确定性断言用：同 seed 两次整局池状态必须逐项一致）。
+		"pool_state": (mc.shop.pool.taken as Dictionary).duplicate(true),
 	}
 
 
@@ -710,36 +730,89 @@ func _g5_economy() -> void:
 		transitions, expected_seq)
 	_check_eq("状态机终态 FINISHED", int(run["fsm"]), int(states.get("FINISHED", 4)))
 
-	# 金币序列：每回合收入 = base + 胜场 bonus + 利息（末回合直接终局，无收入结算）
+	# 金币序列：每回合收入 = base + 胜场 bonus + 利息 + 连胜/连败奖励（末回合直接终局，无收入结算）
 	var base_income := int(eco.get("base_income_per_round", 0))
 	var win_bonus_cfg := int(eco.get("win_bonus", 0))
 	var interest_on := bool(eco.get("interest_enabled", false))
+	var interest_opt: Dictionary = eco.get("interest_optional", {})
+	var per_gold := int(interest_opt.get("per_gold", 10))
+	var int_cap := int(interest_opt.get("cap", 0))
+	var gold_cap := int(interest_opt.get("gold_cap", 0))
 	_check_eq("起始金币 = start_gold", int(holder["gold_initial"]), int(eco.get("start_gold", 0)))
 	var rounds: Array = run["rounds"]
 	var income_ok := true
 	var bonus_ok := true
+	var interest_ok := true
+	var streak_ok := true
+	var trim_ok := true
 	var ledger_ok := true
+	var strict_ok := true
 	var income_rounds := 0
+	var g5_win_streak := 0
+	var g5_loss_streak := 0
 	for rec in rounds:
 		var rd: Dictionary = rec
 		if bool(rd.get("final", false)):
 			continue
 		income_rounds += 1
 		var inc: Dictionary = rd.get("income", {})
+		var won := bool(rd.get("win", false))
+		if won:
+			g5_win_streak += 1
+			g5_loss_streak = 0
+		else:
+			g5_loss_streak += 1
+			g5_win_streak = 0
 		if int(inc.get("base", -1)) != base_income:
 			income_ok = false
-		if int(inc.get("interest", -1)) != (0 if not interest_on else int(inc.get("interest", 0))):
-			income_ok = false
-		var expect_bonus := win_bonus_cfg if bool(rd.get("win", false)) else 0
+		# 存款封顶没收（TFT 式：结转超过 gold_cap 的部分在回合开始被没收，利息按没收后余额计）
+		var gold_pre := int(rd.get("gold_pre_next", 0))
+		var expect_trim := 0
+		if interest_on and gold_cap > 0 and gold_pre > gold_cap:
+			expect_trim = gold_pre - gold_cap
+		if int(inc.get("gold_trim", -1)) != expect_trim:
+			trim_ok = false
+		# 利息：按封顶后的余额复算（每 per_gold 金 +1，上限 cap）
+		var basis := gold_pre - expect_trim
+		var expect_interest := 0
+		if interest_on and per_gold > 0:
+			expect_interest = mini(basis / per_gold, int_cap)
+		if int(inc.get("interest", -1)) != expect_interest:
+			interest_ok = false
+		var expect_bonus := win_bonus_cfg if won else 0
 		if int(inc.get("win_bonus", -1)) != expect_bonus:
 			bonus_ok = false
-		var expect_gold := int(rd.get("gold_pre_next", 0)) + base_income + expect_bonus + int(inc.get("interest", 0))
+		# 连胜 / 连败奖励：按连段数取档（基准表复算）
+		var expect_count := g5_win_streak if won else g5_loss_streak
+		var expect_streak_bonus := _g23_streak_ref(expect_count)
+		if int(inc.get("streak_bonus", -1)) != expect_streak_bonus:
+			streak_ok = false
+		if int(inc.get("streak_count", -1)) != expect_count:
+			streak_ok = false
+		var expect_gold := gold_pre + base_income + expect_bonus + expect_interest + expect_streak_bonus - expect_trim
 		if int(rd.get("gold_post_next", -1)) != expect_gold:
 			ledger_ok = false
+		# 严格式（存款封顶未触发时）：gold_post == gold_pre + base + win_bonus + interest + streak_bonus
+		if expect_trim != 0 or int(rd.get("gold_post_next", -1)) != (gold_pre + base_income + expect_bonus + expect_interest + expect_streak_bonus):
+			strict_ok = false
 	_check_eq("非末回合收入结算次数 = 9", income_rounds, 9)
+	# 只记录不断言：逐回合战前金币 + 收入明细（用于标定存款上限 / 利息 / 连胜奖励的体感影响）
+	var gold_seq := PackedStringArray()
+	var income_seq := PackedStringArray()
+	for rec in rounds:
+		var rd2: Dictionary = rec
+		gold_seq.append(str(int(rd2.get("gold_pre_next", 0))))
+		var inc2: Dictionary = rd2.get("income", {})
+		income_seq.append("%d/%d/%d/%d" % [int(inc2.get("base", 0)), int(inc2.get("win_bonus", 0)), int(inc2.get("interest", 0)), int(inc2.get("streak_bonus", 0))])
+	print("[INFO] G5 逐回合战前金币（seed %d）: %s" % [MATCH_SEED, " ".join(gold_seq)])
+	print("[INFO] G5 逐回合收入 base/win/interest/streak（seed %d）: %s" % [MATCH_SEED, " ".join(income_seq)])
 	_check("每回合收入 base = %d" % base_income, income_ok)
 	_check("胜场额外收入 = %d（败场 0）" % win_bonus_cfg, bonus_ok)
-	_check("金币账本自洽：进回合后金币 = 战前金币 + 收入", ledger_ok)
+	_check("利息逐回合可复算（每 %d 金 +1，上限 %d，按存款封顶后的余额计）" % [per_gold, int_cap], interest_ok)
+	_check("连胜/连败奖励逐回合可复算（3 连 1 / 4 连 1 / 5-6 连 2 / 7 连及以上 3）", streak_ok)
+	_check("存款封顶没收额逐回合可复算（last_income.gold_trim）", trim_ok)
+	_check("金币账本自洽：进回合后金币 = 战前金币 + 收入（base + win_bonus + interest + streak_bonus - 存款封顶没收）", ledger_ok)
+	_check("金币账本严格式：gold_post == gold_pre + base + win_bonus + interest + streak_bonus（存款封顶未触发）", strict_ok)
 
 	# 商店概率：固定 seed 抽 1000 次，费用档分布与配置偏差 ≤ ±3pp
 	var shop_script := _script(PATH_SHOP)
@@ -5581,3 +5654,350 @@ func _g22_formation() -> void:
 	_check("G22-6 真实对局里带 blink: true 的 move 事件数 > 0（实际 %d 条）" % blink_move_total, blink_move_total > 0)
 	_check("G22-6 玩家阵容含斥候的 %d 个回合里，敌方后排非空的回合 %d 个（闪现前提成立）" % [
 		scout_rounds, scout_rounds_with_backline], scout_rounds > 0 and scout_rounds_with_backline > 0)
+
+# ---------------------------------------------------------------- G23 经济层（阶段 1 · T23）
+#
+# 覆盖：利息（开关 / 每 per_gold 计息 / cap 封顶 / 存款封顶）、连胜连败（计数与奖励表逐档）、
+#       锁店（lock_enabled 是否真的被读取）、共享卡池（总配额 / 买走扣减 / 卖出回池 / 耗尽后不再出现）、
+#       确定性（同 seed 两次整局逐项一致）、last_income 逐项对账。
+
+
+## G23 用的连胜 / 连败奖励基准表（市面参考：3 连 1、4 连 1、5–6 连 2、7 连及以上 3）。
+## 独立于 balance 配置的硬编码基准——配置改动必须同步改这里（配置一致性另有断言把关）。
+func _g23_streak_ref(count: int) -> int:
+	if count >= 7:
+		return 3
+	if count >= 5:
+		return 2
+	if count >= 3:
+		return 1
+	return 0
+
+
+## G23 专用：按模板驱动战斗的控制器（复用 G18 的 stub 模拟器口径）。
+func _g23_controller(stub: Object) -> Variant:
+	var ctrl_script := _script(PATH_CONTROLLER)
+	if ctrl_script == null:
+		return null
+	var mc = ctrl_script.new()
+	if stub != null:
+		mc.simulator = stub
+	mc.start_match(MATCH_SEED)
+	return mc
+
+
+## G23 专用：连打 n 个回合（开战 → next_round），返回逐回合 last_income 快照。
+func _g23_drive_rounds(mc: Variant, n: int) -> Array:
+	var out: Array = []
+	var prep_state := int(_fsm_states().get("PREP", 1))
+	for i in n:
+		if int(mc.fsm.current) != prep_state:
+			mc.enter_prep()
+		mc.start_battle()
+		mc.next_round()
+		out.append((mc.last_income as Dictionary).duplicate(true))
+	return out
+
+
+## G23 专用：锁店开关用例——按给定配置跑一个回合，返回回合边界商店刷新次数。
+## shop_locked 用直接赋值（与 ui/game.gd 现有写法一致），验证「开关在生效点被读取」而非只在 setter 里。
+func _g23_lock_case(lock_enabled: bool, locked: bool) -> Dictionary:
+	var shop_cfg: Dictionary = DataRegistry.balance.get("shop", {})
+	var saved := bool(shop_cfg.get("lock_enabled", false))
+	shop_cfg["lock_enabled"] = lock_enabled
+	var ctrl_script := _script(PATH_CONTROLLER)
+	var mc = ctrl_script.new()
+	var count := {"n": 0}
+	mc.shop_refreshed.connect(func(_cards: Array) -> void: count["n"] = int(count["n"]) + 1)
+	mc.start_match(MATCH_SEED)
+	mc.shop_locked = locked
+	var before := int(count["n"])
+	mc.enter_prep()
+	mc.start_battle()
+	mc.next_round()
+	var after := int(count["n"])
+	shop_cfg["lock_enabled"] = saved
+	return {"refreshed": after - before, "shop_locked": bool(mc.shop_locked)}
+
+
+## G23 专用：从整局结果里抽逐回合收入向量（逐项定序，不依赖 Dictionary 迭代序）。
+func _g23_income_vec(run: Dictionary) -> Array:
+	var out: Array = []
+	for rec in run.get("rounds", []):
+		var rd: Dictionary = rec
+		var inc: Dictionary = rd.get("income", {})
+		out.append([
+			int(inc.get("base", 0)), int(inc.get("win_bonus", 0)), int(inc.get("interest", 0)),
+			int(inc.get("streak_bonus", 0)), str(inc.get("streak_type", "")),
+			int(inc.get("streak_count", 0)), int(inc.get("gold_trim", 0)),
+		])
+	return out
+
+
+## G23 总入口（阶段 1 经济层）。
+func _g23_economy() -> void:
+	_group = "G23"
+	if not _require([PATH_CONTROLLER, PATH_SHOP], ["DataRegistry"]):
+		return
+	var reg := _autoload("DataRegistry")
+	var balance: Dictionary = reg.get("balance")
+	var eco: Dictionary = balance.get("economy", {})
+	var shop_cfg: Dictionary = balance.get("shop", {})
+	var pool_cfg: Dictionary = balance.get("card_pool", {})
+	var ctrl_script := _script(PATH_CONTROLLER)
+	if ctrl_script == null:
+		return
+
+	# ---------------- G23-1 利息 ----------------
+	var interest_opt: Dictionary = eco.get("interest_optional", {})
+	var per_gold := int(interest_opt.get("per_gold", 10))
+	var int_cap := int(interest_opt.get("cap", 0))
+	var gold_cap := int(interest_opt.get("gold_cap", 0))
+	var interest_saved := bool(eco.get("interest_enabled", false))
+	_check("G23-1 economy.interest_enabled = true（利息已开启）", interest_saved)
+	var mc_i = ctrl_script.new()
+	_check_eq("G23-1 利息：0 金 → 0", int(mc_i.interest_for(0)), 0)
+	if per_gold > 1:
+		_check_eq("G23-1 利息：%d 金 → 0（不足 1 档）" % (per_gold - 1), int(mc_i.interest_for(per_gold - 1)), 0)
+	_check_eq("G23-1 利息：%d 金 → 1（每 %d 金 +1）" % [per_gold, per_gold], int(mc_i.interest_for(per_gold)), 1)
+	_check_eq("G23-1 利息：%d 金 → 1" % (per_gold * 2 - 1), int(mc_i.interest_for(per_gold * 2 - 1)), 1)
+	if int_cap > 0:
+		_check_eq("G23-1 利息 cap：%d 金 → %d（吃满 cap）" % [per_gold * int_cap, int_cap], int(mc_i.interest_for(per_gold * int_cap)), int_cap)
+		_check_eq("G23-1 利息 cap：999 金 → %d（不超过 cap）" % int_cap, int(mc_i.interest_for(999)), int_cap)
+	if gold_cap > 0:
+		var basis_expect := mini(gold_cap / per_gold, int_cap)
+		_check_eq("G23-1 利息 gold_cap：%d 金 → %d（计息基数封顶）" % [gold_cap, basis_expect], int(mc_i.interest_for(gold_cap)), basis_expect)
+		_check_eq("G23-1 利息 gold_cap：%d 金 → %d（超封顶不增息）" % [gold_cap + 100, basis_expect], int(mc_i.interest_for(gold_cap + 100)), basis_expect)
+	# 绝对标定断言（不随配置漂移）：标定值 = 每 10 金 +1、单回合上限 2、结转存款上限 30。
+	# 改 balance 的标定值必须同步改这里——否则本组变红（可证伪）。
+	_check_eq("G23-1 标定：interest_optional.per_gold = 10（每 10 金 +1）", per_gold, 10)
+	_check_eq("G23-1 标定：interest_optional.cap = 2（5 金起始 / 5 金每回合的体量下上限取 2）", int_cap, 2)
+	_check_eq("G23-1 标定：interest_optional.gold_cap = 50（结转存款上限，市面口径）", gold_cap, 50)
+	_check_eq("G23-1 利息绝对值：10 金 → 1", int(mc_i.interest_for(10)), 1)
+	_check_eq("G23-1 利息绝对值：20 金 → 2（吃满 cap）", int(mc_i.interest_for(20)), 2)
+	_check_eq("G23-1 利息绝对值：30 金 → 2（cap 封顶，不因存款更多而增加）", int(mc_i.interest_for(30)), 2)
+	_check_eq("G23-1 利息绝对值：999 金 → 2（cap 封顶）", int(mc_i.interest_for(999)), 2)
+	# 存款封顶：结转金币超过 gold_cap 的部分在回合开始被没收（记入 last_income.gold_trim），
+	# 利息按没收后的余额计。用一个把金币堆到超限的控制器验证没收额与结算后余额。
+	var mc_trim = ctrl_script.new()
+	mc_trim.start_match(MATCH_SEED)
+	mc_trim.gold = gold_cap + 7
+	mc_trim.enter_prep()
+	mc_trim.start_battle()
+	mc_trim.next_round()
+	var inc_trim: Dictionary = mc_trim.last_income
+	_check_eq("G23-1 存款封顶：结转超出上限的 7 金被没收（last_income.gold_trim）", int(inc_trim.get("gold_trim", -1)), 7)
+	var want_trim_gold := gold_cap + int(inc_trim.get("base", 0)) + int(inc_trim.get("win_bonus", 0)) 		+ int(inc_trim.get("interest", 0)) + int(inc_trim.get("streak_bonus", 0))
+	_check_eq("G23-1 存款封顶：结算后金币 = 封顶值 %d + 收入（%d）" % [gold_cap, want_trim_gold], int(mc_trim.gold), want_trim_gold)
+	# 关闭开关 → 恒 0（组内还原）
+	eco["interest_enabled"] = false
+	_check_eq("G23-1 关闭 interest_enabled → 利息恒 0（999 金）", int(mc_i.interest_for(999)), 0)
+	eco["interest_enabled"] = interest_saved
+	_check_eq("G23-1 还原 interest_enabled → 利息恢复（%d 金 → %d）" % [per_gold * int_cap, int_cap], int(mc_i.interest_for(per_gold * int_cap)), int_cap)
+
+	# ---------------- G23-2 连胜 / 连败 ----------------
+	var streak_cfg: Dictionary = eco.get("streak", {})
+	_check("G23-2 economy.streak.enabled = true（连胜/连败奖励已开启）", bool(streak_cfg.get("enabled", false)))
+	var cfg_pairs: Array = []
+	for t in streak_cfg.get("thresholds", []):
+		var td: Dictionary = t
+		cfg_pairs.append([int(td.get("count", 0)), int(td.get("bonus", 0))])
+	_check_eq("G23-2 配置的连胜/连败奖励档位 = 市面基准（3 连 1 / 4 连 1 / 5 连 2 / 6 连 2 / 7 连 3）",
+		cfg_pairs, [[3, 1], [4, 1], [5, 2], [6, 2], [7, 3]])
+	for n in [1, 2, 3, 4, 5, 6, 7, 8, 10]:
+		var nn := int(n)
+		_check_eq("G23-2 奖励表：连段 %d → 奖励 %d" % [nn, _g23_streak_ref(nn)], int(mc_i.streak_bonus_for(nn)), _g23_streak_ref(nn))
+	# 连败 8 场（enemy 全灭 → 每回合只扣 round_num 点血，8 回合共 36 点，不会被淘汰）
+	var stub_lose := G18StubSimulator.new()
+	stub_lose.templates = [{"winner": 1, "alive_b": 0}]
+	var mc_l = _g23_controller(stub_lose)
+	var lose_incomes := _g23_drive_rounds(mc_l, 8)
+	_check_eq("G23-2 连败 8 场 → loss_streak = 8", int(mc_l.loss_streak), 8)
+	_check_eq("G23-2 连败期间 win_streak = 0", int(mc_l.win_streak), 0)
+	var lose_ok := lose_incomes.size() == 8
+	var lose_detail := ""
+	for i in mini(lose_incomes.size(), 8):
+		var inc: Dictionary = lose_incomes[i]
+		var want := _g23_streak_ref(i + 1)
+		if int(inc.get("streak_bonus", -1)) != want:
+			lose_ok = false
+			lose_detail += " 回合%d 期望 %d 实际 %d" % [i + 1, want, int(inc.get("streak_bonus", -1))]
+		if str(inc.get("streak_type", "")) != "loss":
+			lose_ok = false
+			lose_detail += " 回合%d streak_type=%s" % [i + 1, str(inc.get("streak_type", ""))]
+		if int(inc.get("streak_count", -1)) != i + 1:
+			lose_ok = false
+			lose_detail += " 回合%d streak_count=%d" % [i + 1, int(inc.get("streak_count", -1))]
+	_check("G23-2 连败 8 场：streak_bonus 逐回合 = 0/0/1/1/2/2/3/3（连段 1..8）%s" % lose_detail, lose_ok)
+	# 连胜 5 场
+	var stub_win := G18StubSimulator.new()
+	stub_win.templates = [{"winner": 0, "alive_b": 0}]
+	var mc_w = _g23_controller(stub_win)
+	var win_incomes := _g23_drive_rounds(mc_w, 5)
+	_check_eq("G23-2 连胜 5 场 → win_streak = 5", int(mc_w.win_streak), 5)
+	_check_eq("G23-2 连胜期间 loss_streak = 0", int(mc_w.loss_streak), 0)
+	var win_ok := win_incomes.size() == 5
+	for i in mini(win_incomes.size(), 5):
+		var inc2: Dictionary = win_incomes[i]
+		if int(inc2.get("streak_bonus", -1)) != _g23_streak_ref(i + 1) or str(inc2.get("streak_type", "")) != "win":
+			win_ok = false
+	_check("G23-2 连胜 5 场：streak_bonus 逐回合 = 0/0/1/1/2（连段 1..5）", win_ok)
+	# 胜负互斥归零
+	var stub_mix := G18StubSimulator.new()
+	stub_mix.templates = [{"winner": 0, "alive_b": 0}, {"winner": 0, "alive_b": 0}, {"winner": 1, "alive_b": 0}, {"winner": 1, "alive_b": 0}]
+	var mc_m = _g23_controller(stub_mix)
+	_g23_drive_rounds(mc_m, 4)
+	_check_eq("G23-2 2 连胜后 2 连败：win_streak 归 0", int(mc_m.win_streak), 0)
+	_check_eq("G23-2 2 连胜后 2 连败：loss_streak = 2", int(mc_m.loss_streak), 2)
+
+	# ---------------- G23-3 锁店 ----------------
+	var lock_saved := bool(shop_cfg.get("lock_enabled", false))
+	_check("G23-3 balance.shop.lock_enabled 存在且为 true（锁店功能已开启）", lock_saved)
+	var lock_on := _g23_lock_case(true, true)
+	var lock_off := _g23_lock_case(true, false)
+	var lock_kill := _g23_lock_case(false, true)
+	_check_eq("G23-3 lock_enabled=true 且已锁 → 回合边界商店不刷新", int(lock_on.get("refreshed", -1)), 0)
+	_check_eq("G23-3 lock_enabled=true 且未锁 → 回合边界商店刷新 1 次", int(lock_off.get("refreshed", -1)), 1)
+	_check_eq("G23-3 lock_enabled=false 且 shop_locked=true → 锁店失效，商店照常刷新 1 次（与从未锁定一致）", int(lock_kill.get("refreshed", -1)), 1)
+	shop_cfg["lock_enabled"] = false
+	var mc_kill = ctrl_script.new()
+	_check("G23-3 lock_enabled=false 时 set_shop_locked(true) 返回 false", not bool(mc_kill.set_shop_locked(true)))
+	_check("G23-3 lock_enabled=false 时 shop_locked 保持 false", not bool(mc_kill.shop_locked))
+	shop_cfg["lock_enabled"] = true
+	var mc_allow = ctrl_script.new()
+	_check("G23-3 lock_enabled=true 时 set_shop_locked(true) 返回 true", bool(mc_allow.set_shop_locked(true)))
+	_check("G23-3 lock_enabled=true 时 shop_locked = true", bool(mc_allow.shop_locked))
+	shop_cfg["lock_enabled"] = lock_saved
+
+	# ---------------- G23-4 共享卡池 ----------------
+	_check_eq("G23-4 card_pool.mode = shared", str(pool_cfg.get("mode", "")), "shared")
+	var shared_cfg: Dictionary = pool_cfg.get("shared", {})
+	var chars: Array = reg.get("characters")
+	var by_cost := {}
+	for c in chars:
+		var cd: Dictionary = c
+		var cost := int(cd.get("cost", 1))
+		if not by_cost.has(cost):
+			by_cost[cost] = str(cd.get("id", ""))
+	var cost1_id := str(by_cost.get(1, ""))
+	var cost2_id := str(by_cost.get(2, ""))
+	var cost3_id := str(by_cost.get(3, ""))
+	_check("G23-4 角色表含 1/2/3 费角色各至少 1 只", not cost1_id.is_empty() and not cost2_id.is_empty() and not cost3_id.is_empty())
+	var shop_script := _script(PATH_SHOP)
+	if shop_script == null:
+		return
+	var shop = shop_script.new()
+	_check_eq("G23-4 1 费角色总配额 = %d" % int(shared_cfg.get("cost1", 0)), int(shop.pool.total_for(cost1_id)), int(shared_cfg.get("cost1", 0)))
+	_check_eq("G23-4 2 费角色总配额 = %d" % int(shared_cfg.get("cost2", 0)), int(shop.pool.total_for(cost2_id)), int(shared_cfg.get("cost2", 0)))
+	_check_eq("G23-4 3 费角色总配额 = %d" % int(shared_cfg.get("cost3", 0)), int(shop.pool.total_for(cost3_id)), int(shared_cfg.get("cost3", 0)))
+	_check_eq("G23-4 初始池内该角色已取走 0 张", int(shop.pool.taken_count(cost1_id)), 0)
+	shop.record_purchase(cost1_id)
+	_check_eq("G23-4 买走后池内扣减 1 张", int(shop.pool.taken_count(cost1_id)), 1)
+	_check("G23-4 未取满时该角色未耗尽", not shop.is_exhausted(cost1_id))
+	shop.record_sell(cost1_id, 1)
+	_check_eq("G23-4 卖出后回池（已取走数归 0）", int(shop.pool.taken_count(cost1_id)), 0)
+	var cap1 := int(shared_cfg.get("cost1", 0))
+	for i in cap1:
+		shop.record_purchase(cost1_id)
+	_check("G23-4 取满总配额后该角色耗尽", shop.is_exhausted(cost1_id))
+	_check_eq("G23-4 取满后池内已取走 = 总配额", int(shop.pool.taken_count(cost1_id)), cap1)
+	# 所有 1 费角色取满 → 第 1 回合（P1 档全 1 费）的商店不再给 1 费卡
+	for c2 in chars:
+		var cd2: Dictionary = c2
+		if int(cd2.get("cost", 1)) != 1:
+			continue
+		var cid := str(cd2.get("id", ""))
+		var need := int(shop.pool.total_for(cid))
+		for k in need:
+			shop.record_purchase(cid)
+	shop.rng.seed = SHOP_SEED
+	var offers: Array = shop.roll_offers(1)
+	var cost1_leak := 0
+	for o in offers:
+		var od: Dictionary = o
+		if int(od.get("cost", 0)) == 1:
+			cost1_leak += 1
+	_check_eq("G23-4 1 费档全部耗尽后商店不再给出 1 费卡（第 1 回合 P1 档全 1 费）", cost1_leak, 0)
+	# 控制器真实买 / 卖路径
+	var mc_p = ctrl_script.new()
+	mc_p.start_match(MATCH_SEED)
+	mc_p.gold = 50
+	var offer_id := str((mc_p.shop_offers[0] as Dictionary).get("id", ""))
+	_check_eq("G23-4 控制器路径：购买前池内该角色 0 张", int(mc_p.shop.pool.taken_count(offer_id)), 0)
+	_check("G23-4 控制器路径：购买成功", bool(mc_p.buy_offer(0)))
+	_check_eq("G23-4 控制器路径：买走后池内扣减 1 张", int(mc_p.shop.pool.taken_count(offer_id)), 1)
+	_check("G23-4 控制器路径：出售成功", bool(mc_p.sell_bench(0)))
+	_check_eq("G23-4 控制器路径：卖出后回池（归 0）", int(mc_p.shop.pool.taken_count(offer_id)), 0)
+
+	# ---------------- G23-5 确定性 ----------------
+	var run_a := _run_match(MATCH_SEED)
+	var run_b := _run_match(MATCH_SEED)
+	if run_a.is_empty() or run_b.is_empty():
+		_skip("整局驱动不可用（MatchController 未就绪）")
+		return
+	_check("G23-5 同 seed 两次整局逐回合 replay_hash 全同", (run_a["hashes"] as Array) == (run_b["hashes"] as Array))
+	_check("G23-5 同 seed 两次整局逐回合收入（last_income）逐项一致", JSON.stringify(_g23_income_vec(run_a)) == JSON.stringify(_g23_income_vec(run_b)))
+	_check("G23-5 同 seed 两次整局共享卡池状态一致", JSON.stringify(run_a.get("pool_state", {})) == JSON.stringify(run_b.get("pool_state", {})))
+
+	# ---------------- G23-6 last_income 逐项对账 ----------------
+	var rounds: Array = run_a["rounds"]
+	var base_income := int(eco.get("base_income_per_round", 0))
+	var win_bonus_cfg := int(eco.get("win_bonus", 0))
+	var interest_on := bool(eco.get("interest_enabled", false))
+	var w_st := 0
+	var l_st := 0
+	var income_ok := true
+	var interest_ok := true
+	var streak_ok := true
+	var ledger_ok := true
+	var detail := ""
+	for rec in rounds:
+		var rd: Dictionary = rec
+		if bool(rd.get("final", false)):
+			continue
+		var inc: Dictionary = rd.get("income", {})
+		var won := bool(rd.get("win", false))
+		if won:
+			w_st += 1
+			l_st = 0
+		else:
+			l_st += 1
+			w_st = 0
+		var gold_pre := int(rd.get("gold_pre_next", 0))
+		var trim := 0
+		if interest_on and gold_cap > 0 and gold_pre > gold_cap:
+			trim = gold_pre - gold_cap
+		if int(inc.get("gold_trim", -1)) != trim:
+			interest_ok = false
+			detail += " 回合%d gold_trim" % (w_st + l_st)
+		var basis := gold_pre - trim
+		var want_interest := 0
+		if interest_on and per_gold > 0:
+			want_interest = mini(basis / per_gold, int_cap)
+		if int(inc.get("interest", -1)) != want_interest:
+			interest_ok = false
+			detail += " 回合%d interest" % (w_st + l_st)
+		var want_bonus := win_bonus_cfg if won else 0
+		if int(inc.get("win_bonus", -1)) != want_bonus:
+			income_ok = false
+			detail += " 回合%d win_bonus" % (w_st + l_st)
+		if int(inc.get("base", -1)) != base_income:
+			income_ok = false
+			detail += " 回合%d base" % (w_st + l_st)
+		var want_count := w_st if won else l_st
+		var want_streak := _g23_streak_ref(want_count)
+		if int(inc.get("streak_bonus", -1)) != want_streak or int(inc.get("streak_count", -1)) != want_count:
+			streak_ok = false
+			detail += " 回合%d streak 值" % (w_st + l_st)
+		var want_type := "win" if won else "loss"
+		if str(inc.get("streak_type", "")) != want_type:
+			streak_ok = false
+			detail += " 回合%d streak_type" % (w_st + l_st)
+		var want_gold := gold_pre + base_income + want_bonus + want_interest + want_streak - trim
+		if int(rd.get("gold_post_next", -1)) != want_gold:
+			ledger_ok = false
+			detail += " 回合%d 账本" % (w_st + l_st)
+	_check("G23-6 last_income.base / win_bonus 逐回合可复算%s" % detail, income_ok)
+	_check("G23-6 last_income.interest / gold_trim 逐回合可复算%s" % detail, interest_ok)
+	_check("G23-6 last_income.streak_type / streak_count / streak_bonus 逐回合可复算%s" % detail, streak_ok)
+	_check("G23-6 金币账本自洽：gold_post = gold_pre + base + win_bonus + interest + streak_bonus - 存款封顶没收%s" % detail, ledger_ok)

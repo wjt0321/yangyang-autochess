@@ -1,7 +1,8 @@
 class_name MatchController
 extends RefCounted
 ## 单局流程编排：10 回合状态机（准备 SHOP⇄PREP → 战斗 → 结算 → 下一回合 / 终局）、
-## 经济（基础 5 + 胜 1 + 可选利息）、商店、三合一升星、布阵校验、战斗发起、分数结算。
+## 经济（基础 5 + 胜 1 + 利息 + 连胜/连败奖励）、商店（含锁店与共享卡池）、三合一升星、
+## 布阵校验、战斗发起、分数结算。
 ## 数值唯一来源 balance.json；随机仅走 seeded RandomNumberGenerator（start_match 注入种子）。
 ## 战斗按总纲契约调用 CombatSimulator.simulate(snapshot, seed)；T1 未落地时回退占位结果，
 ## 也可经 simulator 属性注入任何同签名实现（测试 stub / 回放复算）。
@@ -34,11 +35,14 @@ var active_synergies: Array[Dictionary] = []
 var enemy_synergies: Array[Dictionary] = []   # T13a A1-4：敌方也有自己的羁绊表
 var element_mods: Dictionary = {}     # T3 五行修正，随 snapshot 传给战斗层
 var last_result: Dictionary = {}
-var last_income: Dictionary = {}      # {base, win_bonus, interest}
+var last_income: Dictionary = {}      # {base, win_bonus, interest, streak_bonus, streak_type, streak_count, gold_trim}
 var last_score: Dictionary = {}       # 当回合分数分解（ScoreCalculator）
 var round_scores: Array[Dictionary] = []
 var total_score: int = 0
 var last_battle_won: bool = false
+# 阶段 1 经济层：连胜 / 连败计数（胜与负分别累计；一方归零、另一方累计）。
+var win_streak: int = 0
+var loss_streak: int = 0
 # T13b 玩家血量与淘汰（R1/R2）：初始取 balance.player_hp.initial，血尽即淘汰（复用 FINISHED 态，R4）。
 var player_hp: int = 100
 var last_hp_loss: int = 0
@@ -82,6 +86,9 @@ func start_match(seed_value: int = -1) -> void:
 	last_score = {}
 	total_score = 0
 	last_battle_won = false
+	# 阶段 1：连胜 / 连败计数每局重置。
+	win_streak = 0
+	loss_streak = 0
 	# T13b：每局重置玩家血量与淘汰标记（初始值取 balance.player_hp.initial）。
 	player_hp = int(DataRegistry.balance.get("player_hp", {}).get("initial", 100))
 	last_hp_loss = 0
@@ -111,6 +118,71 @@ func back_to_shop() -> bool:
 
 func _add_gold(delta: int) -> void:
 	gold += delta
+
+
+# --- 阶段 1 经济层：利息 / 连胜连败 / 锁店 ---
+
+## 利息：每 per_gold 金 +1，上限 cap；计息基数受 gold_cap 封顶。
+## interest_enabled 关闭时恒为 0（断言组可临时改配置验证，组内还原）。
+func interest_for(current_gold: int) -> int:
+	var eco: Dictionary = DataRegistry.balance.get("economy", {})
+	if not bool(eco.get("interest_enabled", false)):
+		return 0
+	var opt: Dictionary = eco.get("interest_optional", {})
+	var per_gold := int(opt.get("per_gold", 10))
+	if per_gold <= 0:
+		return 0
+	var gold_cap := int(opt.get("gold_cap", 0))
+	var basis := current_gold
+	if gold_cap > 0:
+		basis = mini(basis, gold_cap)
+	return mini(basis / per_gold, int(opt.get("cap", 0)))
+
+## 连胜 / 连败奖励：按连段数取档（balance.economy.streak.thresholds）。
+## 取「count ≤ 连段数」中 count 最大的一档；连段数小于最小档 → 0；超过表内最大档 → 取最大档。
+func streak_bonus_for(count: int) -> int:
+	if count <= 0:
+		return 0
+	var scfg: Dictionary = DataRegistry.balance.get("economy", {}).get("streak", {})
+	if not bool(scfg.get("enabled", false)):
+		return 0
+	var thresholds: Array = scfg.get("thresholds", [])
+	var best_count := 0
+	var bonus := 0
+	for t in thresholds:
+		var td: Dictionary = t
+		var c := int(td.get("count", 0))
+		if c <= 0 or c > count:
+			continue
+		if c > best_count:
+			best_count = c
+			bonus = int(td.get("bonus", 0))
+	return bonus
+
+## 连胜 / 连败计数：胜 → win_streak 累加、loss_streak 归零；败 → 反之。
+func _update_streak() -> void:
+	if last_battle_won:
+		win_streak += 1
+		loss_streak = 0
+	else:
+		loss_streak += 1
+		win_streak = 0
+
+## 锁店开关（balance.shop.lock_enabled）：false 时锁店功能整体失效（每回合商店照常刷新）。
+func shop_lock_enabled() -> bool:
+	return bool(DataRegistry.balance.get("shop", {}).get("lock_enabled", false))
+
+## 设置锁店（UI 可用）；锁店功能关闭时返回 false 且不改变状态。
+func set_shop_locked(value: bool) -> bool:
+	if not shop_lock_enabled():
+		shop_locked = false
+		return false
+	shop_locked = value
+	return true
+
+## 切换锁店（UI 可用）。
+func toggle_shop_lock() -> bool:
+	return set_shop_locked(not shop_locked)
 
 # --- 商店与经济 ---
 
@@ -257,6 +329,8 @@ func start_battle() -> void:
 	result["seed"] = battle_seed
 	last_battle_won = int(result.get("winner", 1)) == 0
 	result["win"] = last_battle_won
+	# 阶段 1：连段数在战斗结果落定后立即更新，供下一回合收入结算取档。
+	_update_streak()
 	last_result = result
 	battle_finished.emit(result)
 	_settle(result)
@@ -491,22 +565,45 @@ func next_round() -> void:
 	var eco: Dictionary = DataRegistry.balance.get("economy", {})
 	var base := int(eco.get("base_income_per_round", 5))
 	var win_bonus := int(eco.get("win_bonus", 1)) if last_battle_won else 0
-	var interest := 0
 	var interest_enabled := bool(eco.get("interest_enabled", false))
+	var interest_opt: Dictionary = eco.get("interest_optional", {})
+	# 存款封顶（仅利息开启时生效）：上一回合结转超过 gold_cap 的部分在回合开始被没收，
+	# 利息按没收后的余额计；被没收的数额记入 last_income.gold_trim（金币账本需扣这一项）。
+	var gold_trim := 0
 	if interest_enabled:
-		var opt: Dictionary = eco.get("interest_optional", {})
-		var per_gold := int(opt.get("per_gold", 10))
-		if per_gold > 0:
-			interest = mini(gold / per_gold, int(opt.get("cap", 3)))
-	last_income = {"base": base, "win_bonus": win_bonus, "interest": interest}
-	_add_gold(base + win_bonus + interest)
-	if interest_enabled:
-		# 金币上限 30 仅在利息开启时生效（R02 §5.5）
-		gold = mini(gold, int(eco.get("interest_optional", {}).get("gold_cap", 30)))
+		var gold_cap := int(interest_opt.get("gold_cap", 0))
+		if gold_cap > 0 and gold > gold_cap:
+			gold_trim = gold - gold_cap
+			gold = gold_cap
+	var interest := interest_for(gold)
+	# 连胜 / 连败奖励：按本回合结束时的连段数取档（胜与负分别累计，一方归零）。
+	var streak_type := "none"
+	var streak_count := 0
+	var streak_bonus := 0
+	var streak_cfg: Dictionary = eco.get("streak", {})
+	if bool(streak_cfg.get("enabled", false)):
+		if last_battle_won and bool(streak_cfg.get("apply_to_win", true)):
+			streak_type = "win"
+			streak_count = win_streak
+		elif (not last_battle_won) and bool(streak_cfg.get("apply_to_loss", true)):
+			streak_type = "loss"
+			streak_count = loss_streak
+		streak_bonus = streak_bonus_for(streak_count)
+	last_income = {
+		"base": base,
+		"win_bonus": win_bonus,
+		"interest": interest,
+		"streak_bonus": streak_bonus,
+		"streak_type": streak_type,
+		"streak_count": streak_count,
+		"gold_trim": gold_trim,
+	}
+	_add_gold(base + win_bonus + interest + streak_bonus)
 	round_num += 1
 	board.set_max_units(unit_cap_for_round(round_num))
 	fsm.transition(MatchStateMachine.State.SHOP)
-	if not shop_locked:
+	# 锁店：lock_enabled 关闭时锁店整体失效（商店照常刷新）；开启且已锁 → 保留本回合商店。
+	if not (shop_lock_enabled() and shop_locked):
 		refresh_shop(true)
 	_prepare_opponent()
 	round_started.emit(round_num)
