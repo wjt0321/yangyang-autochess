@@ -26,6 +26,7 @@ extends Node
 ##   G19 对手成长（T13c-1）配置面 / 默认等价 / 星级·费用·属性乘数生效 / Boss 覆盖 / 确定性 / 敌方羁绊 / 事件契约
 ##   G20 斥候闪现落点（T13c-2 · 方案 C）战场最近空格 / 并列取 x 小者 / 无落点不动仍结算 / 棋盘内且不占格 / 事件契约 / 确定性 / jump 回归
 ##   G21 配置一致性护栏（T21）基线斥候闪现覆盖实测（只统计、如实记录）/ 两侧 Boss 回合同步 / 进度档不重不漏 / 棋盘尺寸两处一致
+##   G22 敌方布阵（T22）按射程分前后排（远程后排 / 近战前排 / 溢出补位 / 落点合法唯一 / 确定性 / 真实对局后排非空 + 闪现真释放）
 ##
 ## 动态化纪律：生产类一律经 ResourceLoader.exists() + load() + Script.call() 取用，
 ## autoload 一律经 root.get_node_or_null() 取用——本文件不出现任何生产类名/自动加载标识符，
@@ -65,7 +66,7 @@ var _pass_count := 0
 var _group := "G0"
 var _group_checks: Dictionary = {}      # 断言组 → 本组实际执行的断言条数（防运行时错误静默中断）
 var _group_done: Dictionary = {}        # 断言组 → 是否执行到组尾（防运行时错误把整组静默中断）
-const ALL_GROUPS := ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9", "G10", "G11", "G12", "G13", "G14", "G15", "G16", "G17", "G18", "G19", "G20", "G21"]
+const ALL_GROUPS := ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9", "G10", "G11", "G12", "G13", "G14", "G15", "G16", "G17", "G18", "G19", "G20", "G21", "G22"]
 
 
 # ---------------------------------------------------------------- 断言工具
@@ -254,6 +255,9 @@ func _ready() -> void:
 	# G21 配置一致性护栏 + 基线斥候闪现覆盖实测（T21）：纯只读，放在最后跑，不触碰任何配置。
 	_g21_config_guards()
 	_group_done["G21"] = true
+	# G22 敌方布阵（T22）：按射程分前后排的断言组；场景用例临时替换角色池与人数上限、组内原样还原。
+	_g22_formation()
+	_group_done["G22"] = true
 	_self_check()
 	print("--- 汇总 ---")
 	print("通过 %d / 失败 %d / 跳过 %d" % [_pass_count, _failures.size(), _skips.size()])
@@ -5098,13 +5102,16 @@ func _g20_blink_landing() -> void:
 #   - 玩家阵容里 skill.effect_type == "blink_strike" 的单位（及其出现的回合）；
 #   - skill 事件 effect == "blink_strike" 的条数（斥候是否真的放出了闪现）；
 #   - move 事件 blink == true 的条数（闪现是否真的发生了位移）。
-#   实测结论（2026-12-04，5 seed × 10 回合 = 50 场；同 seed 重复跑结果逐位相同）：
+#   T21 实测结论（2026-12-04，5 seed × 10 回合 = 50 场；同 seed 重复跑结果逐位相同）：
 #   - 仅 seed 20261206 的 R6–R10 阵容含斥候 YZ-QL-SCT-001，其余 4 个 seed 阵容全程无斥候；
 #   - 5 个 seed 全部：blink_strike 释放 0 次、blink == true 的 move 0 条 → 基线对局零闪现；
 #   - 根因：敌方单位数恒 ≤ balance.board.cols（row-major 摆放全部落在逻辑 y=0）→ 敌方后排恒空 →
 #     斥候技能 target_rule == enemy_backline_lowest_hp 恒无目标 → 闪现永不释放。
-#   ⇒ 基线对局对 T13c-2「闪现落点」判据**零覆盖**；5 seed 基线 replay_hash 逐字节不变
-#     **不代表**落点判据被基线验证过（落点判据目前仅由 G20 的定向场景覆盖）。
+#   ⇒ 基线对局对 T13c-2「闪现落点」判据**零覆盖**。
+#   T22 修复后（敌方按射程分前后排：远程后排 / 近战前排）复测：
+#   - 敌方后排（逻辑 y=1）占用由 0 变为 21~30 个 / seed（5 seed 全部非空）；
+#   - blink_strike 释放 12 次、blink == true 的 move 12 条（seed 20261206 的 R6–R10）→
+#     闪现落点判据在真实基线对局里**已有覆盖**，不再只由 G20 的定向场景覆盖。
 # G21-B 配置一致性护栏（零行为改动）：只断言 balance.json 内部自洽，
 #   两侧 Boss 回合不同步 / 进度档空洞重叠 / 棋盘尺寸两处漂移等隐患一旦被触发就立刻红。
 
@@ -5118,6 +5125,7 @@ func _g21_blink_coverage() -> Dictionary:
 	var blink_move_total := 0
 	var roster_rounds_total := 0
 	var enemy_backline_total := 0
+	var backline_mismatch_total := 0
 	var enemy_max := 0
 	var all_logs_ok := true
 	var snap_board: Dictionary = {}
@@ -5127,6 +5135,7 @@ func _g21_blink_coverage() -> Dictionary:
 		var s_blink_move := 0
 		var s_roster: Array = []
 		var s_enemy_backline := 0
+		var s_backline_mismatch := 0
 		var s_enemy_max := 0
 		var s_hashes: Array = []
 		for bi in battles.size():
@@ -5150,6 +5159,12 @@ func _g21_blink_coverage() -> Dictionary:
 				var cellv: Array = ud2.get("cell", [])
 				if cellv.size() >= 2 and int(cellv[1]) == 1:
 					s_enemy_backline += 1
+				# T22：远程（range >= 2）必须落逻辑 y=1、近战（range < 2）必须落逻辑 y=0。
+				if cellv.size() >= 2:
+					var uy := int(cellv[1])
+					var urange := float(ud2.get("range", 1.0))
+					if (urange >= 2.0 and uy != 1) or (urange < 2.0 and uy != 0):
+						s_backline_mismatch += 1
 			var res: Dictionary = b.get("result", {})
 			var log: Array = res.get("log", [])
 			if log.is_empty() or str(res.get("replay_hash", "")).is_empty():
@@ -5167,6 +5182,7 @@ func _g21_blink_coverage() -> Dictionary:
 		blink_move_total += s_blink_move
 		roster_rounds_total += s_roster.size()
 		enemy_backline_total += s_enemy_backline
+		backline_mismatch_total += s_backline_mismatch
 		enemy_max = maxi(enemy_max, s_enemy_max)
 		report.append({
 			"seed": int(seed_value),
@@ -5185,6 +5201,7 @@ func _g21_blink_coverage() -> Dictionary:
 		"blink_move": blink_move_total,
 		"roster_rounds": roster_rounds_total,
 		"enemy_backline": enemy_backline_total,
+		"backline_mismatch": backline_mismatch_total,
 		"enemy_max": enemy_max,
 		"all_logs_ok": all_logs_ok,
 		"snap_board": snap_board,
@@ -5232,9 +5249,10 @@ func _g21_config_guards() -> void:
 		hash_match = (h_collected == h_ref)
 	_check("G21-A2 G21 采集驱动（_g12_collect_battles）与基线驱动（_run_match）同 seed 逐回合 replay_hash 一致（seed %d）"
 		% int(BASELINE_SEEDS[0]), hash_match)
-	_check("G21-A3 基线对局里敌方单位数峰值（%d）≤ balance.board.cols（%d）→ 敌方后排恒空 → 闪现技能恒无目标"
-		% [int(cov.get("enemy_max", 0)), board_cols], int(cov.get("enemy_max", 0)) <= board_cols)
-	_check_eq("G21-A4 基线对局里敌方后排（逻辑 y=1）占用数（全部场次累计）", int(cov.get("enemy_backline", 0)), 0)
+	_check("G21-A3 基线对局里敌方按射程分前后排：远程（range >= 2）全部落逻辑 y=1、近战（range < 2）全部落逻辑 y=0 —— 违例数 %d（T22 后敌方后排不再恒空，闪现技能有目标）"
+		% int(cov.get("backline_mismatch", 0)), int(cov.get("backline_mismatch", 0)) == 0)
+	_check("G21-A4 基线对局里敌方后排（逻辑 y=1）占用数 > 0（全部场次累计 %d）—— T22 后敌方后排非空"
+		% int(cov.get("enemy_backline", 0)), int(cov.get("enemy_backline", 0)) > 0)
 	# 角色表侧：唯一带 blink_strike 的角色用 enemy_backline_lowest_hp 规则（依赖敌方后排）。
 	var blink_chars: Array = []
 	for c in reg.get("characters"):
@@ -5247,11 +5265,12 @@ func _g21_config_guards() -> void:
 	if blink_chars.size() == 1:
 		var bc: Dictionary = blink_chars[0]
 		bc_ok = str(bc.get("id", "")) == "YZ-QL-SCT-001" and str(bc.get("rule", "")) == "enemy_backline_lowest_hp"
-	_check("G21-A5 该角色为 YZ-QL-SCT-001 且 target_rule == enemy_backline_lowest_hp（闪现依赖敌方后排 → 基线敌方后排恒空 → 闪现恒不释放）",
+	_check("G21-A5 该角色为 YZ-QL-SCT-001 且 target_rule == enemy_backline_lowest_hp（闪现依赖敌方后排 → T22 后敌方后排非空 → 闪现可释放）",
 		bc_ok)
 	# 如实记录当前覆盖为零：**非失败**说明断言——覆盖为零时不得断言「出现过闪现」。
-	_check("G21-A6 基线对局斥候闪现覆盖实测：blink_strike 释放 %d 次 / blink:true move %d 条 / 阵容含斥候的回合共 %d 个 —— 如实记录当前覆盖为零：T11 难度基线对 T13c-2 落点改动无覆盖力，闪现落点判据目前仅由 G20 定向场景覆盖"
-		% [int(cov.get("skill", 0)), int(cov.get("blink_move", 0)), int(cov.get("roster_rounds", 0))], true)
+	_check("G21-A6 基线对局斥候闪现覆盖实测：blink_strike 释放 %d 次 / blink:true move %d 条 / 阵容含斥候的回合共 %d 个 —— T22 后闪现在真实对局里真的释放（覆盖 > 0，不再是零覆盖）"
+		% [int(cov.get("skill", 0)), int(cov.get("blink_move", 0)), int(cov.get("roster_rounds", 0))],
+		int(cov.get("skill", 0)) > 0 and int(cov.get("blink_move", 0)) > 0)
 
 	# ---------------- G21-B balance.json 配置一致性护栏（零行为改动） ----------------
 	_check_eq("G21-B1 对手 Boss 回合（opponent.boss.round）== 玩家侧 Boss 回合（match_structure.boss_round）",
@@ -5322,3 +5341,241 @@ func _g21_config_guards() -> void:
 	_check("G21-B9 tests 内硬编码的棋盘尺寸（%d 处字面量 + %d 处 var rows + %d 处 var cols）与 balance.board {rows: %d, cols: %d} 一致"
 		% [dict_pairs.size(), rows_lits.size(), cols_lits.size(), board_rows, board_cols],
 		not src.is_empty() and not dict_pairs.is_empty() and drift.is_empty())
+# ---------------------------------------------------------------- G22 敌方布阵（T22）
+#
+# 背景：T21 实测发现敌方阵容永远只用前排一行（row-major 落位 → 敌方单位数恒 ≤ board.cols →
+#       逻辑 y=1 恒空）→ 斥候（blink_strike / enemy_backline_lowest_hp）在真实对局里永不释放、
+#       敌方单位的闪避被动也永不触发。
+# T22 修复：敌方按射程分前后排——远程（range >= 2）站后排（逻辑 y=1），近战（range < 2）站前排（逻辑 y=0）。
+#
+# G22-1 远程 / 近战分排正确（全远程 / 全近战 / 混合三种阵容 × unit_cap 3/4/5）
+# G22-2 落点恒在 rows × cols 内、互不重复，落位总数 = 生成的单位数
+# G22-3 溢出补位：某排超过 cols 时正确落到另一排
+# G22-4 确定性：同 seed 两次生成 + 落位逐项相同
+# G22-5 真实基线对局里敌方后排非空（本任务的核心目的）
+# G22-6 真实基线对局里 blink_strike 真的释放（skill 事件 + 带 blink: true 的 move 事件）
+
+## G22 专用：合成一只仅用于控制敌方阵容构成的测试角色（只进内存角色池，不写角色表文件）。
+func _g22_test_char(char_id: String, unit_range: float) -> Dictionary:
+	return {
+		"id": char_id, "name": char_id, "cost": 1, "camp": "QL", "element": "wood",
+		"stats": {"hp": 500.0, "atk": 40.0, "atk_interval": 1.5, "range": unit_range,
+			"armor": 20.0, "magic_resist": 20.0},
+		"tags": [], "skill_active": {}, "skill_passive": {},
+	}
+
+
+## G22 专用：临时替换角色池与首回合人数上限，跑一次开局，取回敌方棋盘落位明细。
+## 返回 [{id, range, cell:[x,y]}]（按棋盘 row-major 序）；所有临时配置在返回前原样还原。
+func _g22_enemy_formation(pool: Array, unit_cap: int, seed_value: int) -> Array:
+	var reg := _autoload("DataRegistry")
+	var ctrl_script := _script(PATH_CONTROLLER)
+	if reg == null or ctrl_script == null:
+		return []
+	var saved_chars: Variant = reg.get("characters")
+	var saved_by_id: Variant = reg.get("characters_by_id")
+	var balance: Dictionary = reg.get("balance")
+	var caps: Array = balance.get("match_structure", {}).get("unit_cap_by_round", [])
+	var saved_caps: Array = caps.duplicate()
+	var typed_pool: Array[Dictionary] = []
+	for c in pool:
+		typed_pool.append(c)
+	var by_id: Dictionary = {}
+	for c2 in typed_pool:
+		by_id[str(c2.get("id", ""))] = c2
+	reg.set("characters", typed_pool)
+	reg.set("characters_by_id", by_id)
+	if caps.size() > 0:
+		caps[0] = unit_cap
+	var out: Array = []
+	var mc = ctrl_script.new()
+	mc.start_match(int(seed_value))
+	for u in mc.enemy_board.all_units():
+		out.append({"id": u.get_id(), "range": u.get_stat("range"), "cell": [u.cell.x, u.cell.y]})
+	for i in saved_caps.size():
+		caps[i] = saved_caps[i]
+	reg.set("characters", saved_chars)
+	reg.set("characters_by_id", saved_by_id)
+	return out
+
+
+## G22 专用：落点校验——恒在 rows × cols 内且互不重复。
+func _g22_cells_valid(units: Array, rows: int, cols: int) -> bool:
+	var seen: Array = []
+	for u in units:
+		var ud: Dictionary = u
+		var cellv: Array = ud.get("cell", [])
+		if cellv.size() < 2:
+			return false
+		var key := Vector2i(int(cellv[0]), int(cellv[1]))
+		if key.x < 0 or key.x >= cols or key.y < 0 or key.y >= rows:
+			return false
+		if seen.has(key):
+			return false
+		seen.append(key)
+	return true
+
+
+## G22 专用：落位是否遵循「远程（range >= 2）→ 逻辑 y=1，近战（range < 2）→ 逻辑 y=0」。
+func _g22_rows_follow_range(units: Array) -> bool:
+	for u in units:
+		var ud: Dictionary = u
+		var cellv: Array = ud.get("cell", [])
+		if cellv.size() < 2:
+			return false
+		var y := int(cellv[1])
+		var urange := float(ud.get("range", 1.0))
+		if urange >= 2.0 and y != 1:
+			return false
+		if urange < 2.0 and y != 0:
+			return false
+	return true
+
+
+## G22 专用：统计落在指定逻辑行的单位数。
+func _g22_count_y(units: Array, y: int) -> int:
+	var n := 0
+	for u in units:
+		var ud: Dictionary = u
+		var cellv: Array = ud.get("cell", [])
+		if cellv.size() >= 2 and int(cellv[1]) == y:
+			n += 1
+	return n
+
+
+## G22 专用：统计射程类别的单位数（远程 = range >= 2 / 近战 = range < 2）。
+func _g22_count_kind(units: Array, ranged: bool) -> int:
+	var n := 0
+	for u in units:
+		var ud: Dictionary = u
+		var is_ranged := float(ud.get("range", 1.0)) >= 2.0
+		if is_ranged == ranged:
+			n += 1
+	return n
+
+
+## G22 专用：落位明细的可比对串（id / range / cell 逐项拼接）。
+func _g22_formation_key(units: Array) -> String:
+	var parts := PackedStringArray()
+	for u in units:
+		var ud: Dictionary = u
+		parts.append("%s@%s:%s" % [str(ud.get("id", "")), str(ud.get("range", 0.0)), str(ud.get("cell", []))])
+	return "|".join(parts)
+
+
+## G22 总入口（敌方布阵：按射程分前后排 + 真实对局覆盖）。
+func _g22_formation() -> void:
+	_group = "G22"
+	if not _require([PATH_CONTROLLER], ["DataRegistry"]):
+		return
+	var reg := _autoload("DataRegistry")
+	var balance: Dictionary = reg.get("balance")
+	var brd: Dictionary = balance.get("board", {})
+	var board_rows := int(brd.get("rows", 0))
+	var board_cols := int(brd.get("cols", 0))
+	var seed_value := int(BASELINE_SEEDS[0])
+	var remote_char := _g22_test_char("YZ-TEST-RNG-001", 3.0)
+	var melee_char := _g22_test_char("YZ-TEST-MEL-001", 1.0)
+
+	# --- G22-1 / G22-2：全远程 / 全近战 / 混合三种阵容 × unit_cap 3/4/5 ---
+	for cap in [3, 4, 5]:
+		var all_rng := _g22_enemy_formation([remote_char], int(cap), seed_value)
+		_check_eq("G22-1 全远程阵容（unit_cap %d）落位总数 = 生成单位数" % int(cap), all_rng.size(), int(cap))
+		_check("G22-1 全远程阵容（unit_cap %d）全部落逻辑 y=1（后排）" % int(cap),
+			_g22_count_y(all_rng, 1) == int(cap) and _g22_count_y(all_rng, 0) == 0)
+		_check("G22-2 全远程阵容（unit_cap %d）落点互不重复且在 %d×%d 内" % [int(cap), board_cols, board_rows],
+			_g22_cells_valid(all_rng, board_rows, board_cols))
+		var all_mel := _g22_enemy_formation([melee_char], int(cap), seed_value)
+		_check_eq("G22-1 全近战阵容（unit_cap %d）落位总数 = 生成单位数" % int(cap), all_mel.size(), int(cap))
+		_check("G22-1 全近战阵容（unit_cap %d）全部落逻辑 y=0（前排）" % int(cap),
+			_g22_count_y(all_mel, 0) == int(cap) and _g22_count_y(all_mel, 1) == 0)
+		_check("G22-2 全近战阵容（unit_cap %d）落点互不重复且在 %d×%d 内" % [int(cap), board_cols, board_rows],
+			_g22_cells_valid(all_mel, board_rows, board_cols))
+		var mixed := _g22_enemy_formation([remote_char, melee_char], int(cap), seed_value)
+		_check_eq("G22-1 混合阵容（unit_cap %d）落位总数 = 生成单位数" % int(cap), mixed.size(), int(cap))
+		_check("G22-1 混合阵容（unit_cap %d）远程与近战同时存在（各 ≥ 1 只）" % int(cap),
+			_g22_count_kind(mixed, true) > 0 and _g22_count_kind(mixed, false) > 0)
+		_check("G22-1 混合阵容（unit_cap %d）远程落逻辑 y=1 / 近战落逻辑 y=0" % int(cap),
+			_g22_rows_follow_range(mixed))
+		_check("G22-2 混合阵容（unit_cap %d）落点互不重复且在 %d×%d 内" % [int(cap), board_cols, board_rows],
+			_g22_cells_valid(mixed, board_rows, board_cols))
+		print("[INFO] G22 混合阵容 unit_cap %d ｜ 远程 %d 只（后排 %d）/ 近战 %d 只（前排 %d）" % [
+			int(cap), _g22_count_kind(mixed, true), _g22_count_y(mixed, 1),
+			_g22_count_kind(mixed, false), _g22_count_y(mixed, 0)])
+
+	# --- G22-3：溢出补位（某排超过 cols 时落到另一排） ---
+	var over_cap := board_cols + 1
+	var over_mel := _g22_enemy_formation([melee_char], over_cap, seed_value)
+	_check_eq("G22-3 全近战溢出（unit_cap %d > cols %d）落位总数 = 生成单位数" % [over_cap, board_cols],
+		over_mel.size(), over_cap)
+	_check("G22-3 全近战溢出：前排占满 %d 只、余量落到后排（后排 %d 只）" % [board_cols, over_cap - board_cols],
+		_g22_count_y(over_mel, 0) == board_cols and _g22_count_y(over_mel, 1) == over_cap - board_cols)
+	_check("G22-2 溢出场景落点互不重复且在 %d×%d 内" % [board_cols, board_rows],
+		_g22_cells_valid(over_mel, board_rows, board_cols))
+	var over_rng := _g22_enemy_formation([remote_char], over_cap, seed_value)
+	_check_eq("G22-3 全远程溢出（unit_cap %d > cols %d）落位总数 = 生成单位数" % [over_cap, board_cols],
+		over_rng.size(), over_cap)
+	_check("G22-3 全远程溢出：后排占满 %d 只、余量落到前排（前排 %d 只）" % [board_cols, over_cap - board_cols],
+		_g22_count_y(over_rng, 1) == board_cols and _g22_count_y(over_rng, 0) == over_cap - board_cols)
+
+	# --- G22-4：确定性（同 seed 两次生成 + 落位逐项相同） ---
+	var det_a := _g22_enemy_formation([remote_char, melee_char], 5, seed_value)
+	var det_b := _g22_enemy_formation([remote_char, melee_char], 5, seed_value)
+	_check("G22-4 同 seed 两次敌方生成 + 落位逐项相同（%d 只）" % det_a.size(),
+		det_a.size() == det_b.size() and _g22_formation_key(det_a) == _g22_formation_key(det_b))
+
+	# --- G22-5 / G22-6：真实基线对局（敌方后排非空 + 闪现真的释放） ---
+	var backline_total := 0
+	var backline_seeds := 0
+	var skill_total := 0
+	var blink_move_total := 0
+	var scout_rounds := 0
+	var scout_rounds_with_backline := 0
+	for seed_value2 in BASELINE_SEEDS:
+		var battles := _g12_collect_battles(int(seed_value2))
+		var backline := 0
+		var s_skill := 0
+		var s_blink_move := 0
+		for b in battles:
+			var bd: Dictionary = b
+			var snap: Dictionary = bd.get("snapshot", {})
+			var bl := 0
+			for u in snap.get("units_b", []):
+				var ud: Dictionary = u
+				var cellv: Array = ud.get("cell", [])
+				if cellv.size() >= 2 and int(cellv[1]) == 1:
+					bl += 1
+			backline += bl
+			var has_scout := false
+			for ua in snap.get("units_a", []):
+				var uad: Dictionary = ua
+				var sa: Dictionary = uad.get("skill_active", {})
+				if str(sa.get("effect_type", "")) == "blink_strike":
+					has_scout = true
+			if has_scout:
+				scout_rounds += 1
+				if bl > 0:
+					scout_rounds_with_backline += 1
+			var res: Dictionary = bd.get("result", {})
+			for e in res.get("log", []):
+				var ed: Dictionary = e
+				var et := str(ed.get("type", ""))
+				if et == "skill" and str(ed.get("effect", "")) == "blink_strike":
+					s_skill += 1
+				elif et == "move" and bool(ed.get("blink", false)):
+					s_blink_move += 1
+		backline_total += backline
+		skill_total += s_skill
+		blink_move_total += s_blink_move
+		if backline > 0:
+			backline_seeds += 1
+		_check("G22-5 seed %d 的真实对局里敌方后排（逻辑 y=1）占用 > 0（%d）" % [int(seed_value2), backline],
+			backline > 0)
+		print("[INFO] G22 seed %d ｜ 敌方后排占用 %d ｜ blink_strike 释放 %d 次 ｜ blink:true move %d 条" % [
+			int(seed_value2), backline, s_skill, s_blink_move])
+	_check("G22-5 5 个基线 seed 全部出现过非空敌方后排（累计 %d 个后排单位）" % backline_total,
+		backline_seeds == BASELINE_SEEDS.size())
+	_check("G22-6 真实对局里 blink_strike 释放次数 > 0（实际 %d 次）" % skill_total, skill_total > 0)
+	_check("G22-6 真实对局里带 blink: true 的 move 事件数 > 0（实际 %d 条）" % blink_move_total, blink_move_total > 0)
+	_check("G22-6 玩家阵容含斥候的 %d 个回合里，敌方后排非空的回合 %d 个（闪现前提成立）" % [
+		scout_rounds, scout_rounds_with_backline], scout_rounds > 0 and scout_rounds_with_backline > 0)

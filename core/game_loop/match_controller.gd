@@ -305,14 +305,85 @@ func _make_opponent_snapshot() -> Dictionary:
 	}
 
 
+## 敌方布阵（T22）：按射程分前后排——远程（range >= 2）站后排（逻辑 y=1），近战（range < 2）站前排（逻辑 y=0）。
+## 落位规则（确定性、零随机、零 rng 消耗）：
+##   (1) 取单位顺序：按 (range 降序, 原数组序)——同 range 保持 OpponentBuilder.build() 返回的数组序；
+##      实现用「逐位取最大值 + 同值取原序最前」，不依赖 sort 的稳定性，也不依赖 Dictionary 迭代序。
+##   (2) 落位：远程优先后排、近战优先前排；本排占满（cols 个）就落到另一排（溢出补位）。
+##   (3) 列序：每排从 x=0 起递增占位（保持「前排 y=0 从左到右」的既有习惯）。
+##   (4) 落点恒在本方 rows × cols 内且互不重复；棋盘占满后不再落位（该单位留在场外）。
+## range 取自单位自身数据（UnitInstance.get_stat("range")），与战斗层 _effective_reach / nearest_enemy
+## 读的是同一来源：战斗 snapshot 的 "range" 字段即由它生成（星级成长倍率同步生效）。
 func _build_enemy_board() -> void:
 	var b: Dictionary = DataRegistry.balance.get("board", {})
 	var cap := unit_cap_for_round(round_num)
-	enemy_board = BoardModel.new(int(b.get("rows", 2)), int(b.get("cols", 5)), cap)
+	var rows := int(b.get("rows", 2))
+	var cols := int(b.get("cols", 5))
+	enemy_board = BoardModel.new(rows, cols, cap)
 	var units := OpponentBuilder.build(round_num, cap, rng)
+	var cells := _plan_enemy_cells(units, rows, cols)
 	for i in units.size():
-		var cell := Vector2i(i % enemy_board.cols, i / enemy_board.cols)  # 前排 y=0 从左到右，再后排
+		var cell: Vector2i = cells[i]
+		if not enemy_board.can_place(cell):
+			continue
 		enemy_board.place(units[i], cell)
+
+
+## 敌方落位计划（纯函数）：输入敌方单位数组，输出与之一一对应的目标逻辑格——
+## 返回数组的第 i 项就是 units[i] 的落点（**与入参同序**，不按排序后的顺序返回）。
+## Vector2i(-1,-1) = 棋盘已满、无可用落点（该单位不落位）。
+## 不消耗随机数、不修改入参、不读全局状态 → 相同输入恒等输出。
+func _plan_enemy_cells(units: Array, rows: int, cols: int) -> Array:
+	var order: Array = []
+	var used: Array = []
+	for i in units.size():
+		used.append(false)
+	var picked := 0
+	while picked < units.size():
+		var best := -1
+		for i in units.size():
+			if bool(used[i]):
+				continue
+			if best == -1 or _unit_range(units[i]) > _unit_range(units[best]):
+				best = i
+		if best < 0:
+			break
+		used[best] = true
+		order.append(best)
+		picked += 1
+	var out: Array = []
+	for i in units.size():
+		out.append(Vector2i(-1, -1))
+	var front_x := 0
+	var back_x := 0
+	for idx in order:
+		var ranged := _unit_range(units[idx]) >= 2.0
+		var cell := Vector2i(-1, -1)
+		if ranged and rows >= 2 and back_x < cols:
+			cell = Vector2i(back_x, 1)
+			back_x += 1
+		elif not ranged and front_x < cols:
+			cell = Vector2i(front_x, 0)
+			front_x += 1
+		elif rows >= 2 and back_x < cols:
+			cell = Vector2i(back_x, 1)
+			back_x += 1
+		elif front_x < cols:
+			cell = Vector2i(front_x, 0)
+			front_x += 1
+		out[idx] = cell
+	return out
+
+
+## 单位射程（与战斗层同源：UnitInstance.get_stat("range") → data.stats.range × 星级成长倍率）。
+static func _unit_range(unit: Variant) -> float:
+	if unit is Dictionary:
+		var d: Dictionary = unit
+		var stats: Dictionary = d.get("stats", {})
+		return float(stats.get("range", 1.0))
+	if unit is Object and unit.has_method("get_stat"):
+		return float(unit.call("get_stat", "range"))
+	return 1.0
 
 func _make_snapshot() -> Dictionary:
 	var units_a: Array[Dictionary] = []
