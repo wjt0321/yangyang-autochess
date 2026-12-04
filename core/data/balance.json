@@ -17,15 +17,39 @@
     "min_loss": 1
   },
   "economy": {
+    "_comment": "阶段 1 经济层（T23）：每回合收入 = 基础 5 + 胜场 1 + 利息（每 10 金 +1，单回合上限 2）+ 连胜/连败奖励（3 连起档）。利息开启后存款封顶生效：结转金币超过 gold_cap 的部分在回合开始被没收（记入 last_income.gold_trim，利息按没收后的余额计）。",
     "base_income_per_round": 5,
     "win_bonus": 1,
     "refresh_cost": 2,
     "start_gold": 5,
     "sell_refund": "cost_full_at_1star_else_invested_minus_1",
-    "interest_enabled": false,
-    "interest_optional": { "per_gold": 10, "cap": 3, "gold_cap": 30 }
+    "interest_enabled": true,
+    "interest_optional": {
+      "_comment": "per_gold = 每多少金 +1 利息；cap = 单回合利息上限；gold_cap = 结转存款上限（超出部分在回合开始被没收，记入 last_income.gold_trim）。标定理由：初始 5 金 + 每回合 5 金 + 商店只有 5 格的体量下，cap 3 需要 30 金存款才吃满（等价于上限 2），故 cap 取 2；gold_cap 取市面口径 50——基线对局峰值结转 45 金（实测，seed 20261202），50 不会在正常对局触发，只有极端囤积（10 回合不花钱）才会被没收。",
+      "per_gold": 10,
+      "cap": 2,
+      "gold_cap": 50
+    },
+    "streak": {
+      "_comment": "连胜 / 连败奖励（自走棋经济层）：胜与负分别累计连段数，按 thresholds 取档发放；奖励在下一回合收入结算时计入 last_income.streak_bonus。档位照市面参考（3 连 1、4 连 1、5–6 连 2、7 连及以上 3）。",
+      "_semantics": {
+        "count": "连段数 = 连续胜或连续败的回合数；一方归零、另一方累计（胜 → win_streak，败 → loss_streak）。",
+        "thresholds": "数组取「count ≤ 连段数」中 count 最大的一档的 bonus；连段数 < 最小档（3）→ 0；连段数 ≥ 表内最大档（7）→ 恒取 3。"
+      },
+      "enabled": true,
+      "apply_to_win": true,
+      "apply_to_loss": true,
+      "thresholds": [
+        { "count": 3, "bonus": 1 },
+        { "count": 4, "bonus": 1 },
+        { "count": 5, "bonus": 2 },
+        { "count": 6, "bonus": 2 },
+        { "count": 7, "bonus": 3 }
+      ]
+    }
   },
   "shop": {
+    "_comment": "锁店开关（阶段 1 起真正生效）：lock_enabled = true 时允许锁住商店跨回合保留（回合边界不刷新）；false 时锁店功能整体失效（每回合商店照常刷新，行为与从未锁定一致）。",
     "slots": 5,
     "lock_enabled": true,
     "odds_by_progress": [
@@ -37,9 +61,15 @@
     ]
   },
   "card_pool": {
-    "mode": "unlimited",
-    "soft_cap_optional": { "cost1": 24, "cost2": 16, "cost3": 10 },
-    "comment": "单人无抢卡博弈，默认不限；软上限作为 3★ 高费达成难度的显式旋钮，出售回池"
+    "_comment": "阶段 1 共享卡池（单玩家版）：每个角色在池中有一份总配额，买走即从池中扣减、卖出回池；阶段 4 接 8 人局时同一池对象被 8 个玩家共用（玩家出局时其持卡洗回池）。",
+    "_semantics": {
+      "mode": "unlimited = 不限；soft_cap = 单局持有软上限（旧口径，保留兼容）；shared = 共享卡池（当前生效）。mode 决定下面哪一段配额生效。",
+      "shared": "按费用档给出**每个角色**的总配额（cost1 / cost2 / cost3）。标定口径：配额 = 够做一只 3★（9 张）+ 缓冲，缓冲随费用档递减（便宜的卡买得多、缓冲大）。配额 0 = 该费用档不限。",
+      "soft_cap_optional": "旧口径：每个角色的持有软上限（当前 mode=shared，不生效）。"
+    },
+    "mode": "shared",
+    "shared": { "cost1": 12, "cost2": 10, "cost3": 9 },
+    "soft_cap_optional": { "cost1": 24, "cost2": 16, "cost3": 10 }
   },
   "board": {
     "rows": 2,

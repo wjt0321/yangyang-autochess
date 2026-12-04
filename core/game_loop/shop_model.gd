@@ -1,14 +1,16 @@
 class_name ShopModel
 extends RefCounted
 ## 商店抽卡：先按回合进度档（P1–P5）抽费用档，再在该费用棋子中均匀随机（R02 §5.2）。
-## 卡池：默认 unlimited；card_pool.mode="soft_cap" 时启用单局购买计数软上限，出售回池（R02 §5.3）。
+## 卡池：委托 CardPool（core/entities/card_pool.gd）。balance.card_pool.mode 决定口径——
+##   "unlimited" 不限；"soft_cap" 单局持有软上限（旧口径，保留兼容）；"shared" 共享卡池
+##   （每个角色一份总配额，买走即扣减、卖出回池；阶段 1 单玩家版，阶段 4 多玩家共用同一池对象）。
 ## 随机仅走注入的 seeded RandomNumberGenerator，候选列表按 DataRegistry 排序数组遍历。
 
 var rng: RandomNumberGenerator = RandomNumberGenerator.new()
-var pool_counts: Dictionary = {}   # character_id -> 已购入未出售的卡张数
+var pool: CardPool = CardPool.new()   # 共享卡池（阶段 4：8 个玩家共用同一实例）
 
 func reset_pool() -> void:
-	pool_counts.clear()
+	pool.reset()
 
 ## 回合所属的进度档概率表（odds 下标 0/1/2 = 1/2/3 费）。
 static func odds_for_round(round_num: int) -> Array:
@@ -29,21 +31,15 @@ static func pick_cost(odds: Array, p_rng: RandomNumberGenerator) -> int:
 	return 1
 
 func is_exhausted(id: String) -> bool:
-	var pool_cfg: Dictionary = DataRegistry.balance.get("card_pool", {})
-	if str(pool_cfg.get("mode", "unlimited")) != "soft_cap":
-		return false
-	var char_data: Dictionary = DataRegistry.get_character(id)
-	var cost := int(char_data.get("cost", 1))
-	var caps: Dictionary = pool_cfg.get("soft_cap_optional", {})
-	var cap := int(caps.get("cost%d" % cost, 0))
-	return cap > 0 and int(pool_counts.get(id, 0)) >= cap
+	return pool.is_exhausted(id)
 
+## 买走即从池中扣减（共享卡池口径）。
 func record_purchase(id: String) -> void:
-	pool_counts[id] = int(pool_counts.get(id, 0)) + 1
+	pool.take(CardPool.DEFAULT_HOLDER, id, 1)
 
 ## 出售回池：1★=1 张、2★=3 张、3★=9 张（invested_cards）。
 func record_sell(id: String, cards: int) -> void:
-	pool_counts[id] = maxi(0, int(pool_counts.get(id, 0)) - cards)
+	pool.return_cards(CardPool.DEFAULT_HOLDER, id, cards)
 
 func _candidates(cost: int) -> Array:
 	var result: Array = []
