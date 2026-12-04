@@ -25,6 +25,7 @@ extends Node
 ##   G10 难度曲线（T11）基线胜率区间 / Boss 可胜 / 新 seed 分布 / 未淘汰回归闸 / 确定性
 ##   G19 对手成长（T13c-1）配置面 / 默认等价 / 星级·费用·属性乘数生效 / Boss 覆盖 / 确定性 / 敌方羁绊 / 事件契约
 ##   G20 斥候闪现落点（T13c-2 · 方案 C）战场最近空格 / 并列取 x 小者 / 无落点不动仍结算 / 棋盘内且不占格 / 事件契约 / 确定性 / jump 回归
+##   G21 配置一致性护栏（T21）基线斥候闪现覆盖实测（只统计、如实记录）/ 两侧 Boss 回合同步 / 进度档不重不漏 / 棋盘尺寸两处一致
 ##
 ## 动态化纪律：生产类一律经 ResourceLoader.exists() + load() + Script.call() 取用，
 ## autoload 一律经 root.get_node_or_null() 取用——本文件不出现任何生产类名/自动加载标识符，
@@ -64,7 +65,7 @@ var _pass_count := 0
 var _group := "G0"
 var _group_checks: Dictionary = {}      # 断言组 → 本组实际执行的断言条数（防运行时错误静默中断）
 var _group_done: Dictionary = {}        # 断言组 → 是否执行到组尾（防运行时错误把整组静默中断）
-const ALL_GROUPS := ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9", "G10", "G11", "G12", "G13", "G14", "G15", "G16", "G17", "G18", "G19", "G20"]
+const ALL_GROUPS := ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9", "G10", "G11", "G12", "G13", "G14", "G15", "G16", "G17", "G18", "G19", "G20", "G21"]
 
 
 # ---------------------------------------------------------------- 断言工具
@@ -250,6 +251,9 @@ func _ready() -> void:
 	# G20 斥候闪现落点（T13c-2 · 方案 C）：纯只读断言组，放在最后跑，不触碰任何配置。
 	_g20_blink_landing()
 	_group_done["G20"] = true
+	# G21 配置一致性护栏 + 基线斥候闪现覆盖实测（T21）：纯只读，放在最后跑，不触碰任何配置。
+	_g21_config_guards()
+	_group_done["G21"] = true
 	_self_check()
 	print("--- 汇总 ---")
 	print("通过 %d / 失败 %d / 跳过 %d" % [_pass_count, _failures.size(), _skips.size()])
@@ -5085,3 +5089,236 @@ func _g20_blink_landing() -> void:
 	_check_eq("G20-7 回归：step_towards 行列都被挡则原地不动（(1,1) 不动）",
 		targets.call("step_towards", 0, Vector2i(1, 1), 1, Vector2i(2, 0), rows, cols,
 			[Vector2i(1, 2), Vector2i(2, 3)]), Vector2i(1, 1))
+
+# ---------------------------------------------------------------- G21 配置一致性护栏 + 基线斥候闪现覆盖实测（T21）
+#
+# G21-A 基线对局里的「斥候闪现」覆盖实测（只统计 + 如实记录，不加会失败的断言）：
+#   复用既有驱动 _g12_collect_battles（与 _run_match 同一动作序列：买首个买得起的卡 →
+#   row-major 上架 → 开战 → 下一回合）跑 BASELINE_SEEDS 的 5 个 seed，逐场统计：
+#   - 玩家阵容里 skill.effect_type == "blink_strike" 的单位（及其出现的回合）；
+#   - skill 事件 effect == "blink_strike" 的条数（斥候是否真的放出了闪现）；
+#   - move 事件 blink == true 的条数（闪现是否真的发生了位移）。
+#   实测结论（2026-12-04，5 seed × 10 回合 = 50 场；同 seed 重复跑结果逐位相同）：
+#   - 仅 seed 20261206 的 R6–R10 阵容含斥候 YZ-QL-SCT-001，其余 4 个 seed 阵容全程无斥候；
+#   - 5 个 seed 全部：blink_strike 释放 0 次、blink == true 的 move 0 条 → 基线对局零闪现；
+#   - 根因：敌方单位数恒 ≤ balance.board.cols（row-major 摆放全部落在逻辑 y=0）→ 敌方后排恒空 →
+#     斥候技能 target_rule == enemy_backline_lowest_hp 恒无目标 → 闪现永不释放。
+#   ⇒ 基线对局对 T13c-2「闪现落点」判据**零覆盖**；5 seed 基线 replay_hash 逐字节不变
+#     **不代表**落点判据被基线验证过（落点判据目前仅由 G20 的定向场景覆盖）。
+# G21-B 配置一致性护栏（零行为改动）：只断言 balance.json 内部自洽，
+#   两侧 Boss 回合不同步 / 进度档空洞重叠 / 棋盘尺寸两处漂移等隐患一旦被触发就立刻红。
+
+
+## G21-A：跑 5 个基线 seed，统计「斥候闪现」覆盖（复用既有驱动，不另写一套）。
+## 返回 {report, battles, skill, blink_move, roster_rounds, enemy_backline, enemy_max, all_logs_ok, snap_board}
+func _g21_blink_coverage() -> Dictionary:
+	var report: Array = []
+	var battles_total := 0
+	var skill_total := 0
+	var blink_move_total := 0
+	var roster_rounds_total := 0
+	var enemy_backline_total := 0
+	var enemy_max := 0
+	var all_logs_ok := true
+	var snap_board: Dictionary = {}
+	for seed_value in BASELINE_SEEDS:
+		var battles := _g12_collect_battles(int(seed_value))
+		var s_skill := 0
+		var s_blink_move := 0
+		var s_roster: Array = []
+		var s_enemy_backline := 0
+		var s_enemy_max := 0
+		var s_hashes: Array = []
+		for bi in battles.size():
+			var b: Dictionary = battles[bi]
+			var snap: Dictionary = b.get("snapshot", {})
+			var units_a: Array = snap.get("units_a", [])
+			var units_b: Array = snap.get("units_b", [])
+			if snap_board.is_empty():
+				snap_board = snap.get("board", {})
+			var has_blink := false
+			for u in units_a:
+				var ud: Dictionary = u
+				var sa: Dictionary = ud.get("skill_active", {})
+				if str(sa.get("effect_type", "")) == "blink_strike":
+					has_blink = true
+			if has_blink:
+				s_roster.append(bi + 1)
+			s_enemy_max = maxi(s_enemy_max, units_b.size())
+			for u in units_b:
+				var ud2: Dictionary = u
+				var cellv: Array = ud2.get("cell", [])
+				if cellv.size() >= 2 and int(cellv[1]) == 1:
+					s_enemy_backline += 1
+			var res: Dictionary = b.get("result", {})
+			var log: Array = res.get("log", [])
+			if log.is_empty() or str(res.get("replay_hash", "")).is_empty():
+				all_logs_ok = false
+			s_hashes.append(str(res.get("replay_hash", "")))
+			for e in log:
+				var ed: Dictionary = e
+				var et := str(ed.get("type", ""))
+				if et == "skill" and str(ed.get("effect", "")) == "blink_strike":
+					s_skill += 1
+				elif et == "move" and bool(ed.get("blink", false)):
+					s_blink_move += 1
+		battles_total += battles.size()
+		skill_total += s_skill
+		blink_move_total += s_blink_move
+		roster_rounds_total += s_roster.size()
+		enemy_backline_total += s_enemy_backline
+		enemy_max = maxi(enemy_max, s_enemy_max)
+		report.append({
+			"seed": int(seed_value),
+			"battles": battles.size(),
+			"roster_rounds": s_roster,
+			"skill": s_skill,
+			"blink_move": s_blink_move,
+			"enemy_max": s_enemy_max,
+			"enemy_backline": s_enemy_backline,
+			"hashes": s_hashes,
+		})
+	return {
+		"report": report,
+		"battles": battles_total,
+		"skill": skill_total,
+		"blink_move": blink_move_total,
+		"roster_rounds": roster_rounds_total,
+		"enemy_backline": enemy_backline_total,
+		"enemy_max": enemy_max,
+		"all_logs_ok": all_logs_ok,
+		"snap_board": snap_board,
+	}
+
+
+## G21 总入口：基线斥候闪现覆盖实测（只读）+ balance.json 配置一致性护栏（零行为改动）。
+func _g21_config_guards() -> void:
+	_group = "G21"
+	if not _require([PATH_CONTROLLER], ["DataRegistry"]):
+		return
+	var reg := _autoload("DataRegistry")
+	var balance: Dictionary = reg.get("balance")
+	var ms: Dictionary = balance.get("match_structure", {})
+	var opp: Dictionary = balance.get("opponent", {})
+	var boss_cfg: Dictionary = opp.get("boss", {})
+	var brd: Dictionary = balance.get("board", {})
+	# Godot 4 的 JSON 解析把所有数字都变成 float → 一律先 int() 再比较（本项目踩过的坑）。
+	var total_rounds := int(ms.get("total_rounds", 0))
+	var boss_round := int(ms.get("boss_round", 0))
+	var opp_boss_round := int(boss_cfg.get("round", 0))
+	var board_rows := int(brd.get("rows", 0))
+	var board_cols := int(brd.get("cols", 0))
+
+	# ---------------- G21-A 基线斥候闪现覆盖实测 ----------------
+	var cov := _g21_blink_coverage()
+	var report: Array = cov.get("report", [])
+	for r in report:
+		var rd: Dictionary = r
+		print("[INFO] G21-A 基线 seed %d | 战斗 %d 场 | 阵容含 blink_strike 的回合 %s | blink_strike 释放 %d 次 | blink:true move %d 条 | 敌方单位峰值 %d | 敌方后排(逻辑 y=1)占用 %d" % [
+			int(rd.get("seed", 0)), int(rd.get("battles", 0)), str(rd.get("roster_rounds", [])),
+			int(rd.get("skill", 0)), int(rd.get("blink_move", 0)),
+			int(rd.get("enemy_max", 0)), int(rd.get("enemy_backline", 0))])
+	_check_eq("G21-A1 基线 5 seed 采集到的战斗场数（5 seed × total_rounds）",
+		int(cov.get("battles", 0)), BASELINE_SEEDS.size() * total_rounds)
+	_check("G21-A1 基线 5 seed 每一场战斗都采集到非空 log 与非空 replay_hash",
+		bool(cov.get("all_logs_ok", false)))
+	# 采集驱动必须与基线驱动（_run_match）逐回合 hash 一致——否则下面的统计不是「基线对局」的统计。
+	var hash_match := false
+	if report.size() > 0:
+		var rd0: Dictionary = report[0]
+		var h_collected: Array = rd0.get("hashes", [])
+		var ref := _run_match(int(BASELINE_SEEDS[0]))
+		var h_ref: Array = ref.get("hashes", [])
+		hash_match = (h_collected == h_ref)
+	_check("G21-A2 G21 采集驱动（_g12_collect_battles）与基线驱动（_run_match）同 seed 逐回合 replay_hash 一致（seed %d）"
+		% int(BASELINE_SEEDS[0]), hash_match)
+	_check("G21-A3 基线对局里敌方单位数峰值（%d）≤ balance.board.cols（%d）→ 敌方后排恒空 → 闪现技能恒无目标"
+		% [int(cov.get("enemy_max", 0)), board_cols], int(cov.get("enemy_max", 0)) <= board_cols)
+	_check_eq("G21-A4 基线对局里敌方后排（逻辑 y=1）占用数（全部场次累计）", int(cov.get("enemy_backline", 0)), 0)
+	# 角色表侧：唯一带 blink_strike 的角色用 enemy_backline_lowest_hp 规则（依赖敌方后排）。
+	var blink_chars: Array = []
+	for c in reg.get("characters"):
+		var cd: Dictionary = c
+		var sa: Dictionary = cd.get("skill_active", {})
+		if str(sa.get("effect_type", "")) == "blink_strike":
+			blink_chars.append({"id": str(cd.get("id", "")), "rule": str(sa.get("target_rule", ""))})
+	_check_eq("G21-A5 角色表里 effect_type == blink_strike 的角色数", blink_chars.size(), 1)
+	var bc_ok := false
+	if blink_chars.size() == 1:
+		var bc: Dictionary = blink_chars[0]
+		bc_ok = str(bc.get("id", "")) == "YZ-QL-SCT-001" and str(bc.get("rule", "")) == "enemy_backline_lowest_hp"
+	_check("G21-A5 该角色为 YZ-QL-SCT-001 且 target_rule == enemy_backline_lowest_hp（闪现依赖敌方后排 → 基线敌方后排恒空 → 闪现恒不释放）",
+		bc_ok)
+	# 如实记录当前覆盖为零：**非失败**说明断言——覆盖为零时不得断言「出现过闪现」。
+	_check("G21-A6 基线对局斥候闪现覆盖实测：blink_strike 释放 %d 次 / blink:true move %d 条 / 阵容含斥候的回合共 %d 个 —— 如实记录当前覆盖为零：T11 难度基线对 T13c-2 落点改动无覆盖力，闪现落点判据目前仅由 G20 定向场景覆盖"
+		% [int(cov.get("skill", 0)), int(cov.get("blink_move", 0)), int(cov.get("roster_rounds", 0))], true)
+
+	# ---------------- G21-B balance.json 配置一致性护栏（零行为改动） ----------------
+	_check_eq("G21-B1 对手 Boss 回合（opponent.boss.round）== 玩家侧 Boss 回合（match_structure.boss_round）",
+		opp_boss_round, boss_round)
+	_check("G21-B2 match_structure.total_rounds（%d）>= match_structure.boss_round（%d）"
+		% [total_rounds, boss_round], total_rounds >= boss_round)
+	# 进度档覆盖 1..total_rounds：不重不漏。
+	var stages: Array = opp.get("stages_by_progress", [])
+	var cover: Dictionary = {}
+	var overlaps: Array = []
+	var out_of_range: Array = []
+	for st in stages:
+		var sd: Dictionary = st
+		var rounds: Array = sd.get("rounds", [])
+		if rounds.size() < 2:
+			continue
+		var lo := int(rounds[0])
+		var hi := int(rounds[1])
+		for rr in range(lo, hi + 1):
+			if rr < 1 or rr > total_rounds:
+				out_of_range.append(rr)
+				continue
+			cover[rr] = int(cover.get(rr, 0)) + 1
+			if int(cover[rr]) > 1:
+				overlaps.append(rr)
+	var gaps: Array = []
+	for rr2 in range(1, total_rounds + 1):
+		if int(cover.get(rr2, 0)) == 0:
+			gaps.append(rr2)
+	_check_eq("G21-B3 对手进度档覆盖 1..%d 全部回合（无空洞）" % total_rounds, gaps.size(), 0)
+	_check_eq("G21-B4 对手进度档回合区间无重叠（同一回合只被一个档位覆盖）", overlaps.size(), 0)
+	_check_eq("G21-B5 对手进度档回合区间均落在 1..%d 内" % total_rounds, out_of_range.size(), 0)
+	_check("G21-B6 对手 Boss 回合（%d）落在 1..total_rounds（%d）内" % [opp_boss_round, total_rounds],
+		opp_boss_round >= 1 and opp_boss_round <= total_rounds)
+	_check("G21-B7 balance.board.rows（%d）/ cols（%d）均为正" % [board_rows, board_cols],
+		board_rows > 0 and board_cols > 0)
+	var snap_board: Dictionary = cov.get("snap_board", {})
+	_check_eq("G21-B8 战斗层 snapshot.board 尺寸与 balance.board 一致（combat_simulator 读的就是它）",
+		[int(snap_board.get("rows", 0)), int(snap_board.get("cols", 0))], [board_rows, board_cols])
+	# tests 内硬编码的棋盘尺寸与 balance.board 一致（防两处漂移）：扫源码里所有棋盘尺寸字面量。
+	var src := FileAccess.get_file_as_string("res://tests/smoke.gd")
+	var re_dict := RegEx.new()
+	re_dict.compile("\"rows\"\\s*:\\s*(\\d+)\\s*,\\s*\"cols\"\\s*:\\s*(\\d+)")
+	var dict_pairs: Array = []
+	for m in re_dict.search_all(src):
+		dict_pairs.append([int(m.get_string(1)), int(m.get_string(2))])
+	var re_rows := RegEx.new()
+	re_rows.compile("var rows := (\\d+)")
+	var rows_lits: Array = []
+	for m2 in re_rows.search_all(src):
+		rows_lits.append(int(m2.get_string(1)))
+	var re_cols := RegEx.new()
+	re_cols.compile("var cols := (\\d+)")
+	var cols_lits: Array = []
+	for m3 in re_cols.search_all(src):
+		cols_lits.append(int(m3.get_string(1)))
+	var drift: Array = []
+	for p in dict_pairs:
+		var pv: Array = p
+		if int(pv[0]) != board_rows or int(pv[1]) != board_cols:
+			drift.append(str(pv))
+	for v in rows_lits:
+		if int(v) != board_rows:
+			drift.append("var rows := %d" % int(v))
+	for v2 in cols_lits:
+		if int(v2) != board_cols:
+			drift.append("var cols := %d" % int(v2))
+	_check("G21-B9 tests 内硬编码的棋盘尺寸（%d 处字面量 + %d 处 var rows + %d 处 var cols）与 balance.board {rows: %d, cols: %d} 一致"
+		% [dict_pairs.size(), rows_lits.size(), cols_lits.size(), board_rows, board_cols],
+		not src.is_empty() and not dict_pairs.is_empty() and drift.is_empty())
