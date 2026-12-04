@@ -63,16 +63,16 @@
     "shop_card": "YZ-XW-MGE-001/A3/card01",
     "sprite_sheet": "YZ-XW-MGE-001/A4/sheet01",
     "fx": [
-      "common_hit",
-      "common_debuff"
+      "COM-FX-001",
+      "COM-FX-006"
     ],
     "audio": [
-      "common_hit",
-      "common_skill_arcane"
+      "COM-AU-002",
+      "COM-AU-006"
     ],
     "icons": [
-      "prof_MGE",
-      "camp_XW"
+      "COM-UI-009",
+      "COM-UI-014"
     ]
   },
   "art_direction": {

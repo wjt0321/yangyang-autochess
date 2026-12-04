@@ -61,14 +61,14 @@
     "shop_card": "YZ-QL-SCT-001/A3/card01",
     "sprite_sheet": "YZ-QL-SCT-001/A4/sheet01",
     "fx": [
-      "common_hit"
+      "COM-FX-001"
     ],
     "audio": [
-      "common_hit"
+      "COM-AU-002"
     ],
     "icons": [
-      "prof_SCT",
-      "camp_QL"
+      "COM-UI-010",
+      "COM-UI-011"
     ]
   },
   "art_direction": {
