@@ -982,11 +982,11 @@ static func _skill_blink(unit: Dictionary, target: Dictionary, units: Array, boa
 	_record_death(target, unit, tick, elapsed, log, mechanic_effects, camp_elements, "skill")
 
 
-## 闪现落点：在本方棋盘内、与目标**逻辑格**曼哈顿距离 = 1 的空格中，取战场距离最近者
-## （并列取 x 小者）——即「尽量贴近目标、且不越出本方棋盘」。
-## T13d A1 裁决：任务书「优先靠近我方一侧」在 4 行战场上与「贴近目标」互斥
-## （敌方后排在战场 row0，本方只能在 row2~row3），取「贴近目标」口径并在此说明。
-## 返回空字典 = 无合法落点。
+## 闪现落点：本方棋盘内**战场曼哈顿距目标最近的空格**（并列取 x 小者，再并列取 y 小者）。
+## T13c-2 方案 C：候选集 = 本方 rows × cols 内所有「战场坐标未被占用」的格
+## （occupied 含闪现者自身 → 自身原格天然不在候选内；落点恒为本方逻辑 cell，不越出本方棋盘）。
+## 已删除 T13d A1 的「与目标**逻辑格**曼哈顿距离 = 1」过滤——跨 side 比逻辑格距在语义上无意义。
+## 返回空字典 = 无合法落点（调用方跳过位移、照常结算伤害）。
 static func _blink_landing(unit: Dictionary, target: Dictionary, units: Array, board: Dictionary) -> Dictionary:
 	var rows := maxi(1, int(board.get("rows", 2)))
 	var cols := maxi(1, int(board.get("cols", 5)))
@@ -998,8 +998,6 @@ static func _blink_landing(unit: Dictionary, target: Dictionary, units: Array, b
 	for x in cols:
 		for y in rows:
 			var lcell := Vector2i(x, y)
-			if Targets.grid_distance(lcell, tcell) != 1:
-				continue
 			var lbattle := Targets.battle_cell(side, lcell)
 			if occupied.has(lbattle):
 				continue
