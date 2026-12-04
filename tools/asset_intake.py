@@ -15,6 +15,10 @@ S4 前置管道：把 mmx / 手工产出的原始图按清单编号落盘进 God
     project.godot default_texture_filter=0（Nearest）-> 非整数倍缩放掉像素，必须按显示框出图。
 
 工具不自动判图：QC 检查单里「人工判定项」只出清单，判定由人工录入（qc 子命令）。
+
+T14 起新增两个可选后端（默认行为不变）：
+  --seg {color,gmm}          color=纯色键控（默认）；gmm=GMM 颜色模型 + 测地膨胀（mmx 场景背景专用）
+  --downsample {box,lanczos,block}  block=块对齐 nearest + 几何 pitch（主体 bbox ÷ 画布目标）
 """
 
 from __future__ import annotations
@@ -42,6 +46,14 @@ try:
 except ImportError:  # pragma: no cover
     sys.stderr.write("[asset_intake] 需要 numpy：pip install numpy\n")
     raise
+
+try:  # scipy 只用来加速形态学运算；缺失时自动回退到纯 numpy 实现
+    from scipy import ndimage as _ndimage
+
+    _HAVE_SCIPY = True
+except ImportError:  # pragma: no cover
+    _ndimage = None
+    _HAVE_SCIPY = False
 
 
 # --------------------------------------------------------------------------------------
@@ -119,6 +131,97 @@ IMPORT_KEY_SETTINGS: dict[str, str] = {
 DEFAULT_GODOT = r"D:\mydev\games\Godot_v4.5.1-stable_win64.exe"
 
 # --------------------------------------------------------------------------------------
+# T14 后处理后端：场景分割（GMM）与块对齐降采样（block）
+#
+# 两个后端都是「可选」的，默认行为与 T12 版本一致：
+#   --seg color（默认）        纯色键控（到背景色距离 + 容差 + 羽化）
+#   --seg gmm                  GMM 颜色模型 + 测地膨胀（形态学重建），专治 mmx 场景背景
+#   --downsample box（默认）   面积滤波（预乘 alpha）
+#   --downsample lanczos       兰zos 滤波（预乘 alpha）
+#   --downsample block         块对齐 nearest + 几何 pitch（主体 bbox ÷ 画布目标）
+# --------------------------------------------------------------------------------------
+
+SEG_BACKENDS = ("color", "gmm")
+DOWNSAMPLE_BACKENDS = ("box", "lanczos", "block")
+
+# --- GMM 颜色模型 ---
+GMM_COMPONENTS = 6          # 每个模型的分量数（试点验证值）
+GMM_ITERS = 5               # EM 迭代次数
+GMM_SEED = 3                # 前景模型随机种子；背景模型用 GMM_SEED + 1
+GMM_MAX_FIT = 60000         # 拟合采样上限（控速）
+GMM_MARGIN = 10.0           # 对数似然差阈值：score > -margin 视为「非背景」
+GMM_CLOSE_ITER = 4          # region / 重建后的闭运算迭代数
+GMM_GEO_ITER = 80           # 测地膨胀（形态学重建）最大迭代数
+GMM_MIN_BLOB = 200          # 小于该像素数的碎块丢弃
+GMM_BG_BAND_RATIO = 0.07    # 背景模型取样带宽度（相对短边）
+GMM_SEED_OPEN_ITER = 3      # 前景种子的开运算迭代数（去散点）
+GMM_SEED_MIN_PIXELS = 50    # 种子像素下限，低于此值判定「该图没有角色独有色」
+GMM_SEED_COLOR_TOL = 60.0   # --seg-seed-colors 指定的独有色容差（加权 RGB 距离）
+
+# --- 块对齐降采样 ---
+BLOCK_CROP_PAD = 2           # 主体 bbox 外扩（源像素）
+BLOCK_CANVAS_PAD = 2         # 画布内框 = 目标尺寸 - BLOCK_CANVAS_PAD
+BLOCK_ALPHA_COV = 0.40       # 块内前景覆盖率阈值（低于此值 -> 该逻辑像素透明）
+BLOCK_MIN_PITCH = 1          # 几何 pitch 下限
+
+# 前景种子规则：角色独有的高饱和色。键 = 规则名，值 = 函数 rgb(HxWx3 uint8) -> bool 掩膜。
+# 默认只开 green + red 两条（A4 试点实测：绿角 + 红围巾，掩膜与试点结果 IoU 0.997）。
+# 其余色相是通用族，供其它配色角色按需开启（--seg-seed-hues）。
+
+
+def _hue_green(rgb: np.ndarray) -> np.ndarray:
+    """绿角 / 绿毛：高亮度且绿通道显著占优。"""
+    r = rgb[:, :, 0].astype(np.float32)
+    g = rgb[:, :, 1].astype(np.float32)
+    return (g > 150) & (g > r + 60)
+
+
+def _hue_red(rgb: np.ndarray) -> np.ndarray:
+    """红围巾 / 红袍：红通道显著占优且不是纯黑。"""
+    r = rgb[:, :, 0].astype(np.float32)
+    g = rgb[:, :, 1].astype(np.float32)
+    return (r > 110) & (r > g + 70) & (g > 40)
+
+
+def _hue_cyan(rgb: np.ndarray) -> np.ndarray:
+    """青蓝能量件（青角 / 蓝系角色）。"""
+    r = rgb[:, :, 0].astype(np.float32)
+    g = rgb[:, :, 1].astype(np.float32)
+    b = rgb[:, :, 2].astype(np.float32)
+    return (b > 120) & (g > 120) & (b > r + 40) & (g > r + 40)
+
+
+def _hue_gold(rgb: np.ndarray) -> np.ndarray:
+    """金系角色（黄 / 金毛）。"""
+    r = rgb[:, :, 0].astype(np.float32)
+    g = rgb[:, :, 1].astype(np.float32)
+    b = rgb[:, :, 2].astype(np.float32)
+    return (r > 140) & (g > 110) & (r > b + 50) & (g > b + 50)
+
+
+def _hue_magenta(rgb: np.ndarray) -> np.ndarray:
+    """紫 / 品红系角色。"""
+    r = rgb[:, :, 0].astype(np.float32)
+    g = rgb[:, :, 1].astype(np.float32)
+    b = rgb[:, :, 2].astype(np.float32)
+    return (r > 120) & (b > 120) & (g < r - 50) & (g < b - 50)
+
+
+SEED_HUE_RULES = {
+    "green": _hue_green,
+    "red": _hue_red,
+    "cyan": _hue_cyan,
+    "gold": _hue_gold,
+    "magenta": _hue_magenta,
+}
+
+# 默认种子色相（A4 试点验证过的组合）
+DEFAULT_SEED_HUES = ("green", "red")
+
+# 加权 RGB 距离权重（与纯色键控同一套口径）
+COLOR_WEIGHTS = np.array([2.0, 4.0, 3.0], dtype=np.float32) / 3.0
+
+# --------------------------------------------------------------------------------------
 # QC 检查单（人工判定项由人录，工具只出清单）
 # --------------------------------------------------------------------------------------
 
@@ -126,11 +229,19 @@ QC_MANUAL_ITEMS: list[tuple[str, str]] = [
     ("horns_count", "角数正确（双角；麟甲羊为单角）"),
     ("horns_shape", "角型与角长自然比例，不秃不夸张"),
     ("wool_ramp", "毛色归 art_direction.neon_ramp，不向白/灰漂"),
-    ("upright_biped", "非四足，拟人直立双足"),
+    (
+        "upright_biped",
+        "红线项：非四足，拟人直立双足（512 出图会回退成四足 + 白毛，禁用 512）",
+    ),
     ("no_fake_text", "无伪文字水印"),
     ("no_hanzi", "无似字纹/汉字（尤其霜牙羊盾面）"),
     ("no_extra_fx", "无额外 FX（电弧/漂浮道具/全息旗）"),
-    ("no_tassel", "无围巾流苏"),
+    ("no_ground_fx", "无发光地面法阵 / 地面圆环（v3-1024 实证：prompt 没要求也会出现，属额外 FX）"),
+    (
+        "no_tassel",
+        "无围巾流苏（判定法：必须放大到围巾末端看图；prompt 写了 no fringe / no tassel 不算数，"
+        "试点已因此误报通过）",
+    ),
     ("standing", "姿态站立不坐"),
     ("no_skull_mask", "无似骷髅面甲（合规必改项）"),
     ("no_crop", "单角色无裁切"),
@@ -258,6 +369,322 @@ def remove_background(
     return out, stats
 
 
+# --------------------------------------------------------------------------------------
+# 场景分割：GMM 颜色模型 + 测地膨胀（形态学重建）
+#
+# 【为什么不能用常见的三种方案 —— A4 试点实测全部失败，别重复踩坑】
+#   1) 纯色键控（到背景色距离 + 容差 + 羽化）：
+#      mmx 出的图背景是「场景」（垂直渐变墨蓝 + 森林岩石 + 星空粒子），不是纯色底。
+#      地面岩石的亮度接近角色，纯色键控会把地面岩石一起带进前景。
+#   2) 亮度阈值（按明暗一刀切）：
+#      角色躯干 / 披风是深色，与夜空背景亮度接近，阈值切下去角色下半身整块丢失。
+#   3) 洪水填充（从角点 flood fill）：
+#      背景本身不是连通的一片（岩石缝隙、星空粒子把背景打散），
+#      而且深色躯干与背景色差小，填充会漏掉角色。
+# 【可行解】
+#   前景种子（角色独有高饱和色，如绿角 / 红围巾）+ 背景模型（画面外圈环带）
+#   各拟合一个 GMM，取对数似然差 score = ll_fg - ll_bg；
+#   score > -margin 的区域作 region，再在 region 内从种子做形态学重建
+#   （测地膨胀），只扩张到 region 边界 -> 得到干净的主体掩膜。
+# --------------------------------------------------------------------------------------
+
+
+def _dilate1(mask: np.ndarray) -> np.ndarray:
+    """3x3 二值膨胀（numpy 实现，scipy 不可用时的回退路径）。"""
+    out = mask.copy()
+    out[1:, :] |= mask[:-1, :]
+    out[:-1, :] |= mask[1:, :]
+    out[:, 1:] |= mask[:, :-1]
+    out[:, :-1] |= mask[:, 1:]
+    out[1:, 1:] |= mask[:-1, :-1]
+    out[1:, :-1] |= mask[:-1, 1:]
+    out[:-1, 1:] |= mask[1:, :-1]
+    out[:-1, :-1] |= mask[1:, 1:]
+    return out
+
+
+def _binary_dilate(mask: np.ndarray, iterations: int = 1) -> np.ndarray:
+    if _HAVE_SCIPY:
+        return _ndimage.binary_dilation(mask, np.ones((3, 3), bool), iterations=iterations)
+    out = mask.copy()
+    for _ in range(max(0, iterations)):
+        out = _dilate1(out)
+    return out
+
+
+def _binary_erode(mask: np.ndarray, iterations: int = 1) -> np.ndarray:
+    if _HAVE_SCIPY:
+        return _ndimage.binary_erosion(mask, np.ones((3, 3), bool), iterations=iterations)
+    out = mask.copy()
+    for _ in range(max(0, iterations)):
+        out = ~_dilate1(~out)
+    return out
+
+
+def _binary_close(mask: np.ndarray, iterations: int = 1) -> np.ndarray:
+    """与 scipy.ndimage.binary_closing 同语义：先膨胀 iterations 次，再腐蚀 iterations 次。"""
+    if _HAVE_SCIPY:
+        return _ndimage.binary_closing(mask, np.ones((3, 3), bool), iterations=iterations)
+    return _binary_erode(_binary_dilate(mask, iterations), iterations)
+
+
+def _binary_open(mask: np.ndarray, iterations: int = 1) -> np.ndarray:
+    """与 scipy.ndimage.binary_opening 同语义：先腐蚀 iterations 次，再膨胀 iterations 次。"""
+    if _HAVE_SCIPY:
+        return _ndimage.binary_opening(mask, np.ones((3, 3), bool), iterations=iterations)
+    return _binary_dilate(_binary_erode(mask, iterations), iterations)
+
+
+def _binary_fill_holes(mask: np.ndarray) -> np.ndarray:
+    """填洞（scipy 优先；回退路径用「从边界传播」的 numpy 实现）。"""
+    if _HAVE_SCIPY:
+        return _ndimage.binary_fill_holes(mask)
+    bg = ~mask
+    reached = np.zeros_like(bg)
+    reached[0, :] |= bg[0, :]
+    reached[-1, :] |= bg[-1, :]
+    reached[:, 0] |= bg[:, 0]
+    reached[:, -1] |= bg[:, -1]
+    while True:
+        # 只允许沿背景像素扩散（否则会漫到前景上，把掩膜整块吃掉）
+        nxt = reached | (_dilate1(reached) & bg)
+        if bool((nxt == reached).all()):
+            break
+        reached = nxt
+    return ~reached
+
+
+def _reconstruct(seed: np.ndarray, region: np.ndarray, iterations: int) -> np.ndarray:
+    """形态学重建（测地膨胀）：在 region 内从 seed 反复膨胀直到收敛。"""
+    rec = seed & region
+    for _ in range(max(1, iterations)):
+        new = _binary_dilate(rec, 1) & region
+        if int(new.sum()) == int(rec.sum()):
+            break
+        rec = new
+    return rec
+
+
+def _drop_small_blobs(mask: np.ndarray, min_blob: int) -> np.ndarray:
+    """丢掉面积小于 min_blob 的碎块（scipy 走连通域标记；回退路径走「腐蚀核 + 重建」）。"""
+    if not mask.any():
+        return mask
+    if _HAVE_SCIPY:
+        lab, n = _ndimage.label(mask)
+        if n <= 1:
+            return mask
+        sizes = _ndimage.sum(mask, lab, range(1, n + 1))
+        keep = np.zeros_like(mask)
+        for i in range(1, n + 1):
+            if sizes[i - 1] >= min_blob:
+                keep |= lab == i
+        return keep
+    depth = max(1, (int(np.ceil(np.sqrt(max(min_blob, 1)))) - 1) // 2)
+    core = mask
+    for _ in range(depth):
+        core = _binary_erode(core, 1)
+        if not core.any():
+            return np.zeros_like(mask)
+    return _reconstruct(core, mask, 256)
+
+
+class ColorGMM:
+    """对角协方差高斯混合：k-means 初始化 + EM。numpy 纯实现（不引入新依赖）。"""
+
+    def __init__(self, k: int = GMM_COMPONENTS, iters: int = GMM_ITERS, seed: int = GMM_SEED):
+        self.k = k
+        self.iters = iters
+        self.rng = np.random.default_rng(seed)
+
+    def fit(self, X: np.ndarray) -> "ColorGMM":
+        X = np.asarray(X, dtype=np.float64)
+        if len(X) == 0:
+            raise IntakeError("GMM 拟合样本为空")
+        if len(X) > GMM_MAX_FIT:
+            X = X[self.rng.choice(len(X), GMM_MAX_FIT, replace=False)]
+        k = min(self.k, len(X))
+        self.k = k
+        C = X[self.rng.choice(len(X), k, replace=False)].copy()
+        for _ in range(8):  # k-means (Lloyd)
+            d = ((X[:, None, :] - C[None, :, :]) ** 2).sum(axis=2)
+            lab = d.argmin(axis=1)
+            for j in range(k):
+                m = lab == j
+                if m.any():
+                    C[j] = X[m].mean(axis=0)
+        wts = np.full(k, 1.0 / k)
+        var = np.tile(X.var(axis=0) + 1.0, (k, 1))
+        for _ in range(self.iters):  # EM
+            ll = self._ll(X, C, wts, var)
+            ll -= ll.max(axis=1, keepdims=True)
+            p = np.exp(ll)
+            p /= p.sum(axis=1, keepdims=True)
+            nk = p.sum(axis=0) + 1e-9
+            wts = nk / nk.sum()
+            for j in range(k):
+                if nk[j] < 1e-6:
+                    continue
+                w = p[:, j]
+                C[j] = (w[:, None] * X).sum(axis=0) / nk[j]
+                diff = X - C[j]
+                var[j] = np.maximum((w[:, None] * diff * diff).sum(axis=0) / nk[j], 1.0)
+        self.C, self.wts, self.var = C, wts, var
+        return self
+
+    @staticmethod
+    def _ll(X: np.ndarray, C: np.ndarray, wts: np.ndarray, var: np.ndarray) -> np.ndarray:
+        diff = X[:, None, :] - C[None, :, :]
+        ll = -0.5 * (diff * diff / var[None, :, :] + np.log(var)[None, :, :]).sum(axis=2)
+        return ll + np.log(wts + 1e-12)[None, :]
+
+    def loglik(self, X: np.ndarray) -> np.ndarray:
+        X = np.asarray(X, dtype=np.float64)
+        out = np.empty(len(X))
+        step = 200000
+        for i in range(0, len(X), step):
+            out[i : i + step] = np.logaddexp.reduce(
+                self._ll(X[i : i + step], self.C, self.wts, self.var), axis=1
+            )
+        return out
+
+
+def parse_seed_hues(text: str) -> tuple[str, ...]:
+    """解析 --seg-seed-hues（逗号分隔）。"""
+    hues = tuple(h.strip().lower() for h in (text or "").split(",") if h.strip())
+    for h in hues:
+        if h not in SEED_HUE_RULES:
+            raise IntakeError(f"未知种子色相 {h}（可选：{', '.join(SEED_HUE_RULES)}）")
+    return hues
+
+
+def parse_seed_colors(text: str) -> tuple[tuple[int, int, int], ...]:
+    """解析 --seg-seed-colors（逗号分隔的 #RRGGBB）。"""
+    out: list[tuple[int, int, int]] = []
+    for item in (text or "").split(","):
+        item = item.strip()
+        if not item:
+            continue
+        h = item.lstrip("#")
+        if len(h) != 6:
+            raise IntakeError(f"--seg-seed-colors 需 #RRGGBB，收到: {item}")
+        try:
+            out.append((int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)))
+        except ValueError as exc:
+            raise IntakeError(f"--seg-seed-colors 解析失败: {item}") from exc
+    return tuple(out)
+
+
+def segment_scene_gmm(
+    img: Image.Image,
+    *,
+    margin: float = GMM_MARGIN,
+    seed_hues: tuple[str, ...] = DEFAULT_SEED_HUES,
+    seed_colors: tuple[tuple[int, int, int], ...] = (),
+    min_blob: int = GMM_MIN_BLOB,
+    close_iter: int = GMM_CLOSE_ITER,
+    geo_iter: int = GMM_GEO_ITER,
+    bg_band_ratio: float = GMM_BG_BAND_RATIO,
+    seed_open_iter: int = GMM_SEED_OPEN_ITER,
+) -> tuple[np.ndarray, dict[str, Any]]:
+    """场景背景图 -> 前景掩膜（HxW bool）。返回 (掩膜, 统计)。"""
+    rgb_u8 = np.asarray(img.convert("RGB"))
+    a = rgb_u8.astype(np.float64)
+    H, W, _ = a.shape
+
+    band = max(8, int(round(bg_band_ratio * min(H, W))))
+    bg_mask = np.zeros((H, W), bool)
+    bg_mask[0:band, :] = True
+    bg_mask[H - band :, :] = True
+    bg_mask[:, 0:band] = True
+    bg_mask[:, W - band :] = True
+
+    # 背景模型：画面外圈环带
+    gb = ColorGMM(k=GMM_COMPONENTS, seed=GMM_SEED + 1).fit(a[bg_mask])
+
+    # 前景种子：角色独有高饱和色
+    seed = np.zeros((H, W), bool)
+    for hue in seed_hues:
+        rule = SEED_HUE_RULES.get(hue)
+        if rule is None:
+            raise IntakeError(f"未知种子色相: {hue}")
+        seed |= rule(rgb_u8)
+    for cr, cg, cb in seed_colors:
+        ref = np.array([cr, cg, cb], dtype=np.float64)
+        dist = np.sqrt((((a - ref) * COLOR_WEIGHTS) ** 2).sum(axis=2))
+        seed |= dist <= GMM_SEED_COLOR_TOL
+    seed &= ~bg_mask
+    seed = _binary_open(seed, seed_open_iter)
+    if int(seed.sum()) < GMM_SEED_MIN_PIXELS:
+        raise IntakeError(
+            f"前景种子不足（{int(seed.sum())} px < {GMM_SEED_MIN_PIXELS}）："
+            "该图没有可识别的角色独有色，可用 --seg-seed-colors 指定该角色的霓虹主色，"
+            "或用 --seg-seed-hues 增开色相族"
+        )
+
+    gf = ColorGMM(k=GMM_COMPONENTS, seed=GMM_SEED).fit(a[seed])
+    ll_fg = gf.loglik(a.reshape(-1, 3))
+    ll_bg = gb.loglik(a.reshape(-1, 3))
+    score = (ll_fg - ll_bg).reshape(H, W)
+
+    region = _binary_fill_holes(_binary_close(score > -margin, close_iter))
+    region = region & ~bg_mask
+    seed_in = seed & region
+    if int(seed_in.sum()) < 10:
+        seed_in = seed & ~bg_mask
+    rec = _reconstruct(seed_in, region, geo_iter)
+    rec = _binary_close(rec, close_iter)
+    rec = _binary_fill_holes(rec)
+    rec = _drop_small_blobs(rec, min_blob)
+    rec = _binary_fill_holes(rec)
+
+    stats: dict[str, Any] = {
+        "method": "gmm",
+        "seed_hues": list(seed_hues),
+        "seed_colors": ["#%02X%02X%02X" % c for c in seed_colors],
+        "seed_pixels": int(seed.sum()),
+        "bg_band_px": int(bg_mask.sum()),
+        "margin": float(margin),
+        "min_blob": int(min_blob),
+        "fg_pixels": int(rec.sum()),
+    }
+    if rec.any():
+        ys, xs = np.where(rec)
+        stats["fg_bbox_xyxy"] = [int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max())]
+    else:
+        stats["fg_bbox_xyxy"] = None
+    return rec, stats
+
+
+def remove_background_gmm(img: Image.Image, **kwargs: Any) -> tuple[Image.Image, dict[str, Any]]:
+    """GMM 场景分割 -> 透明 alpha（二值 0/255，像素画要硬边）。"""
+    mask, stats = segment_scene_gmm(img, **kwargs)
+    arr = np.asarray(img.convert("RGBA")).copy()
+    arr[:, :, 3] = np.where(mask, 255, 0).astype(np.uint8)
+    arr[~mask, :3] = 0
+    out = Image.fromarray(arr, mode="RGBA")
+    a = arr[:, :, 3].astype(np.float32) / 255.0
+    ratio = float(kwargs.get("bg_band_ratio", GMM_BG_BAND_RATIO))
+    band = max(8, int(round(ratio * min(arr.shape[0], arr.shape[1]))))
+    band_mask = np.zeros(arr.shape[:2], bool)
+    band_mask[0:band, :] = True
+    band_mask[-band:, :] = True
+    band_mask[:, 0:band] = True
+    band_mask[:, -band:] = True
+    fg_px = max(int(mask.sum()), 1)
+    stats.update(
+        {
+            "transparent_ratio": float((a < 0.02).mean()),
+            "opaque_ratio": float((a >= 0.98).mean()),
+            # 背景残留：前景像素落进画面外圈取样带的比例（region 已排除该带 -> 应为 0）
+            "residual_bg_ratio": float((mask & band_mask).sum() / fg_px),
+            "edge_touch": bool(
+                mask[0, :].any() or mask[-1, :].any() or mask[:, 0].any() or mask[:, -1].any()
+            ),
+        }
+    )
+    return out, stats
+
+
 def auto_bg_color(img: Image.Image) -> tuple[int, int, int]:
     """取四角 8x8 区域的中位色作为背景色。"""
     arr = np.asarray(img.convert("RGB"))
@@ -294,6 +721,153 @@ def downsample_rgba(img: Image.Image, size: tuple[int, int], method: str) -> Ima
     new_rgb = np.clip(new_rgb, 0.0, 255.0).astype(np.uint8)
     out = Image.fromarray(np.dstack([new_rgb, new_a.astype(np.uint8)]), mode="RGBA")
     return out
+
+
+# --------------------------------------------------------------------------------------
+# 块对齐降采样（block）：几何 pitch + 块中心采样 + nearest 对齐画布
+#
+# 【为什么 pitch 必须用几何规则，不能用图像自估计周期】
+#   这些图是 painterly 渲染（细密笔触）而不是真正的「逻辑像素块放大」。
+#   差分自相关 / FFT / comb 三种估计器在 A4 试点上都返回 4 —— 那是纹理的次谐波
+#   （JPEG 压缩 + 笔触间距），不是逻辑像素块周期；重建测试证明图里根本不存在真周期。
+#   任何基于图像的周期估计都会取错值。
+#   几何 pitch 规则：主体 bbox 等比缩放到画布内框 -> 逻辑尺寸 (nw, nh)
+#       pitch_x = bbox_w / nw,  pitch_y = bbox_h / nh
+#       pitch   = round((pitch_x + pitch_y) / 2)      # 方形格距
+#   这样主体逻辑分辨率与画布约 1:1（A4 v2 实测：bbox 483x505 -> 内框 48x50 -> pitch 10）。
+#   试点肉眼标定（cal_strip_v2.png）结论：p=4 噪点重、p=6/8 尚可、p=10 最佳、p=12 略粗。
+# --------------------------------------------------------------------------------------
+
+
+def _edge_profiles(a: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """列向 / 行向差分能量剖面（下标 i 表示第 i 与 i+1 列/行之间的边）。"""
+    gx = np.abs(np.diff(a, axis=1)).sum(axis=2).mean(axis=0)
+    gy = np.abs(np.diff(a, axis=0)).sum(axis=2).mean(axis=1)
+    return gx, gy
+
+
+def _best_phase(profile: np.ndarray, period: int) -> tuple[int, float]:
+    """给定周期 p，求让边缘能量落在 phi + k*p 栅格上时最大的相位 phi。"""
+    n = len(profile)
+    best_phase, best_s = 0, -1.0
+    for phi in range(max(1, period)):
+        idx = np.arange(phi, n, period)
+        if len(idx) < 3:
+            continue
+        s = float(profile[idx].mean())
+        if s > best_s:
+            best_s, best_phase = s, phi
+    return best_phase, best_s
+
+
+def _nearest_resize(arr: np.ndarray, nw: int, nh: int) -> tuple[np.ndarray, list[int], list[int]]:
+    """最近邻缩放（无插值），返回 (结果, x 索引映射, y 索引映射)。"""
+    H, W = arr.shape[:2]
+    xi = np.minimum((np.arange(nw) * W) // nw, W - 1)
+    yi = np.minimum((np.arange(nh) * H) // nh, H - 1)
+    return arr[yi][:, xi], xi.tolist(), yi.tolist()
+
+
+def downsample_block(
+    rgba: Image.Image,
+    size: tuple[int, int],
+    *,
+    pitch_override: int = 0,
+    alpha_cov: float = BLOCK_ALPHA_COV,
+    crop_pad: int = BLOCK_CROP_PAD,
+    canvas_pad: int = BLOCK_CANVAS_PAD,
+) -> tuple[Image.Image, dict[str, Any]]:
+    """块对齐 nearest 降采样。返回 (图, 统计)。"""
+    arr = np.asarray(rgba.convert("RGBA"))
+    H, W = arr.shape[:2]
+    alpha = arr[:, :, 3].astype(np.float32) / 255.0
+    fg = alpha > 0.5
+    if fg.any():
+        ys, xs = np.where(fg)
+        x0 = max(0, int(xs.min()) - crop_pad)
+        y0 = max(0, int(ys.min()) - crop_pad)
+        x1 = min(W - 1, int(xs.max()) + crop_pad)
+        y1 = min(H - 1, int(ys.max()) + crop_pad)
+    else:
+        x0, y0, x1, y1 = 0, 0, W - 1, H - 1
+    crop = arr[y0 : y1 + 1, x0 : x1 + 1]
+    ch, cw = crop.shape[:2]
+
+    inner_w = max(1, int(size[0]) - canvas_pad)
+    inner_h = max(1, int(size[1]) - canvas_pad)
+    scale = min(inner_w / cw, inner_h / ch)
+    nw = max(1, int(round(cw * scale)))
+    nh = max(1, int(round(ch * scale)))
+    pitch_x = cw / nw
+    pitch_y = ch / nh
+    if pitch_override and pitch_override > 0:
+        pitch = int(pitch_override)
+        pitch_rule = "cli override"
+    else:
+        pitch = int(round((pitch_x + pitch_y) / 2.0))
+        pitch_rule = "geometric: bbox / fitted-canvas-size"
+    pitch = max(BLOCK_MIN_PITCH, pitch)
+
+    gx, gy = _edge_profiles(crop[:, :, :3].astype(np.float64))
+    phx, _ = _best_phase(gx, pitch)
+    phy, _ = _best_phase(gy, pitch)
+
+    xs_sel: list[int] = []
+    k = 0
+    while True:
+        start = phx + k * pitch
+        if start >= cw - 1:
+            break
+        xs_sel.append((start + min(start + pitch, cw) - 1) // 2)
+        k += 1
+    ys_sel: list[int] = []
+    k = 0
+    while True:
+        start = phy + k * pitch
+        if start >= ch - 1:
+            break
+        ys_sel.append((start + min(start + pitch, ch) - 1) // 2)
+        k += 1
+    xi_arr = np.array(xs_sel, dtype=int)
+    yi_arr = np.array(ys_sel, dtype=int)
+    logical = crop[yi_arr][:, xi_arr]
+    lh, lw = logical.shape[:2]
+
+    cov = np.zeros((lh, lw), dtype=np.float32)
+    for i, sy in enumerate(ys_sel):
+        ey = min(sy + pitch, ch)
+        for j, sx in enumerate(xs_sel):
+            ex = min(sx + pitch, cw)
+            cov[i, j] = float(alpha[y0 + sy : y0 + ey, x0 + sx : x0 + ex].mean())
+
+    if (nw, nh) != (lw, lh):
+        small, _, _ = _nearest_resize(logical, nw, nh)
+        cov_r, _, _ = _nearest_resize(cov, nw, nh)
+    else:
+        small, cov_r = logical, cov
+    small_a = np.where(cov_r >= alpha_cov, 255, 0).astype(np.uint8)
+
+    canvas = np.zeros((int(size[1]), int(size[0]), 4), dtype=np.uint8)
+    ox = (int(size[0]) - nw) // 2
+    oy = (int(size[1]) - nh) // 2
+    canvas[oy : oy + nh, ox : ox + nw, :3] = small[:, :, :3]
+    canvas[oy : oy + nh, ox : ox + nw, 3] = small_a
+    canvas[canvas[:, :, 3] == 0, :3] = 0
+    out = Image.fromarray(canvas, mode="RGBA")
+
+    stats = {
+        "pitch": int(pitch),
+        "pitch_x": round(float(pitch_x), 4),
+        "pitch_y": round(float(pitch_y), 4),
+        "pitch_rule": pitch_rule,
+        "bbox_xyxy": [int(x0), int(y0), int(x1), int(y1)],
+        "crop_size": [int(cw), int(ch)],
+        "logical_size": [int(lw), int(lh)],
+        "canvas_inner_size": [int(nw), int(nh)],
+        "phase": [int(phx), int(phy)],
+        "alpha_cov_threshold": float(alpha_cov),
+    }
+    return out, stats
 
 
 # --------------------------------------------------------------------------------------
@@ -702,7 +1276,14 @@ def intake_one(
     tolerance: float,
     soft_range: float,
     feather: float,
+    seg: str = "color",
+    seg_margin: float = GMM_MARGIN,
+    seg_min_blob: int = GMM_MIN_BLOB,
+    seg_seed_hues: tuple[str, ...] = DEFAULT_SEED_HUES,
+    seg_seed_colors: tuple[tuple[int, int, int], ...] = (),
     downsample: str,
+    pitch: int = 0,
+    alpha_cov: float = BLOCK_ALPHA_COV,
     force_bg: bool,
     alpha_steps: int,
     do_import: bool,
@@ -766,17 +1347,36 @@ def intake_one(
     alpha_present = bool((np.asarray(rgba)[:, :, 3] < 255).any())
     bg_stats: dict[str, Any] = {}
     if force_bg or not alpha_present:
-        bg = auto_bg_color(img) if auto_bg else (bg_color or (20, 27, 46))
-        rgba, bg_stats = remove_background(rgba, bg, tolerance, soft_range, feather)
+        if seg == "gmm":
+            rgba, bg_stats = remove_background_gmm(
+                rgba,
+                margin=seg_margin,
+                seed_hues=seg_seed_hues,
+                seed_colors=seg_seed_colors,
+                min_blob=seg_min_blob,
+            )
+            entry["seg_backend"] = "gmm"
+        else:
+            bg = auto_bg_color(img) if auto_bg else (bg_color or (20, 27, 46))
+            rgba, bg_stats = remove_background(rgba, bg, tolerance, soft_range, feather)
+            entry["seg_backend"] = "color"
+            entry["bg_color_used"] = "#%02X%02X%02X" % bg
         entry["bg_removal"] = bg_stats
-        entry["bg_color_used"] = "#%02X%02X%02X" % bg
     else:
+        entry["seg_backend"] = "skipped"
         entry["bg_removal"] = {"skipped": "源图已带 alpha"}
 
     # --- 降采样 ---
     if target_size:
-        rgba = downsample_rgba(rgba, target_size, downsample)
-        entry["downsample"] = {"method": downsample, "size": list(target_size)}
+        if downsample == "block":
+            rgba, ds_stats = downsample_block(
+                rgba, target_size, pitch_override=pitch, alpha_cov=alpha_cov
+            )
+            entry["downsample"] = {"method": "block", "size": list(target_size)}
+            entry["downsample"].update(ds_stats)
+        else:
+            rgba = downsample_rgba(rgba, target_size, downsample)
+            entry["downsample"] = {"method": downsample, "size": list(target_size)}
     else:
         entry["downsample"] = {"method": "none"}
 
@@ -992,6 +1592,8 @@ def build_parser() -> argparse.ArgumentParser:
             "  python tools/asset_intake.py intake --asset-id YZ-QL-CHG-001/A4/sheet01 \\\n"
             "      --source assets/style_anchor/mmx_probe/mmx2_ql_5005.png\n"
             "  python tools/asset_intake.py convert-ids --apply\n"
+            "  python tools/asset_intake.py intake --asset-id YZ-QL-CHG-001/A4/sheet01 \\\n"
+            "      --source raw.png --seg gmm --downsample block\n"
             "  python tools/asset_intake.py qc --asset-id YZ-QL-CHG-001/A4/sheet01 --result pass\n"
             "  python tools/asset_intake.py update-inventory --asset-id YZ-QL-CHG-001/A4/sheet01\n"
         ),
@@ -1010,7 +1612,24 @@ def build_parser() -> argparse.ArgumentParser:
     ip.add_argument("--tolerance", type=float, default=12.0, help="背景容差（距离 <= 此值判为背景）")
     ip.add_argument("--soft-range", type=float, default=24.0, help="alpha 过渡带宽度")
     ip.add_argument("--feather", type=float, default=1.5, help="alpha 边缘羽化半径（源图像素）")
-    ip.add_argument("--downsample", choices=["box", "lanczos"], default="box", help="降采样滤波")
+    ip.add_argument(
+        "--seg",
+        choices=list(SEG_BACKENDS),
+        default="color",
+        help="去背后端：color=纯色键控（默认）/ gmm=GMM 场景分割（mmx 场景背景专用）",
+    )
+    ip.add_argument("--seg-margin", type=float, default=GMM_MARGIN, help="GMM 对数似然差阈值（score > -margin 视为非背景）")
+    ip.add_argument("--seg-min-blob", type=int, default=GMM_MIN_BLOB, help="GMM 前景最小连通块像素数（小块丢弃）")
+    ip.add_argument("--seg-seed-hues", default=",".join(DEFAULT_SEED_HUES), help="GMM 前景种子色相族（逗号分隔：green/red/cyan/gold/magenta）")
+    ip.add_argument("--seg-seed-colors", default="", help="GMM 前景种子独有色（逗号分隔 #RRGGBB，如 #00E08A）")
+    ip.add_argument(
+        "--downsample",
+        choices=list(DOWNSAMPLE_BACKENDS),
+        default="box",
+        help="降采样滤波：box（默认）/ lanczos / block（块对齐 nearest + 几何 pitch）",
+    )
+    ip.add_argument("--pitch", type=int, default=0, help="块对齐格距（0=自动：几何规则 主体 bbox ÷ 画布目标）")
+    ip.add_argument("--alpha-cov", type=float, default=BLOCK_ALPHA_COV, help="块对齐：块内前景覆盖率阈值（低于此值 -> 该逻辑像素透明）")
     ip.add_argument("--force-bg", action="store_true", help="即使源图已带 alpha 也执行去背")
     ip.add_argument("--alpha-steps", type=int, default=0, help="alpha 量化档数（0 = 连续）")
     ip.add_argument("--no-import", action="store_true", help="跳过 Godot 导入")
@@ -1075,7 +1694,14 @@ def main(argv: list[str] | None = None) -> int:
                 tolerance=args.tolerance,
                 soft_range=args.soft_range,
                 feather=args.feather,
+                seg=args.seg,
+                seg_margin=args.seg_margin,
+                seg_min_blob=args.seg_min_blob,
+                seg_seed_hues=parse_seed_hues(args.seg_seed_hues),
+                seg_seed_colors=parse_seed_colors(args.seg_seed_colors),
                 downsample=args.downsample,
+                pitch=args.pitch,
+                alpha_cov=args.alpha_cov,
                 force_bg=args.force_bg,
                 alpha_steps=args.alpha_steps,
                 do_import=not args.no_import,
@@ -1112,7 +1738,16 @@ def main(argv: list[str] | None = None) -> int:
                     tolerance=float(item.get("tolerance", 12.0)),
                     soft_range=float(item.get("soft_range", 24.0)),
                     feather=float(item.get("feather", 1.5)),
+                    seg=str(item.get("seg", "color")),
+                    seg_margin=float(item.get("seg_margin", GMM_MARGIN)),
+                    seg_min_blob=int(item.get("seg_min_blob", GMM_MIN_BLOB)),
+                    seg_seed_hues=parse_seed_hues(
+                        str(item.get("seg_seed_hues", ",".join(DEFAULT_SEED_HUES)))
+                    ),
+                    seg_seed_colors=parse_seed_colors(str(item.get("seg_seed_colors", ""))),
                     downsample=str(item.get("downsample", "box")),
+                    pitch=int(item.get("pitch", 0)),
+                    alpha_cov=float(item.get("alpha_cov", BLOCK_ALPHA_COV)),
                     force_bg=bool(item.get("force_bg", False)),
                     alpha_steps=int(item.get("alpha_steps", 0)),
                     do_import=not args.no_import,
