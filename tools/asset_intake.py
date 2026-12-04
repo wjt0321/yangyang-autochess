@@ -994,16 +994,18 @@ def quantize_to_palette(
     img: Image.Image,
     palette: np.ndarray,
     alpha_steps: int = 0,
-    exact: bool = False,
 ) -> Image.Image:
     """量化到色板（最近邻）。
 
-    exact=False（默认）：沿用 T12 起的 int16 距离计算，行为逐字节不变。
-    exact=True：用 int32 计算平方距离 —— int16 下 (255-0)**2 = 65025 > 32767 会溢出，
+    距离一律用 **int32** 精确平方距离（2026-12-04 修，color / gmm 两条路径统一）。
+
+    历史 bug：早先用 int16 算平方距离，(255-0)**2 = 65025 > 32767 会溢出，
     argmin 会选错色板项，画面被冲成白/青噪点（T14 A4 复盘实测：2704 px 里 2280 px 选错）。
+    该 bug 同样存在于默认的 `--seg color` 路径 —— T12 起「默认路径逐字节不变」的规矩
+    把错误行为一并冻结了，故 color 路径一直带病运行。本轮授权解除该约束，统一改为 int32。
     """
     arr = np.asarray(img.convert("RGBA"))
-    dtype = np.int32 if exact else np.int16
+    dtype = np.int32
     rgb = arr[:, :, :3].reshape(-1, 3).astype(dtype)
     pal = palette.astype(dtype)
     dist = ((rgb[:, None, :] - pal[None, :, :]) ** 2).sum(axis=2)
@@ -1424,8 +1426,8 @@ def intake_one(
     # --- 量化 ---
     if max_colors > 0:
         palette = build_palette(rgba, max_colors)
-        # 只有 gmm 路径开精确距离（--seg color 必须逐字节不变，见 T12 规矩）
-        rgba = quantize_to_palette(rgba, palette, alpha_steps, exact=(seg == "gmm"))
+        # 精确 int32 距离，color / gmm 两条路径统一（2026-12-04 修 int16 溢出）
+        rgba = quantize_to_palette(rgba, palette, alpha_steps)
         entry["palette_size"] = int(len(palette))
     else:
         entry["palette_size"] = None
