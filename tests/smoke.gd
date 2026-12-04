@@ -24,6 +24,7 @@ extends Node
 ##   G18 玩家血量（T13b）配置面 / 初始血量 / 赢回合扣 0 / 扣血公式逐项 / Boss 乘区 / 淘汰终局 / clamp 0 / 基线不淘汰 / 确定性
 ##   G10 难度曲线（T11）基线胜率区间 / Boss 可胜 / 新 seed 分布 / 未淘汰回归闸 / 确定性
 ##   G19 对手成长（T13c-1）配置面 / 默认等价 / 星级·费用·属性乘数生效 / Boss 覆盖 / 确定性 / 敌方羁绊 / 事件契约
+##   G20 斥候闪现落点（T13c-2 · 方案 C）战场最近空格 / 并列取 x 小者 / 无落点不动仍结算 / 棋盘内且不占格 / 事件契约 / 确定性 / jump 回归
 ##
 ## 动态化纪律：生产类一律经 ResourceLoader.exists() + load() + Script.call() 取用，
 ## autoload 一律经 root.get_node_or_null() 取用——本文件不出现任何生产类名/自动加载标识符，
@@ -63,7 +64,7 @@ var _pass_count := 0
 var _group := "G0"
 var _group_checks: Dictionary = {}      # 断言组 → 本组实际执行的断言条数（防运行时错误静默中断）
 var _group_done: Dictionary = {}        # 断言组 → 是否执行到组尾（防运行时错误把整组静默中断）
-const ALL_GROUPS := ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9", "G10", "G11", "G12", "G13", "G14", "G15", "G16", "G17", "G18", "G19"]
+const ALL_GROUPS := ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9", "G10", "G11", "G12", "G13", "G14", "G15", "G16", "G17", "G18", "G19", "G20"]
 
 
 # ---------------------------------------------------------------- 断言工具
@@ -246,6 +247,9 @@ func _ready() -> void:
 	# G10 难度曲线标定（T11）：须在 G19 之后（balance.opponent 已复原为出厂标定值）。
 	_g10_difficulty()
 	_group_done["G10"] = true
+	# G20 斥候闪现落点（T13c-2 · 方案 C）：纯只读断言组，放在最后跑，不触碰任何配置。
+	_g20_blink_landing()
+	_group_done["G20"] = true
 	_self_check()
 	print("--- 汇总 ---")
 	print("通过 %d / 失败 %d / 跳过 %d" % [_pass_count, _failures.size(), _skips.size()])
@@ -4779,3 +4783,305 @@ func _g10_difficulty() -> void:
 			int(G10_DISTRIBUTION_SEEDS[i]), int(nr.get("wins", 0)), int(nr.get("rounds_played", 0)),
 			int(nr.get("total", 0)), _g10_boss_flag(nr), int(nr.get("hp", 0)),
 			_g10_round_flags(nr), str(nr.get("losses", [])), _g10_hash_heads(nr)])
+
+
+# ---------------------------------------------------------------- G20 斥候闪现落点（T13c-2 · 方案 C）
+#
+# G20-1 落点 = 本方棋盘内战场曼哈顿距目标最近的空格（定向场景：旧「与目标逻辑格距 = 1」判据会选错）
+# G20-2 并列取 x 小者（关于目标列对称的两个等距空格）
+# G20-3 无合法落点 → 原地不动、照常结算伤害（无 move 事件，skill 事件 effect == blink_strike）
+# G20-4 落点恒在本方 rows × cols 内，且不落在被占格（含不落在自己原格）
+# G20-5 闪现事件仍是 move + blink: true，零新增事件 type / 零新增字段名
+# G20-6 同 snapshot + seed 重复模拟 hash 一致（确定性）
+# G20-7 回归：_apply_jump 落点行未变（to_cell == [2, 1]）+ _cell_free / step_towards 行为未变
+
+## G20 构造战斗的固定种子（保证逐条断言可复现）。
+const G20_SEED := 20261202
+
+
+## G20 专用：直接喂给 _blink_landing / occupied_cells 的扁平单位（cell 为 Vector2i，is_alive 决定是否占格）。
+func _g20_flat_unit(id: String, side: int, cell: Vector2i, alive: bool = true) -> Dictionary:
+	return {"id": id, "side": side, "cell": cell, "is_alive": alive}
+
+
+## G20 专用：本方棋盘占用构造——闪现者固定为返回数组的第 0 项，其余友方按 ally_cells 铺，末尾追加目标。
+func _g20_board_units(blinker_cell: Vector2i, ally_cells: Array, target: Dictionary) -> Array:
+	var out: Array = [_g20_flat_unit("g20_sct", 0, blinker_cell)]
+	var n := 0
+	for c in ally_cells:
+		var cv: Vector2i = c
+		if cv == blinker_cell:
+			continue
+		out.append(_g20_flat_unit("g20_ally_%d" % n, 0, cv))
+		n += 1
+	out.append(target)
+	return out
+
+
+## G20 专用：独立参照实现——本方棋盘内战场曼哈顿距目标最近的空格（并列取 x 小者，再取 y 小者）。
+## 与生产实现无关（枚举序 x→y + 严格小于），用于交叉验证 _blink_landing 的落点判据。
+func _g20_expected_landing(targets: GDScript, units: Array, target: Dictionary, rows: int, cols: int) -> Vector2i:
+	var occupied: Array = targets.call("occupied_cells", units)
+	var tcell: Vector2i = target.get("cell", Vector2i.ZERO)
+	var tbattle: Vector2i = targets.call("battle_cell", int(target.get("side", 0)), tcell)
+	var best := Vector2i(-1, -1)
+	var best_dist := 0x7fffffff
+	for x in cols:
+		for y in rows:
+			var c := Vector2i(x, y)
+			var cb: Vector2i = targets.call("battle_cell", 0, c)
+			if occupied.has(cb):
+				continue
+			var d := int(targets.call("grid_distance", cb, tbattle))
+			if d < best_dist:
+				best_dist = d
+				best = c
+	return best
+
+
+## G20 专用：校验一次落点是否「在本方棋盘内 / 不落被占格 / 不落自己原格」，返回违规描述数组。
+func _g20_landing_violations(targets: GDScript, landing: Dictionary, units: Array, blinker: Dictionary,
+		rows: int, cols: int) -> Array:
+	var out: Array = []
+	if landing.is_empty():
+		return out
+	var cell: Vector2i = landing.get("cell", Vector2i(-1, -1))
+	if cell.x < 0 or cell.x >= cols or cell.y < 0 or cell.y >= rows:
+		out.append("越界 %s" % str(cell))
+	var occupied: Array = targets.call("occupied_cells", units)
+	var cb: Vector2i = targets.call("battle_cell", 0, cell)
+	if occupied.has(cb):
+		out.append("落在被占格 %s" % str(cell))
+	var self_cell: Vector2i = blinker.get("cell", Vector2i.ZERO)
+	if cell == self_cell:
+		out.append("落在自己原格 %s" % str(cell))
+	return out
+
+
+## G20 总入口（斥候闪现落点判据 = 方案 C）。
+func _g20_blink_landing() -> void:
+	_group = "G20"
+	if not _require([PATH_SIM, PATH_TARGETS, PATH_SYNERGY], ["DataRegistry"]):
+		return
+	var sim := _script(PATH_SIM)
+	var targets := _script(PATH_TARGETS)
+	var board := {"rows": 2, "cols": 5}
+	var rows := 2
+	var cols := 5
+
+	# --- G20-1 定向场景：旧判据会选错 ---
+	# 目标 = 敌方后排逻辑 (2,1) → 战场 (2,0)。
+	# 旧判据（与目标**逻辑格**曼哈顿 = 1）的候选只有 (1,1) / (3,1) / (2,0)；
+	# 其中 (2,0) 与 (3,1) 被友方占住 → 旧判据只能落到 (1,1)（战场距目标 4）。
+	# 新判据在全部空格中取战场最近 → (1,0)（战场距目标 3）。
+	var target1 := _g20_flat_unit("g20_e1", 1, Vector2i(2, 1))
+	var units1 := _g20_board_units(Vector2i(0, 1), [Vector2i(2, 0), Vector2i(3, 1)], target1)
+	var landing1: Dictionary = sim.call("_blink_landing", units1[0], target1, units1, board)
+	_check_eq("G20-1 落点 = 本方棋盘内战场曼哈顿距目标最近的空格（旧判据会选 (1,1)）",
+		landing1.get("cell", Vector2i(-1, -1)), Vector2i(1, 0))
+	var occ1: Array = targets.call("occupied_cells", units1)
+	var tbattle1: Vector2i = targets.call("battle_cell", 1, Vector2i(2, 1))
+	var old_pick := Vector2i(1, 1)
+	var old_battle: Vector2i = targets.call("battle_cell", 0, old_pick)
+	var old_dist := int(targets.call("grid_distance", old_battle, tbattle1))
+	var new_battle: Vector2i = targets.call("battle_cell", 0, Vector2i(1, 0))
+	var new_dist := int(targets.call("grid_distance", new_battle, tbattle1))
+	_check("G20-1 旧判据候选格 (1,1) 空闲且与目标逻辑格距 = 1（旧判据确实会选它）",
+		not occ1.has(old_battle) and int(targets.call("grid_distance", old_pick, Vector2i(2, 1))) == 1)
+	_check("G20-1 旧判据的另外两个候选 (2,0) / (3,1) 均被占用",
+		occ1.has(targets.call("battle_cell", 0, Vector2i(2, 0))) and occ1.has(targets.call("battle_cell", 0, Vector2i(3, 1))))
+	_check("G20-1 新落点战场距目标（%d）严格小于旧判据落点（%d）" % [new_dist, old_dist], new_dist < old_dist)
+
+	# --- G20-2 并列取 x 小者 ---
+	# 本方棋盘只剩 (1,0) 与 (3,0) 两个空格（关于目标列 x=2 对称，战场距目标均为 3）→ 取 x 小者 (1,0)。
+	var target2 := _g20_flat_unit("g20_e2", 1, Vector2i(2, 1))
+	var ally2: Array = []
+	for x in cols:
+		for y in rows:
+			var c2 := Vector2i(x, y)
+			if c2 == Vector2i(2, 1) or c2 == Vector2i(1, 0) or c2 == Vector2i(3, 0):
+				continue
+			ally2.append(c2)
+	var units2 := _g20_board_units(Vector2i(2, 1), ally2, target2)
+	var landing2: Dictionary = sim.call("_blink_landing", units2[0], target2, units2, board)
+	_check_eq("G20-2 并列（等距）取 x 小者 → (1,0)", landing2.get("cell", Vector2i(-1, -1)), Vector2i(1, 0))
+	var tbattle2: Vector2i = targets.call("battle_cell", 1, Vector2i(2, 1))
+	var dist_left := int(targets.call("grid_distance", targets.call("battle_cell", 0, Vector2i(1, 0)), tbattle2))
+	var dist_right := int(targets.call("grid_distance", targets.call("battle_cell", 0, Vector2i(3, 0)), tbattle2))
+	_check_eq("G20-2 两个空格战场距目标相等（左 %d / 右 %d）" % [dist_left, dist_right], dist_left, dist_right)
+
+	# --- G20-4 落点恒在本方棋盘内 + 不落被占格（含不落自己原格） ---
+	var violations: Array = []
+	var expect_ok := true
+	var swept := 0
+	for bx in cols:
+		for by in rows:
+			var b := Vector2i(bx, by)
+			for tc in [Vector2i(0, 1), Vector2i(2, 1), Vector2i(4, 1), Vector2i(1, 0), Vector2i(3, 0)]:
+				var tcell: Vector2i = tc
+				var tgt := _g20_flat_unit("g20_e_sweep", 1, tcell)
+				# ① 只留一个空格 h → 落点必须正是 h
+				var h := Vector2i((bx + 2) % cols, (by + 1) % rows)
+				if h == b:
+					h = Vector2i((bx + 3) % cols, by)
+				var ally_h: Array = []
+				for cx in cols:
+					for cy in rows:
+						var cc := Vector2i(cx, cy)
+						if cc == b or cc == h:
+							continue
+						ally_h.append(cc)
+				var units_h := _g20_board_units(b, ally_h, tgt)
+				var land_h: Dictionary = sim.call("_blink_landing", units_h[0], tgt, units_h, board)
+				if land_h.get("cell", Vector2i(-1, -1)) != h:
+					expect_ok = false
+				violations.append_array(_g20_landing_violations(targets, land_h, units_h, units_h[0], rows, cols))
+				# ② 除闪现者外全空 → 落点必须等于独立参照实现
+				var units_s := _g20_board_units(b, [], tgt)
+				var land_s: Dictionary = sim.call("_blink_landing", units_s[0], tgt, units_s, board)
+				if land_s.get("cell", Vector2i(-1, -1)) != _g20_expected_landing(targets, units_s, tgt, rows, cols):
+					expect_ok = false
+				violations.append_array(_g20_landing_violations(targets, land_s, units_s, units_s[0], rows, cols))
+				swept += 1
+	_check("G20-4 落点恒在本方 rows × cols 内且不落被占格（含不落自己原格）（%d 组扫描）" % swept, violations.is_empty())
+	if not violations.is_empty():
+		_check("G20-4 落点违规：" + "；".join(violations.slice(0, 5)), false)
+	_check("G20-4 落点与独立参照实现逐组一致（唯一空格 / 全空两种铺法）", expect_ok)
+	# 整盘占满（含闪现者自己）→ 无合法落点
+	var target_full := _g20_flat_unit("g20_e_full", 1, Vector2i(2, 1))
+	var ally_full: Array = []
+	for x in cols:
+		for y in rows:
+			ally_full.append(Vector2i(x, y))
+	var units_full := _g20_board_units(Vector2i(0, 0), ally_full, target_full)
+	var landing_full: Dictionary = sim.call("_blink_landing", units_full[0], target_full, units_full, board)
+	_check("G20-4 本方棋盘占满 → _blink_landing 返回空字典", landing_full.is_empty())
+
+	# --- G20-3 无合法落点 → 原地不动、照常结算伤害 ---
+	var own_full: Array = [_g14_char_unit("YZ-QL-SCT-001", 0, [2, 1], {"hp": 100000.0, "max_hp": 100000.0}, 0.2)]
+	for x in cols:
+		for y in rows:
+			if Vector2i(x, y) == Vector2i(2, 1):
+				continue
+			own_full.append(_g11_unit("g20_fill_%d_%d" % [x, y], 0, "earth", [], 100000.0, 0.0, 0.0, 1.0,
+				[x, y], {"range": 1.0}))
+	var enemy_full := _g14_dummy("g20_e_nofree", 1, [2, 1], 500.0)
+	var snap_full := _g14_snapshot(own_full, [enemy_full])
+	var res_full: Dictionary = sim.call("simulate", snap_full, G20_SEED)
+	var log_full: Array = res_full.get("log", [])
+	var blink_events := 0
+	var scout_moves := 0
+	for e in _g11_events(log_full, "move"):
+		var ed: Dictionary = e
+		if bool(ed.get("blink", false)):
+			blink_events += 1
+		if str(ed.get("actor", "")) == "YZ-QL-SCT-001":
+			scout_moves += 1
+	var blink_skill := false
+	for e in _g11_events(log_full, "skill"):
+		var ed2: Dictionary = e
+		if str(ed2.get("effect", "")) == "blink_strike":
+			blink_skill = true
+			break
+	_check("G20-3 无合法落点 → 不产生任何带 blink 的 move 事件", blink_events == 0)
+	_check("G20-3 无合法落点 → 斥候整场零 move 事件", scout_moves == 0)
+	_check("G20-3 无合法落点 → 仍照常结算伤害（skill 事件 effect == blink_strike）", blink_skill)
+	var scout_cell: Array = []
+	for u in res_full.get("units", []):
+		var ud: Dictionary = u
+		if str(ud.get("id", "")) == "YZ-QL-SCT-001":
+			scout_cell = ud.get("cell", [])
+			break
+	_check_eq("G20-3 无合法落点 → 斥候终态仍在原逻辑格 [2, 1]", scout_cell, [2, 1])
+
+	# --- G20-5 闪现事件仍是 move + blink: true，零新增事件 type / 零新增字段名 ---
+	# 斥候 range 放宽到 6 → 开战即够得着敌人、不会先走出 move 事件，闪现起点固定为 [0, 0]。
+	var sct5 := _g14_char_unit("YZ-QL-SCT-001", 0, [0, 0],
+		{"hp": 100000.0, "max_hp": 100000.0, "range": 6.0}, 0.2)
+	var ally5 := _g11_unit("g20_ally5", 0, "earth", [], 100000.0, 0.0, 0.0, 1.0, [2, 0], {"range": 1.0})
+	var e_hi := _g14_dummy("g20_e_hi", 1, [2, 1], 100000.0)
+	var e_lo := _g14_dummy("g20_e_lo", 1, [3, 1], 50000.0)
+	var snap5 := _g14_snapshot([sct5, ally5], [e_hi, e_lo])
+	var res5: Dictionary = sim.call("simulate", snap5, G20_SEED)
+	var log5: Array = res5.get("log", [])
+	var blink5: Dictionary = {}
+	for e in _g11_events(log5, "move"):
+		var ed3: Dictionary = e
+		if bool(ed3.get("blink", false)):
+			blink5 = ed3
+			break
+	_check("G20-5 闪现位移仍是 move 事件且带 blink: true", not blink5.is_empty())
+	if not blink5.is_empty():
+		_check_eq("G20-5 闪现事件 type == move", str(blink5.get("type", "")), "move")
+		_check_eq("G20-5 闪现起点 = 斥候原逻辑格 [0, 0]", blink5.get("from_cell", []), [0, 0])
+		_check_eq("G20-5 闪现落点 = 战场距目标最近的空格 [3, 0]（目标 = 后排最低血 g20_e_lo）",
+			blink5.get("to_cell", []), [3, 0])
+	_check_eq("G20-5 事件 type 白名单仍为 20 个", G15_EVENT_TYPES.size(), 20)
+	_check_eq("G20-5 事件字段键白名单仍为 42 个", G16_FIELD_KEYS.size(), 42)
+	var new_types: Array[String] = []
+	var new_keys: Array[String] = []
+	for e in log5:
+		var ed4: Dictionary = e
+		var et := str(ed4.get("type", ""))
+		if not G15_EVENT_TYPES.has(et):
+			new_types.append(et)
+		for k: Variant in ed4.keys():
+			if not G16_FIELD_KEYS.has(str(k)):
+				new_keys.append("%s:%s" % [et, str(k)])
+	_check("G20-5 闪现战斗 log 无新增事件 type（%d 条事件）" % log5.size(), new_types.is_empty())
+	_check("G20-5 闪现战斗 log 无新增字段名", new_keys.is_empty())
+
+	# --- G20-6 确定性：同 snapshot + seed 重复模拟 hash 一致 ---
+	var first5 := str(res5.get("replay_hash", ""))
+	var stable5 := not first5.is_empty()
+	for i in range(20):
+		if str((sim.call("simulate", snap5, G20_SEED) as Dictionary).get("replay_hash", "")) != first5:
+			stable5 = false
+	_check("G20-6 闪现战斗同 snapshot+seed ×20 replay_hash 全同", stable5)
+	var first_full := str(res_full.get("replay_hash", ""))
+	var stable_full := not first_full.is_empty()
+	for i in range(20):
+		if str((sim.call("simulate", snap_full, G20_SEED) as Dictionary).get("replay_hash", "")) != first_full:
+			stable_full = false
+	_check("G20-6 无落点战斗同 snapshot+seed ×20 replay_hash 全同", stable_full)
+
+	# --- G20-7 回归：_apply_jump 落点行未变 + _cell_free / step_towards 行为未变 ---
+	var reg := _autoload("DataRegistry")
+	var syn_table: Dictionary = reg.get("synergies")
+	var resolver := _script(PATH_SYNERGY)
+	var jump_units := [
+		_g9_unit("g20_jump", 0, "water", ["玄武", "水", "斥候"], 1000.0, 0.0, 0.0, 1.0, [2, 0], {"range": 0.0}),
+		_g9_unit("g20_jump2", 0, "water", ["玄武", "水", "斥候"], 1000.0, 0.0, 0.0, 1.0, [3, 0], {"range": 0.0}),
+	]
+	var jump_active: Array = resolver.call("resolve_active", jump_units, syn_table)
+	var jump_enemy := _g9_unit("g20_jump_e", 1, "earth", [], 100000.0, 0.0, 0.0, 1.0, [3, 0])
+	var jump_res: Dictionary = sim.call("simulate",
+		_g9_snapshot(jump_units, [jump_enemy], jump_active, _g11_camp_elements()), MECH_SEED)
+	var jump_cell: Array = []
+	var jump_from: Array = []
+	var jump_found := false
+	for e in _g9_events(jump_res.get("log", []), "jump_to_backline"):
+		var ed5: Dictionary = e
+		if str(ed5.get("actor", "")) == "g20_jump":
+			jump_cell = ed5.get("to_cell", [])
+			jump_from = ed5.get("from_cell", [])
+			jump_found = true
+			break
+	_check("G20-7 回归：斥候 2 档 jump_to_backline 事件仍存在（g20_jump）", jump_found)
+	_check_eq("G20-7 回归：jump 落点行未变（to_cell == [2, 1]）", jump_cell, [2, 1])
+	_check_eq("G20-7 回归：jump 起点未变（from_cell == [2, 0]）", jump_from, [2, 0])
+	var occ7: Array = [Vector2i(1, 2), Vector2i(2, 2), Vector2i(2, 3)]
+	_check("G20-7 回归：_cell_free 越界格 → false",
+		not bool(targets.call("_cell_free", Vector2i(0, -1), 0, rows, cols, occ7)))
+	_check("G20-7 回归：_cell_free 被占格 → false",
+		not bool(targets.call("_cell_free", Vector2i(1, 0), 0, rows, cols, occ7)))
+	_check("G20-7 回归：_cell_free 空格 → true",
+		bool(targets.call("_cell_free", Vector2i(3, 0), 0, rows, cols, occ7)))
+	_check_eq("G20-7 回归：step_towards 优先缩短行距（后排 (2,1) → 前排 (2,0)）",
+		targets.call("step_towards", 0, Vector2i(2, 1), 1, Vector2i(2, 0), rows, cols, []), Vector2i(2, 0))
+	_check_eq("G20-7 回归：step_towards 行被挡则试缩短列距（(1,1) → (2,1)）",
+		targets.call("step_towards", 0, Vector2i(1, 1), 1, Vector2i(2, 0), rows, cols, [Vector2i(1, 2)]),
+		Vector2i(2, 1))
+	_check_eq("G20-7 回归：step_towards 行列都被挡则原地不动（(1,1) 不动）",
+		targets.call("step_towards", 0, Vector2i(1, 1), 1, Vector2i(2, 0), rows, cols,
+			[Vector2i(1, 2), Vector2i(2, 3)]), Vector2i(1, 1))
