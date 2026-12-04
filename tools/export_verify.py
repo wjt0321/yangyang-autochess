@@ -9,7 +9,8 @@ subset        收集工程用字 → 实例化可变字体 → fonttools 子集�
               文案变更后重跑本命令即可刷新子集（可复跑、幂等）。
 layout        跑无头布局探针（tools/export_verify_layout.tscn），导出主菜单/游戏/结算
               界面关键控件矩形，供 browser-smoke 定位点击。
-verify        核验导出产物体积（总包 / pck / wasm / 字体），字体超限即失败。
+verify        核验导出产物体积（总包 / pck / wasm / 字体）+ 包体硬断言（wasm / pck / 总包超限即失败），
+              并报告 index.wasm 的 brotli q11 压缩体积与抖音 4MB 主包门槛的差距（只报告不判定）。
 browser-smoke 本地起 HTTP 服务 + 真浏览器（Chrome 360×640 视口）跑完整闭环，
               逐步截图并回收 JS 错误。
 chars         打印用字清单（调试用，不写文件）。
@@ -21,6 +22,7 @@ chars         打印用字清单（调试用，不写文件）。
     python tools/export_verify.py layout --godot D:/mydev/games/Godot_v4.5.1-stable_win64.exe
     python tools/export_verify.py browser-smoke --build export/builds/web --shots export/screenshots
     python tools/export_verify.py verify --build export/builds/web
+    python tools/export_verify.py verify --build export/builds/web --no-brotli   # 跳过 brotli 报告
 
 依赖：Python 3.9+；字体子集需 fonttools（pip install fonttools）；浏览器冒烟需 playwright
       （pip install playwright）与系统 Chrome（channel=chrome）。
@@ -32,6 +34,7 @@ import functools
 import http.server
 import json
 import pathlib
+import shutil
 import socketserver
 import subprocess
 import sys
@@ -58,6 +61,15 @@ REPO = pathlib.Path(__file__).resolve().parent.parent
 FONT_DIR = REPO / "assets" / "fonts"
 FONT_OUT_NAME = "NotoSansSC-Subset.ttf"
 FONT_SIZE_LIMIT = 500 * 1024  # 契约上限 500KB
+
+# 包体防回归阈值（硬断言：超限即 verify 失败）
+WASM_SIZE_LIMIT = 40_000_000      # index.wasm 上限（实测 38,034,280）
+PCK_SIZE_LIMIT = 600_000           # index.pck 上限（剔 tests 后实测 522,408）
+TOTAL_SIZE_LIMIT = 40_000_000      # 导出目录总包上限（实测 38,920,369）
+
+# 抖音主包门槛（research/R01）：单个主包 ≤ 4 MB。仅用于报告差距，不做断言。
+DOUYIN_MAIN_PACK_LIMIT = 4 * 1024 * 1024
+BROTLI_QUALITY = 11                # brotli q11
 
 # 变体实例化字重（Noto Sans SC 可变轴 wght 100–900；取 Regular 400）
 INSTANCE_WEIGHT = 400
@@ -250,6 +262,32 @@ def _dir_report(build: pathlib.Path) -> dict:
     return {"files": files, "total": total, "by_ext": by_ext}
 
 
+def _brotli_size(path: pathlib.Path) -> tuple[int | None, str]:
+    """返回 (brotli q11 压缩后字节数, 实现名)；无可用实现时返回 (None, "")。
+
+    优先用 brotli CLI（与 export/README.md 记录的实测数字同口径），
+    回退 Python brotli 模块。压缩在内存/管道内完成，不落盘到导出目录。
+    """
+    data = path.read_bytes()
+    cli = shutil.which("brotli")
+    if cli:
+        try:
+            proc = subprocess.run([cli, "-q", str(BROTLI_QUALITY), "-c"], input=data,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=900)
+            if proc.returncode == 0:
+                return len(proc.stdout), "brotli-cli"
+        except (OSError, subprocess.SubprocessError):
+            pass
+    try:
+        import brotli
+    except ImportError:
+        return None, ""
+    try:
+        return len(brotli.compress(data, quality=BROTLI_QUALITY)), "python-brotli"
+    except Exception:
+        return None, ""
+
+
 def cmd_verify(args: argparse.Namespace) -> int:
     build = pathlib.Path(args.build)
     ok = True
@@ -282,6 +320,43 @@ def cmd_verify(args: argparse.Namespace) -> int:
         print(f"  index.html: {index.stat().st_size} bytes")
     for path in sorted(build.glob("*.wasm")) + sorted(build.glob("*.pck")):
         print(f"  {path.name}: {path.stat().st_size} bytes（{path.stat().st_size / 1024 / 1024:.2f} MB）")
+
+    print("=== 包体断言 ===")
+    for name, limit in (("index.wasm", WASM_SIZE_LIMIT), ("index.pck", PCK_SIZE_LIMIT)):
+        path = build / name
+        if not path.exists():
+            print(f"  失败：缺少 {name}（先跑 --export-release \"Web\"）", file=sys.stderr)
+            ok = False
+            continue
+        size = path.stat().st_size
+        if size > limit:
+            print(f"  失败：{name} 实测 {size} bytes 超上限 {limit} bytes", file=sys.stderr)
+            ok = False
+        else:
+            print(f"  {name}: {size} bytes ≤ {limit} bytes ✓")
+    if report["total"] > TOTAL_SIZE_LIMIT:
+        print(f"  失败：导出目录总包 实测 {report['total']} bytes 超上限 {TOTAL_SIZE_LIMIT} bytes", file=sys.stderr)
+        ok = False
+    else:
+        print(f"  导出目录总包: {report['total']} bytes ≤ {TOTAL_SIZE_LIMIT} bytes ✓")
+
+    print("=== brotli 压缩体积（参考值 · 不参与判定）===")
+    wasm_path = build / "index.wasm"
+    if getattr(args, "no_brotli", False):
+        print("  已按 --no-brotli 跳过")
+    elif not wasm_path.exists():
+        print("  跳过：未找到 index.wasm")
+    else:
+        br, impl = _brotli_size(wasm_path)
+        if br is None:
+            print("  跳过：未找到可用的 brotli（CLI 或 Python 模块）")
+        else:
+            print(f"  index.wasm brotli q{BROTLI_QUALITY}: {br} bytes（{br / 1024 / 1024:.2f} MB，{impl}）")
+            gap = br - DOUYIN_MAIN_PACK_LIMIT
+            if gap > 0:
+                print(f"  距抖音主包 4MB 上限还差 {gap} bytes（{gap / 1024 / 1024:.2f} MB）——需换裁剪模板 + 分包，见 export/README.md")
+            else:
+                print(f"  已低于抖音主包 4MB 上限，余量 {-gap} bytes")
 
     print("=== 结论 ===")
     print("  通过" if ok else "  未通过")
@@ -490,8 +565,9 @@ def main() -> int:
     p_layout.add_argument("--out", default=None, help="输出 JSON 路径（默认打印到 stdout）")
     p_layout.set_defaults(func=cmd_layout)
 
-    p_verify = sub.add_parser("verify", help="核验导出产物体积")
+    p_verify = sub.add_parser("verify", help="核验导出产物体积 + 包体断言")
     p_verify.add_argument("--build", default="export/builds/web")
+    p_verify.add_argument("--no-brotli", action="store_true", help="跳过 brotli 压缩体积报告（q11 压 wasm 约 1 分钟）")
     p_verify.set_defaults(func=cmd_verify)
 
     p_smoke = sub.add_parser("browser-smoke", help="真浏览器跑完整闭环并截图")
