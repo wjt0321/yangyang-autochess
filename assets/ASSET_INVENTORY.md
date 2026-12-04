@@ -3,6 +3,7 @@
 > 状态：**活清单 v0.1（2026-12-02 建）**｜冻结门：**MVP 完成后冻结终版**并同步升级 GDD 归档（主人 2026-12-02：时机不确定，主会话判断现在建骨架供拆分任务与生产引用，MVP 后冻结）。
 > 编号体系沿用 GDD v0.2 §10（归档：`docs/archive/羊羊自走棋_GDD_v0.2.md`）。配置内只写素材 ID，禁硬编码路径。
 > 状态图例：✅ 已入库｜🟡 占位/部分｜⬜ 待产｜🔒 阻塞（门未过）。
+> 状态列维护规则：状态列由 `tools/asset_intake.py update-inventory --asset-id <编号>` 维护；⬜→✅ 仅在该资产 QC 人工判定项全部通过、`AssetResolver.resolve` 命中正式路径（fallback=false / tint=WHITE）、落盘为真 PNG 且 `.import` 关键项与风格锚一致之后才可置 ✅。工具不自动判图，QC 判定须由人工用 `asset_intake.py qc` 录入。
 
 ## 1. 编号规则
 
@@ -70,7 +71,7 @@
 | COM-SC-001 | 棋盘霓虹道场背景 | assets/（场景目录待建） | ⬜ | mmx 关键帧+引擎 tiled |
 | COM-SC-002 | 主菜单背景 | 同上 | ⬜ | 同上 |
 
-> **2026-12-02 主会话裁决增补（交接清单 C2/A1）**：以上 FX-005~006 / AU-004~008 / UI-004~015 为职业/阵营徽记与技能音效预登记编号。characters JSON 的 `assets.fx/audio/icons` 旧式名→编号对照：`common_hit→COM-FX-001`、`common_shield→COM-FX-002`、`common_heal→COM-FX-003`、`common_burn→COM-FX-004`、`common_crit→COM-FX-005`、`common_debuff→COM-FX-006`；音频 `common_hit→COM-AU-002`、`common_skill_slash/fire/arcane/heal/shield→COM-AU-004~008`；`prof_<职业>→COM-UI-004~010`（CHG/GRD/HRD/ARC/ASA/MGE/SCT 顺序）、`camp_<阵营>→COM-UI-011~015`（QL/MT/QH/XW/BH 顺序）。**字段转换留到 S4 入库阶段统一执行（A1-2）**，本轮不动 JSON。
+> **2026-12-02 主会话裁决增补（交接清单 C2/A1）**：以上 FX-005~006 / AU-004~008 / UI-004~015 为职业/阵营徽记与技能音效预登记编号。characters JSON 的 `assets.fx/audio/icons` 旧式名→编号对照：`common_hit→COM-FX-001`、`common_shield→COM-FX-002`、`common_heal→COM-FX-003`、`common_burn→COM-FX-004`、`common_crit→COM-FX-005`、`common_debuff→COM-FX-006`；音频 `common_hit→COM-AU-002`、`common_skill_slash/fire/arcane/heal/shield→COM-AU-004~008`；`prof_<职业>→COM-UI-004~010`（CHG/GRD/HRD/ARC/ASA/MGE/SCT 顺序）、`camp_<阵营>→COM-UI-011~015`（QL/MT/QH/XW/BH 顺序）。**A1-2 编号转换已于 2026-12-04 执行**（分支 feat/t12-asset-intake）：10 个 characters JSON 的 `assets.fx/audio/icons` 旧式名已全量转编号；行为零变化（该三字段当前无代码消费点，`core/`+`ui/` grep 命中为零，转换工具只改这三项并自检禁改字段）。
 
 ## 4. 风格锚登记（暂定）
 

@@ -63,14 +63,14 @@
     "shop_card": "YZ-QH-ARC-002/A3/card01",
     "sprite_sheet": "YZ-QH-ARC-002/A4/sheet01",
     "fx": [
-      "common_hit"
+      "COM-FX-001"
     ],
     "audio": [
-      "common_hit"
+      "COM-AU-002"
     ],
     "icons": [
-      "prof_ARC",
-      "camp_QH"
+      "COM-UI-007",
+      "COM-UI-013"
     ]
   },
   "art_direction": {
