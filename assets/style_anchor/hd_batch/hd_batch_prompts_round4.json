@@ -1,0 +1,14 @@
+{
+  "YZ-XW-MGE-001": {
+    "name": "星目羊",
+    "seed": 2309,
+    "chars": 1470,
+    "changed_fields": [
+      "weapon"
+    ],
+    "round1_seed": 2206,
+    "round2_seed": 2303,
+    "round3_seed": 2307,
+    "prompt": "High-resolution digital illustration, Chinese occult cyberpunk aesthetic, plain dark ink-blue background, soft neon glow. Single full-body character centered: anthropomorphic upright sheep-folk, standing on two legs, vertical torso, two arms, both feet on the ground; sheep head with DEEP NEON BLUE wool (#3D6BFF main, #7AA8FF highlight, #1E3A8F mid, #0A143D shadow, blue not grey not white), sheep ears, exactly two thin long back-curved glowing blue energy-conducting horns (natural proportion, not stubby, not exaggerated, no extra horns), self-emissive blue eyes; lean scholar youth body, calm standing pose holding a scroll, a solid glowing blue constellation orb held in both hands, the orb is a smooth featureless sphere of light with only star points inside, plain unmarked forehead with a single small glowing dot, indigo scarf with #7AA8FF abstract circuit lines (original circuit patterns, not paper talisman), faint holographic star-map cloak projection, star-map data circuit motif, neon blue rim light, plain empty ground. Clean cel-shaded anime illustration, crisp ink line art, flat color blocks with soft gradient shading, sharp edges, high detail. Neon star-map projection accents. Clean empty corners. Avoid: divination compass, fortune telling, taoist paper talisman, cinnabar yellow paper charm, ritual ceremony, incense worship, prayer beads, religious ritual, ghost summoning, skull, ghost fire, hanzi, characters, writing, watermark, text, frame."
+  }
+}

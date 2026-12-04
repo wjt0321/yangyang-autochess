@@ -1,0 +1,94 @@
+{
+  "YZ-QL-CHG-001": {
+    "name": "青角羊",
+    "seed": 2101,
+    "chars": 1316,
+    "verbatim_anchor": true,
+    "prompt": "High-resolution digital illustration, Chinese occult cyberpunk aesthetic, plain dark ink-blue background, soft neon glow. Single full-body character centered: anthropomorphic upright sheep-folk, standing on two legs, vertical torso, two arms, both feet on the ground; sheep head with BRIGHT JADE GREEN wool (#00E08A main, #6FFFC4 highlight, #0A7A4A mid, #06301F shadow, green not grey not white), sheep ears, exactly two proportionate natural-length glowing cyan energy-conducting horns (moderate sheep-horn size, not stubby, not exaggerated, no extra horns), self-emissive cyan eyes; lean youth body, forward-leaning charging stance, energy gauntlets, horned shoulder armor, red scarf with #FFC94D abstract circuit lines (original circuit patterns, not paper talisman), faint holographic star-map cloak projection, wood-leaf circuit motif, neon green rim light, plain empty ground. Clean cel-shaded anime illustration, crisp ink line art, flat color blocks with soft gradient shading, sharp edges, high detail. Neon star-map projection accents. Clean empty corners. Avoid: divination compass, fortune telling, taoist paper talisman, cinnabar yellow paper charm, ritual ceremony, incense worship, prayer beads, religious ritual, ghost summoning, skull, ghost fire, hanzi, characters, writing, watermark, text, frame."
+  },
+  "YZ-QL-SCT-001": {
+    "name": "林驹羊",
+    "seed": 2306,
+    "chars": 1455,
+    "changed_fields": [
+      "body"
+    ],
+    "round1_seed": 2201,
+    "round2_seed": null,
+    "prompt": "High-resolution digital illustration, Chinese occult cyberpunk aesthetic, plain dark ink-blue background, soft neon glow. Single full-body character centered: anthropomorphic upright sheep-folk, standing on two legs, vertical torso, two arms, both feet on the ground; sheep head with BRIGHT JADE GREEN wool (#00E08A main, #6FFFC4 highlight, #0A7A4A mid, #06301F shadow, green not grey not white), sheep ears, exactly two thin slightly-curved small glowing cyan energy-conducting horns (natural proportion, not stubby, not exaggerated, no extra horns), self-emissive cyan eyes; agile tall slim youth body, cropped sleeveless fleece vest only on the chest and shoulders, bare slender human arms and bare slender human legs, side-ready crouched stance on toe tips, twin circuit blades and ankle circuit bells, red scarf with #FFC94D abstract circuit lines (original circuit patterns, not paper talisman), faint holographic wind-ripple cloak projection, wind-ripple circuit motif, neon green rim light, plain empty ground. Clean cel-shaded anime illustration, crisp ink line art, flat color blocks with soft gradient shading, sharp edges, high detail. Neon wind-ripple projection accents. Clean empty corners. Avoid: divination compass, fortune telling, taoist paper talisman, cinnabar yellow paper charm, ritual ceremony, incense worship, prayer beads, religious ritual, ghost summoning, skull, ghost fire, hanzi, characters, writing, watermark, text, frame."
+  },
+  "YZ-QL-ARC-001": {
+    "name": "赤尾羊",
+    "seed": 2202,
+    "chars": 1333,
+    "verbatim_anchor": false,
+    "prompt": "High-resolution digital illustration, Chinese occult cyberpunk aesthetic, plain dark ink-blue background, soft neon glow. Single full-body character centered: anthropomorphic upright sheep-folk, standing on two legs, vertical torso, two arms, both feet on the ground; sheep head with BRIGHT JADE GREEN wool (#00E08A main, #6FFFC4 highlight, #0A7A4A mid, #06301F shadow, green not grey not white), sheep ears, exactly two short cone-shaped glowing cyan energy-conducting horns (natural proportion, not stubby, not exaggerated, no extra horns), self-emissive pink-white eyes; light small quick youth body, side-turned bow-drawing stance, neon bow and crimson tail-flame tassel at the tail, red scarf with #FFC94D abstract circuit lines (original circuit patterns, not paper talisman), faint holographic tail-flame cloak projection, tail-flame circuit motif, neon green rim light, plain empty ground. Clean cel-shaded anime illustration, crisp ink line art, flat color blocks with soft gradient shading, sharp edges, high detail. Neon tail-flame projection accents. Clean empty corners. Avoid: divination compass, fortune telling, taoist paper talisman, cinnabar yellow paper charm, ritual ceremony, incense worship, prayer beads, religious ritual, ghost summoning, skull, ghost fire, hanzi, characters, writing, watermark, text, frame."
+  },
+  "YZ-QH-MGE-001": {
+    "name": "朱羽羊",
+    "seed": 2301,
+    "chars": 1418,
+    "changed_fields": [
+      "weapon"
+    ],
+    "round1_seed": 2203,
+    "prompt": "High-resolution digital illustration, Chinese occult cyberpunk aesthetic, plain dark ink-blue background, soft neon glow. Single full-body character centered: anthropomorphic upright sheep-folk, standing on two legs, vertical torso, two arms, both feet on the ground; sheep head with BRIGHT CRIMSON PINK wool (#FF2D55 main, #FF7AA8 highlight, #A81D4A mid, #3D0A1E shadow, crimson not grey not white), sheep ears, exactly two swept-back feather-crown glowing pink energy-conducting horns (natural proportion, not stubby, not exaggerated, no extra horns), self-emissive pink eyes; flamboyant slender performer youth body, arms-spread casting pose, holographic star-map data tablet with glowing constellation grid lines and magenta feather-flame holographic cape, crimson scarf with #FFC94D abstract circuit lines (original circuit patterns, not paper talisman), faint holographic feather-flame cloak projection, feather-flame circuit motif, neon pink rim light, plain empty ground. Clean cel-shaded anime illustration, crisp ink line art, flat color blocks with soft gradient shading, sharp edges, high detail. Neon feather-flame projection accents. Clean empty corners. Avoid: divination compass, fortune telling, taoist paper talisman, cinnabar yellow paper charm, ritual ceremony, incense worship, prayer beads, religious ritual, ghost summoning, skull, ghost fire, hanzi, characters, writing, watermark, text, frame."
+  },
+  "YZ-QH-ARC-002": {
+    "name": "鬼金羊",
+    "seed": 2204,
+    "chars": 1389,
+    "verbatim_anchor": false,
+    "prompt": "High-resolution digital illustration, Chinese occult cyberpunk aesthetic, plain dark ink-blue background, soft neon glow. Single full-body character centered: anthropomorphic upright sheep-folk, standing on two legs, vertical torso, two arms, both feet on the ground; sheep head with BRIGHT CRIMSON PINK wool (#FF2D55 main, #FF7AA8 highlight, #A81D4A mid, #3D0A1E shadow, crimson not grey not white), sheep ears, exactly two small curled glowing pink energy-conducting horns (natural proportion, not stubby, not exaggerated, no extra horns), self-emissive pink-red eyes; small childlike short youth body, hunched shoulder-peering cautious standing pose, neon short bow and star-mansion circuit headband with circuit forehead ornament, crimson scarf with #FFC94D abstract circuit lines (original circuit patterns, not paper talisman), faint holographic star-mansion cloak projection, star-mansion circuit motif, neon pink rim light, plain empty ground. Clean cel-shaded anime illustration, crisp ink line art, flat color blocks with soft gradient shading, sharp edges, high detail. Neon star-mansion projection accents. Clean empty corners. Avoid: divination compass, fortune telling, taoist paper talisman, cinnabar yellow paper charm, ritual ceremony, incense worship, prayer beads, religious ritual, ghost summoning, skull, ghost fire, hanzi, characters, writing, watermark, text, frame."
+  },
+  "YZ-XW-GRD-001": {
+    "name": "霜牙羊",
+    "seed": 2302,
+    "chars": 1400,
+    "changed_fields": [
+      "weapon"
+    ],
+    "round1_seed": 2205,
+    "prompt": "High-resolution digital illustration, Chinese occult cyberpunk aesthetic, plain dark ink-blue background, soft neon glow. Single full-body character centered: anthropomorphic upright sheep-folk, standing on two legs, vertical torso, two arms, both feet on the ground; sheep head with DEEP NEON BLUE wool (#3D6BFF main, #7AA8FF highlight, #1E3A8F mid, #0A143D shadow, blue not grey not white), sheep ears, exactly two curled ram horns glowing deep blue (natural proportion, not stubby, not exaggerated, no extra horns), self-emissive blue eyes; tall bulky heavy guardian youth body, calm steady standing pose, large holographic great-shield with plain neon circuit arc lattice and turtle-shell data pattern, ice-crack circuit shoulder guards, indigo scarf with #7AA8FF abstract circuit lines (original circuit patterns, not paper talisman), faint holographic turtle-shell cloak projection, turtle-shell data circuit motif, neon blue rim light, plain empty ground. Clean cel-shaded anime illustration, crisp ink line art, flat color blocks with soft gradient shading, sharp edges, high detail. Neon turtle-shell projection accents. Clean empty corners. Avoid: divination compass, fortune telling, taoist paper talisman, cinnabar yellow paper charm, ritual ceremony, incense worship, prayer beads, religious ritual, ghost summoning, skull, ghost fire, hanzi, characters, writing, watermark, text, frame."
+  },
+  "YZ-XW-MGE-001": {
+    "name": "星目羊",
+    "seed": 2309,
+    "chars": 1470,
+    "changed_fields": [
+      "weapon"
+    ],
+    "round1_seed": 2206,
+    "round2_seed": 2303,
+    "round3_seed": 2307,
+    "prompt": "High-resolution digital illustration, Chinese occult cyberpunk aesthetic, plain dark ink-blue background, soft neon glow. Single full-body character centered: anthropomorphic upright sheep-folk, standing on two legs, vertical torso, two arms, both feet on the ground; sheep head with DEEP NEON BLUE wool (#3D6BFF main, #7AA8FF highlight, #1E3A8F mid, #0A143D shadow, blue not grey not white), sheep ears, exactly two thin long back-curved glowing blue energy-conducting horns (natural proportion, not stubby, not exaggerated, no extra horns), self-emissive blue eyes; lean scholar youth body, calm standing pose holding a scroll, a solid glowing blue constellation orb held in both hands, the orb is a smooth featureless sphere of light with only star points inside, plain unmarked forehead with a single small glowing dot, indigo scarf with #7AA8FF abstract circuit lines (original circuit patterns, not paper talisman), faint holographic star-map cloak projection, star-map data circuit motif, neon blue rim light, plain empty ground. Clean cel-shaded anime illustration, crisp ink line art, flat color blocks with soft gradient shading, sharp edges, high detail. Neon star-map projection accents. Clean empty corners. Avoid: divination compass, fortune telling, taoist paper talisman, cinnabar yellow paper charm, ritual ceremony, incense worship, prayer beads, religious ritual, ghost summoning, skull, ghost fire, hanzi, characters, writing, watermark, text, frame."
+  },
+  "YZ-BH-ASA-001": {
+    "name": "金威羊",
+    "seed": 2207,
+    "chars": 1330,
+    "verbatim_anchor": false,
+    "prompt": "High-resolution digital illustration, Chinese occult cyberpunk aesthetic, plain dark ink-blue background, soft neon glow. Single full-body character centered: anthropomorphic upright sheep-folk, standing on two legs, vertical torso, two arms, both feet on the ground; sheep head with SILVER-WHITE COLD wool (#C9D6E8 main, #E8F4FF highlight, #6E8296 mid, #2A3440 shadow, silver-white not grey not white), sheep ears, exactly two blade-edge straight cold-silver glowing horns (natural proportion, not stubby, not exaggerated, no extra horns), self-emissive white eyes; burly warrior youth body, arms-crossed intimidating stance, mecha claws and white-brow tiger-stripe face mask, silver scarf with #E8F4FF abstract circuit lines (original circuit patterns, not paper talisman), faint holographic blade-flash cloak projection, blade-flash circuit motif, neon silver rim light, plain empty ground. Clean cel-shaded anime illustration, crisp ink line art, flat color blocks with soft gradient shading, sharp edges, high detail. Neon blade-flash projection accents. Clean empty corners. Avoid: divination compass, fortune telling, taoist paper talisman, cinnabar yellow paper charm, ritual ceremony, incense worship, prayer beads, religious ritual, ghost summoning, skull, ghost fire, hanzi, characters, writing, watermark, text, frame."
+  },
+  "YZ-MT-HRD-001": {
+    "name": "归牧羊",
+    "seed": 2304,
+    "chars": 1341,
+    "changed_fields": [
+      "drape"
+    ],
+    "round1_seed": 2208,
+    "prompt": "High-resolution digital illustration, Chinese occult cyberpunk aesthetic, plain dark ink-blue background, soft neon glow. Single full-body character centered: anthropomorphic upright sheep-folk, standing on two legs, vertical torso, two arms, both feet on the ground; sheep head with WARM AMBER wool (#FFB000 main, #FFD466 highlight, #A8741A mid, #3D2A06 shadow, amber not grey not white), sheep ears, exactly two rounded short glowing amber energy-conducting horns (natural proportion, not stubby, not exaggerated, no extra horns), self-emissive warm-white eyes; gentle elder youth body, slightly bent staff-stroking pose, data staff with rice-ear light strands, amber scarf with #FFD466 abstract circuit lines (original circuit patterns, not paper talisman), faint holographic amber light-weave projection, no hanging objects, harvest rice-ear data circuit motif, neon amber rim light, plain empty ground. Clean cel-shaded anime illustration, crisp ink line art, flat color blocks with soft gradient shading, sharp edges, high detail. Neon rice-ear projection accents. Clean empty corners. Avoid: divination compass, fortune telling, taoist paper talisman, cinnabar yellow paper charm, ritual ceremony, incense worship, prayer beads, religious ritual, ghost summoning, skull, ghost fire, hanzi, characters, writing, watermark, text, frame."
+  },
+  "YZ-MT-GRD-001": {
+    "name": "麟甲羊",
+    "seed": 2308,
+    "chars": 1396,
+    "changed_fields": [
+      "horn"
+    ],
+    "round1_seed": 2209,
+    "round2_seed": 2305,
+    "prompt": "High-resolution digital illustration, Chinese occult cyberpunk aesthetic, plain dark ink-blue background, soft neon glow. Single full-body character centered: anthropomorphic upright sheep-folk, standing on two legs, vertical torso, two arms, both feet on the ground; sheep head with JADE-WHITE AMBER-TINTED wool (#FFB000 main, #FFD466 highlight, #A8741A mid, #3D2A06 shadow, amber not grey not white), sheep ears, a single branching stag antler with forked tines rising from the top of the head, one antler only, no second horn, no curled ram horns, self-emissive warm-white eyes; broad benevolent heavy youth body, both-hands guarding pose, scale-pattern holographic armor and auspicious-cloud holographic ribbon projection, amber scarf with #FFD466 abstract circuit lines (original circuit patterns, not paper talisman), faint holographic auspicious-cloud ribbon projection, benevolent-beast scale circuit motif, neon amber rim light, plain empty ground. Clean cel-shaded anime illustration, crisp ink line art, flat color blocks with soft gradient shading, sharp edges, high detail. Neon scale-pattern projection accents. Clean empty corners. Avoid: divination compass, fortune telling, taoist paper talisman, cinnabar yellow paper charm, ritual ceremony, incense worship, prayer beads, religious ritual, ghost summoning, skull, ghost fire, hanzi, characters, writing, watermark, text, frame."
+  }
+}

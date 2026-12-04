@@ -173,7 +173,7 @@ func _add_row(label: String, value: String, emphasize: bool = false) -> void:
 	var row := HBoxContainer.new()
 	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var settings := LabelSettings.new()
-	settings.font_size = 13 if emphasize else 11
+	settings.font_size = 26 if emphasize else 22
 	settings.font_color = COLOR_ACCENT if emphasize else COLOR_TEXT
 	var left := Label.new()
 	left.text = label
@@ -194,7 +194,7 @@ func _add_note(text: String) -> void:
 	lbl.text = text
 	lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	var settings := LabelSettings.new()
-	settings.font_size = 9
+	settings.font_size = 18
 	settings.font_color = COLOR_DIM
 	lbl.label_settings = settings
 	breakdown_box.add_child(lbl)

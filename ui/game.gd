@@ -38,7 +38,7 @@ const COLOR_ENEMY_DIM := Color("#FF8A9E")
 const COLOR_HP_OK := Color("#00E08A")       # 血量充裕
 const COLOR_HP_WARN := Color("#FFC24D")     # 血量偏低
 const COLOR_HP_LOW := Color("#FF4D6D")      # 血量危险
-const PREVIEW_CELL := 20          # 战前对手迷你棋盘的单格尺寸（2 行 × 5 列）
+const PREVIEW_CELL := 40          # 战前对手迷你棋盘的单格尺寸（2 行 × 5 列）
 
 const LONG_PRESS_SEC := 0.45
 const SMOKE_ARG := "--t5-smoke"
@@ -232,15 +232,15 @@ func _build_opponent_preview() -> void:
 	_opponent_cells.clear()
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(COLOR_ENEMY_DIM, 0.12)
-	sb.border_width_left = 1
-	sb.border_width_top = 1
-	sb.border_width_right = 1
-	sb.border_width_bottom = 1
+	sb.border_width_left = 2
+	sb.border_width_top = 2
+	sb.border_width_right = 2
+	sb.border_width_bottom = 2
 	sb.border_color = Color(COLOR_ENEMY, 0.55)
-	sb.corner_radius_top_left = 3
-	sb.corner_radius_top_right = 3
-	sb.corner_radius_bottom_right = 3
-	sb.corner_radius_bottom_left = 3
+	sb.corner_radius_top_left = 6
+	sb.corner_radius_top_right = 6
+	sb.corner_radius_bottom_right = 6
+	sb.corner_radius_bottom_left = 6
 	for i in 10:
 		var cell := Panel.new()
 		cell.name = "PreviewCell%d" % i
@@ -249,8 +249,8 @@ func _build_opponent_preview() -> void:
 		cell.add_theme_stylebox_override("panel", sb)
 		var art := TextureRect.new()
 		art.name = "Art"
-		art.position = Vector2(2, 2)
-		art.size = Vector2(PREVIEW_CELL - 4, PREVIEW_CELL - 4)
+		art.position = Vector2(4, 4)
+		art.size = Vector2(PREVIEW_CELL - 8, PREVIEW_CELL - 8)
 		art.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
@@ -350,24 +350,24 @@ func _asset_id_for_char(char_id: String) -> String:
 ## 棋盘格（64×64）：卡面/精灵图 + 名称 + 星级槽，全部为引擎叠加层。
 func _make_cell_slot() -> Button:
 	var btn := Button.new()
-	btn.custom_minimum_size = Vector2(64, 64)
+	btn.custom_minimum_size = Vector2(128, 128)
 	btn.focus_mode = Control.FOCUS_NONE
 	_apply_slot_styles(btn, false)
-	btn.add_child(_make_art(Rect2(8, 2, 48, 34)))
-	btn.add_child(_make_name_label(Rect2(0, 37, 64, 14), 9))
-	btn.add_child(_make_stars(Rect2(23, 53, 17, 5)))
+	btn.add_child(_make_art(Rect2(16, 4, 96, 68)))
+	btn.add_child(_make_name_label(Rect2(0, 74, 128, 28), 18))
+	btn.add_child(_make_stars(Rect2(46, 106, 34, 10)))
 	return btn
 
 
 ## 板凳位（48×48）。
 func _make_bench_slot() -> Button:
 	var btn := Button.new()
-	btn.custom_minimum_size = Vector2(48, 48)
+	btn.custom_minimum_size = Vector2(96, 96)
 	btn.focus_mode = Control.FOCUS_NONE
 	_apply_slot_styles(btn, false)
-	btn.add_child(_make_art(Rect2(6, 1, 36, 26)))
-	btn.add_child(_make_name_label(Rect2(0, 28, 48, 12), 8))
-	btn.add_child(_make_stars(Rect2(15, 41, 17, 5)))
+	btn.add_child(_make_art(Rect2(12, 2, 72, 52)))
+	btn.add_child(_make_name_label(Rect2(0, 56, 96, 24), 16))
+	btn.add_child(_make_stars(Rect2(30, 82, 34, 10)))
 	return btn
 
 
@@ -405,11 +405,11 @@ func _make_stars(rect: Rect2) -> HBoxContainer:
 	row.position = rect.position
 	row.size = rect.size
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	row.add_theme_constant_override("separation", 1)
+	row.add_theme_constant_override("separation", 2)
 	for i in 3:
 		var pip := ColorRect.new()
 		pip.name = "Pip%d" % i
-		pip.custom_minimum_size = Vector2(5, 5)
+		pip.custom_minimum_size = Vector2(10, 10)
 		pip.color = COLOR_PIP_OFF
 		pip.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		row.add_child(pip)
@@ -419,15 +419,15 @@ func _make_stars(rect: Rect2) -> HBoxContainer:
 func _apply_slot_styles(btn: Button, selected: bool) -> void:
 	var normal := StyleBoxFlat.new()
 	normal.bg_color = COLOR_PANEL if not selected else Color("#1E1430")
-	normal.border_width_left = 1
-	normal.border_width_top = 1
-	normal.border_width_right = 1
-	normal.border_width_bottom = 1
+	normal.border_width_left = 2
+	normal.border_width_top = 2
+	normal.border_width_right = 2
+	normal.border_width_bottom = 2
 	normal.border_color = COLOR_ACCENT if selected else COLOR_GRID
-	normal.corner_radius_top_left = 4
-	normal.corner_radius_top_right = 4
-	normal.corner_radius_bottom_right = 4
-	normal.corner_radius_bottom_left = 4
+	normal.corner_radius_top_left = 8
+	normal.corner_radius_top_right = 8
+	normal.corner_radius_bottom_right = 8
+	normal.corner_radius_bottom_left = 8
 	btn.add_theme_stylebox_override("normal", normal)
 	btn.add_theme_stylebox_override("hover", normal)
 	btn.add_theme_stylebox_override("pressed", normal)
@@ -1022,11 +1022,11 @@ func _check_layout(failures: Array[String]) -> void:
 		preview_min.x, preview_min.y,
 		_stage_size.x, _stage_size.y,
 	])
-	_check(failures, min_size.x <= 360.0, "纵向布局宽度 %.1f ≤ 360" % min_size.x)
-	_check(failures, min_size.y <= 640.0, "纵向布局高度 %.1f ≤ 640" % min_size.y)
-	_check(failures, board_grid.size.x <= 344.0, "棋盘宽度 %.1f ≤ 344" % board_grid.size.x)
-	_check(failures, bench_row.size.x <= 344.0, "板凳宽度 %.1f ≤ 344" % bench_row.size.x)
-	_check(failures, shop_row.size.x <= 344.0, "商店宽度 %.1f ≤ 344" % shop_row.size.x)
+	_check(failures, min_size.x <= 720.0, "纵向布局宽度 %.1f ≤ 720" % min_size.x)
+	_check(failures, min_size.y <= 1280.0, "纵向布局高度 %.1f ≤ 1280" % min_size.y)
+	_check(failures, board_grid.size.x <= 688.0, "棋盘宽度 %.1f ≤ 688" % board_grid.size.x)
+	_check(failures, bench_row.size.x <= 688.0, "板凳宽度 %.1f ≤ 688" % bench_row.size.x)
+	_check(failures, shop_row.size.x <= 688.0, "商店宽度 %.1f ≤ 688" % shop_row.size.x)
 
 
 func _check(failures: Array[String], cond: bool, msg: String) -> void:

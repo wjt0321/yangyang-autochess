@@ -20,10 +20,12 @@ SaveManager="*res://core/save/save_manager.gd"
 
 [display]
 
-; 逻辑分辨率 360×640，整数倍 2× → 720×1280（pixel-perfect，禁分数缩放）
-; 依据 research/R04 §2.2 像素规格建议
-window/size/viewport_width=360
-window/size/viewport_height=640
+; 逻辑分辨率 720×1280（高清插画风；T24 从 360×640 放大 2×）
+; 依据 docs/review/2026-12-04-方向裁决-自走棋骨架与高清美术.md §6.2 与 assets/style_anchor/anchor_decision.md
+;   （2026-12-04 高清插画风主锚裁决：现有 52×52 像素精灵作废，改 256×256 插画精灵）
+; aspect="keep" 保留：换设备/改视口时宽高比不变（letterbox），禁分数缩放导致构图跳动
+window/size/viewport_width=720
+window/size/viewport_height=1280
 window/size/window_width_override=720
 window/size/window_height_override=1280
 window/stretch/mode="canvas_items"
@@ -38,7 +40,12 @@ theme/custom_font="res://assets/fonts/NotoSansSC-Subset.ttf"
 
 [rendering]
 
-textures/canvas_textures/default_texture_filter=0
+; 纹理过滤：1 = Linear（T24 由 Nearest 改为 Linear）
+; 依据：像素风精灵（52×52 块对齐）已作废，改 256×256 插画精灵（docs/review/2026-12-04-方向裁决 §6.2）。
+;   Nearest 在 HD 插画上会丢细节并出现阶梯锯齿；Linear 是插画的标准采样。
+;   文字（Noto Sans SC）自身用矢量字形渲染，采样走独立通道，不受此影响。
+;   缩放非整数倍时（手机 1080×2400 => 1.5×）Nearest 的像素硬边更刺眼，Linear 平滑。
+textures/canvas_textures/default_texture_filter=1
 renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
 ; 移动端 VRAM 纹理格式走 ETC2/ASTC：export_presets.cfg 的 vram_texture_compression/for_mobile=true

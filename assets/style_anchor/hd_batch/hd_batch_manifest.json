@@ -1,0 +1,400 @@
+{
+  "cap_total": 20,
+  "records": [
+    {
+      "phase": "quota_before",
+      "quota": {
+        "current_interval_usage_count": 0,
+        "current_weekly_usage_count": 0,
+        "current_interval_remaining_percent": 79,
+        "current_weekly_remaining_percent": 45
+      }
+    },
+    {
+      "char_id": "YZ-QL-CHG-001",
+      "name": "青角羊",
+      "seed": 2101,
+      "chars": 1316,
+      "file": "hd_YZ-QL-CHG-001_2101.png",
+      "duration_s": 20.3,
+      "ok": true,
+      "quota_after": {
+        "current_interval_usage_count": 0,
+        "current_weekly_usage_count": 0,
+        "current_interval_remaining_percent": 79,
+        "current_weekly_remaining_percent": 45
+      },
+      "success_count": 1
+    },
+    {
+      "char_id": "YZ-QL-SCT-001",
+      "name": "林驹羊",
+      "seed": 2201,
+      "chars": 1338,
+      "file": "hd_YZ-QL-SCT-001_2201.png",
+      "duration_s": 20.7,
+      "ok": true,
+      "quota_after": {
+        "current_interval_usage_count": 0,
+        "current_weekly_usage_count": 0,
+        "current_interval_remaining_percent": 78,
+        "current_weekly_remaining_percent": 45
+      },
+      "success_count": 2
+    },
+    {
+      "char_id": "YZ-QL-ARC-001",
+      "name": "赤尾羊",
+      "seed": 2202,
+      "chars": 1333,
+      "file": "hd_YZ-QL-ARC-001_2202.png",
+      "duration_s": 21.8,
+      "ok": true,
+      "quota_after": {
+        "current_interval_usage_count": 0,
+        "current_weekly_usage_count": 0,
+        "current_interval_remaining_percent": 78,
+        "current_weekly_remaining_percent": 45
+      },
+      "success_count": 3
+    },
+    {
+      "char_id": "YZ-QH-MGE-001",
+      "name": "朱羽羊",
+      "seed": 2203,
+      "chars": 1371,
+      "file": "hd_YZ-QH-MGE-001_2203.png",
+      "duration_s": 20.3,
+      "ok": true,
+      "quota_after": {
+        "current_interval_usage_count": 0,
+        "current_weekly_usage_count": 0,
+        "current_interval_remaining_percent": 78,
+        "current_weekly_remaining_percent": 45
+      },
+      "success_count": 4
+    },
+    {
+      "char_id": "YZ-QH-ARC-002",
+      "name": "鬼金羊",
+      "seed": 2204,
+      "chars": 1389,
+      "file": "hd_YZ-QH-ARC-002_2204.png",
+      "duration_s": 20.3,
+      "ok": true,
+      "quota_after": {
+        "current_interval_usage_count": 0,
+        "current_weekly_usage_count": 0,
+        "current_interval_remaining_percent": 78,
+        "current_weekly_remaining_percent": 45
+      },
+      "success_count": 5
+    },
+    {
+      "char_id": "YZ-XW-GRD-001",
+      "name": "霜牙羊",
+      "seed": 2205,
+      "chars": 1398,
+      "file": "hd_YZ-XW-GRD-001_2205.png",
+      "duration_s": 22.0,
+      "ok": true,
+      "quota_after": {
+        "current_interval_usage_count": 0,
+        "current_weekly_usage_count": 0,
+        "current_interval_remaining_percent": 78,
+        "current_weekly_remaining_percent": 45
+      },
+      "success_count": 6
+    },
+    {
+      "char_id": "YZ-XW-MGE-001",
+      "name": "星目羊",
+      "seed": 2206,
+      "chars": 1354,
+      "file": "hd_YZ-XW-MGE-001_2206.png",
+      "duration_s": 21.4,
+      "ok": true,
+      "quota_after": {
+        "current_interval_usage_count": 0,
+        "current_weekly_usage_count": 0,
+        "current_interval_remaining_percent": 77,
+        "current_weekly_remaining_percent": 45
+      },
+      "success_count": 7
+    },
+    {
+      "char_id": "YZ-BH-ASA-001",
+      "name": "金威羊",
+      "seed": 2207,
+      "chars": 1330,
+      "file": "hd_YZ-BH-ASA-001_2207.png",
+      "duration_s": 21.8,
+      "ok": true,
+      "quota_after": {
+        "current_interval_usage_count": 0,
+        "current_weekly_usage_count": 0,
+        "current_interval_remaining_percent": 77,
+        "current_weekly_remaining_percent": 44
+      },
+      "success_count": 8
+    },
+    {
+      "char_id": "YZ-MT-HRD-001",
+      "name": "归牧羊",
+      "seed": 2208,
+      "chars": 1318,
+      "file": "hd_YZ-MT-HRD-001_2208.png",
+      "duration_s": 21.5,
+      "ok": true,
+      "quota_after": {
+        "current_interval_usage_count": 0,
+        "current_weekly_usage_count": 0,
+        "current_interval_remaining_percent": 77,
+        "current_weekly_remaining_percent": 44
+      },
+      "success_count": 9
+    },
+    {
+      "char_id": "YZ-MT-GRD-001",
+      "name": "麟甲羊",
+      "seed": 2209,
+      "chars": 1390,
+      "file": "hd_YZ-MT-GRD-001_2209.png",
+      "duration_s": 21.2,
+      "ok": true,
+      "quota_after": {
+        "current_interval_usage_count": 0,
+        "current_weekly_usage_count": 0,
+        "current_interval_remaining_percent": 77,
+        "current_weekly_remaining_percent": 44
+      },
+      "success_count": 10
+    },
+    {
+      "phase": "quota_after",
+      "quota": {
+        "current_interval_usage_count": 0,
+        "current_weekly_usage_count": 0,
+        "current_interval_remaining_percent": 77,
+        "current_weekly_remaining_percent": 44
+      }
+    },
+    {
+      "phase": "quota_before",
+      "quota": {
+        "current_interval_usage_count": 0,
+        "current_weekly_usage_count": 0,
+        "current_interval_remaining_percent": 34,
+        "current_weekly_remaining_percent": 37
+      }
+    },
+    {
+      "phase": "quota_after",
+      "quota": {
+        "current_interval_usage_count": 0,
+        "current_weekly_usage_count": 0,
+        "current_interval_remaining_percent": 34,
+        "current_weekly_remaining_percent": 37
+      }
+    },
+    {
+      "phase": "quota_before",
+      "quota": {
+        "current_interval_usage_count": 0,
+        "current_weekly_usage_count": 0,
+        "current_interval_remaining_percent": 28,
+        "current_weekly_remaining_percent": 37
+      }
+    },
+    {
+      "char_id": "YZ-QH-MGE-001",
+      "name": "朱羽羊",
+      "seed": 2301,
+      "chars": 1418,
+      "file": "hd_YZ-QH-MGE-001_2301.png",
+      "duration_s": 21.9,
+      "ok": true,
+      "quota_after": {
+        "current_interval_usage_count": 0,
+        "current_weekly_usage_count": 0,
+        "current_interval_remaining_percent": 27,
+        "current_weekly_remaining_percent": 36
+      },
+      "success_count": 11
+    },
+    {
+      "char_id": "YZ-XW-GRD-001",
+      "name": "霜牙羊",
+      "seed": 2302,
+      "chars": 1400,
+      "file": "hd_YZ-XW-GRD-001_2302.png",
+      "duration_s": 19.7,
+      "ok": true,
+      "quota_after": {
+        "current_interval_usage_count": 0,
+        "current_weekly_usage_count": 0,
+        "current_interval_remaining_percent": 27,
+        "current_weekly_remaining_percent": 36
+      },
+      "success_count": 12
+    },
+    {
+      "char_id": "YZ-XW-MGE-001",
+      "name": "星目羊",
+      "seed": 2303,
+      "chars": 1393,
+      "file": "hd_YZ-XW-MGE-001_2303.png",
+      "duration_s": 19.4,
+      "ok": true,
+      "quota_after": {
+        "current_interval_usage_count": 0,
+        "current_weekly_usage_count": 0,
+        "current_interval_remaining_percent": 27,
+        "current_weekly_remaining_percent": 36
+      },
+      "success_count": 13
+    },
+    {
+      "char_id": "YZ-MT-HRD-001",
+      "name": "归牧羊",
+      "seed": 2304,
+      "chars": 1341,
+      "file": "hd_YZ-MT-HRD-001_2304.png",
+      "duration_s": 22.7,
+      "ok": true,
+      "quota_after": {
+        "current_interval_usage_count": 0,
+        "current_weekly_usage_count": 0,
+        "current_interval_remaining_percent": 26,
+        "current_weekly_remaining_percent": 36
+      },
+      "success_count": 14
+    },
+    {
+      "char_id": "YZ-MT-GRD-001",
+      "name": "麟甲羊",
+      "seed": 2305,
+      "chars": 1437,
+      "file": "hd_YZ-MT-GRD-001_2305.png",
+      "duration_s": 21.4,
+      "ok": true,
+      "quota_after": {
+        "current_interval_usage_count": 0,
+        "current_weekly_usage_count": 0,
+        "current_interval_remaining_percent": 26,
+        "current_weekly_remaining_percent": 36
+      },
+      "success_count": 15
+    },
+    {
+      "phase": "quota_after",
+      "quota": {
+        "current_interval_usage_count": 0,
+        "current_weekly_usage_count": 0,
+        "current_interval_remaining_percent": 26,
+        "current_weekly_remaining_percent": 36
+      }
+    },
+    {
+      "phase": "quota_before",
+      "quota": {
+        "current_interval_usage_count": 0,
+        "current_weekly_usage_count": 0,
+        "current_interval_remaining_percent": 13,
+        "current_weekly_remaining_percent": 35
+      }
+    },
+    {
+      "char_id": "YZ-QL-SCT-001",
+      "name": "林驹羊",
+      "seed": 2306,
+      "chars": 1455,
+      "file": "hd_YZ-QL-SCT-001_2306.png",
+      "duration_s": 21.8,
+      "ok": true,
+      "quota_after": {
+        "current_interval_usage_count": 0,
+        "current_weekly_usage_count": 0,
+        "current_interval_remaining_percent": 13,
+        "current_weekly_remaining_percent": 35
+      },
+      "success_count": 16
+    },
+    {
+      "char_id": "YZ-XW-MGE-001",
+      "name": "星目羊",
+      "seed": 2307,
+      "chars": 1430,
+      "file": "hd_YZ-XW-MGE-001_2307.png",
+      "duration_s": 19.9,
+      "ok": true,
+      "quota_after": {
+        "current_interval_usage_count": 0,
+        "current_weekly_usage_count": 0,
+        "current_interval_remaining_percent": 13,
+        "current_weekly_remaining_percent": 34
+      },
+      "success_count": 17
+    },
+    {
+      "char_id": "YZ-MT-GRD-001",
+      "name": "麟甲羊",
+      "seed": 2308,
+      "chars": 1396,
+      "file": "hd_YZ-MT-GRD-001_2308.png",
+      "duration_s": 22.8,
+      "ok": true,
+      "quota_after": {
+        "current_interval_usage_count": 0,
+        "current_weekly_usage_count": 0,
+        "current_interval_remaining_percent": 13,
+        "current_weekly_remaining_percent": 34
+      },
+      "success_count": 18
+    },
+    {
+      "phase": "quota_after",
+      "quota": {
+        "current_interval_usage_count": 0,
+        "current_weekly_usage_count": 0,
+        "current_interval_remaining_percent": 13,
+        "current_weekly_remaining_percent": 34
+      }
+    },
+    {
+      "phase": "quota_before",
+      "quota": {
+        "current_interval_usage_count": 0,
+        "current_weekly_usage_count": 0,
+        "current_interval_remaining_percent": 8,
+        "current_weekly_remaining_percent": 34
+      }
+    },
+    {
+      "char_id": "YZ-XW-MGE-001",
+      "name": "星目羊",
+      "seed": 2309,
+      "chars": 1470,
+      "file": "hd_YZ-XW-MGE-001_2309.png",
+      "duration_s": 21.1,
+      "ok": true,
+      "quota_after": {
+        "current_interval_usage_count": 0,
+        "current_weekly_usage_count": 0,
+        "current_interval_remaining_percent": 8,
+        "current_weekly_remaining_percent": 34
+      },
+      "success_count": 19
+    },
+    {
+      "phase": "quota_after",
+      "quota": {
+        "current_interval_usage_count": 0,
+        "current_weekly_usage_count": 0,
+        "current_interval_remaining_percent": 8,
+        "current_weekly_remaining_percent": 34
+      }
+    }
+  ],
+  "success_count": 19
+}

@@ -3,68 +3,68 @@
 [ext_resource type="Script" path="res://ui/settlement.gd" id="1_settle"]
 
 [sub_resource type="LabelSettings" id="LS_title"]
-font_size = 16
+font_size = 32
 font_color = Color(0, 0.878431, 0.541176, 1)
 
 [sub_resource type="LabelSettings" id="LS_result"]
-font_size = 13
+font_size = 26
 font_color = Color(0.839216, 0.968627, 0.941176, 1)
 
 [sub_resource type="LabelSettings" id="LS_score"]
-font_size = 20
+font_size = 40
 font_color = Color(0, 0.878431, 0.541176, 1)
 
 [sub_resource type="LabelSettings" id="LS_hp"]
-font_size = 12
+font_size = 24
 font_color = Color(0, 0.878431, 0.541176, 1)
 
 [sub_resource type="LabelSettings" id="LS_info"]
-font_size = 10
+font_size = 20
 font_color = Color(0.498039, 0.658824, 0.619608, 1)
 
 [sub_resource type="LabelSettings" id="LS_best"]
-font_size = 11
+font_size = 22
 font_color = Color(0.498039, 0.658824, 0.619608, 1)
 
 [sub_resource type="StyleBoxFlat" id="SB_panel"]
 bg_color = Color(0.078431, 0.105882, 0.180392, 1)
-border_width_left = 1
-border_width_top = 1
-border_width_right = 1
-border_width_bottom = 1
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
 border_color = Color(0.117647, 0.227451, 0.290196, 1)
-corner_radius_top_left = 6
-corner_radius_top_right = 6
-corner_radius_bottom_right = 6
-corner_radius_bottom_left = 6
-content_margin_left = 16.0
-content_margin_top = 12.0
-content_margin_right = 16.0
-content_margin_bottom = 12.0
+corner_radius_top_left = 12
+corner_radius_top_right = 12
+corner_radius_bottom_right = 12
+corner_radius_bottom_left = 12
+content_margin_left = 32
+content_margin_top = 24
+content_margin_right = 32
+content_margin_bottom = 24
 
 [sub_resource type="StyleBoxFlat" id="SB_btn"]
 bg_color = Color(0.078431, 0.105882, 0.180392, 1)
-border_width_left = 1
-border_width_top = 1
-border_width_right = 1
-border_width_bottom = 1
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
 border_color = Color(0.117647, 0.227451, 0.290196, 1)
-corner_radius_top_left = 4
-corner_radius_top_right = 4
-corner_radius_bottom_right = 4
-corner_radius_bottom_left = 4
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
 
 [sub_resource type="StyleBoxFlat" id="SB_btn_hover"]
 bg_color = Color(0.117647, 0.164706, 0.254902, 1)
-border_width_left = 1
-border_width_top = 1
-border_width_right = 1
-border_width_bottom = 1
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
 border_color = Color(0, 0.878431, 0.541176, 1)
-corner_radius_top_left = 4
-corner_radius_top_right = 4
-corner_radius_bottom_right = 4
-corner_radius_bottom_left = 4
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
 
 [node name="Settlement" type="Control"]
 layout_mode = 3
@@ -93,20 +93,20 @@ grow_horizontal = 2
 grow_vertical = 2
 
 [node name="Panel" type="PanelContainer" parent="Center"]
-custom_minimum_size = Vector2(312, 0)
+custom_minimum_size = Vector2(624, 0)
 layout_mode = 2
 theme_override_styles/panel = SubResource("SB_panel")
 
 [node name="Margin" type="MarginContainer" parent="Center/Panel"]
 layout_mode = 2
-theme_override_constants/margin_left = 2
-theme_override_constants/margin_top = 2
-theme_override_constants/margin_right = 2
-theme_override_constants/margin_bottom = 2
+theme_override_constants/margin_left = 4
+theme_override_constants/margin_top = 4
+theme_override_constants/margin_right = 4
+theme_override_constants/margin_bottom = 4
 
 [node name="VBox" type="VBoxContainer" parent="Center/Panel/Margin"]
 layout_mode = 2
-theme_override_constants/separation = 6
+theme_override_constants/separation = 12
 
 [node name="TitleLabel" type="Label" parent="Center/Panel/Margin/VBox"]
 layout_mode = 2
@@ -133,14 +133,14 @@ text = "玩家血量 100"
 horizontal_alignment = 1
 
 [node name="Scroll" type="ScrollContainer" parent="Center/Panel/Margin/VBox"]
-custom_minimum_size = Vector2(0, 170)
+custom_minimum_size = Vector2(0, 340)
 layout_mode = 2
 size_flags_horizontal = 3
 
 [node name="Breakdown" type="VBoxContainer" parent="Center/Panel/Margin/VBox/Scroll"]
 layout_mode = 2
 size_flags_horizontal = 3
-theme_override_constants/separation = 3
+theme_override_constants/separation = 6
 
 [node name="InfoLabel" type="Label" parent="Center/Panel/Margin/VBox"]
 layout_mode = 2
@@ -155,10 +155,10 @@ text = "本地最高 0"
 
 [node name="Buttons" type="VBoxContainer" parent="Center/Panel/Margin/VBox"]
 layout_mode = 2
-theme_override_constants/separation = 4
+theme_override_constants/separation = 8
 
 [node name="AgainButton" type="Button" parent="Center/Panel/Margin/VBox/Buttons"]
-custom_minimum_size = Vector2(88, 28)
+custom_minimum_size = Vector2(176, 56)
 layout_mode = 2
 size_flags_horizontal = 4
 theme_override_styles/normal = SubResource("SB_btn")
@@ -167,7 +167,7 @@ theme_override_styles/pressed = SubResource("SB_btn_hover")
 text = "下一回合"
 
 [node name="ShareButton" type="Button" parent="Center/Panel/Margin/VBox/Buttons"]
-custom_minimum_size = Vector2(88, 28)
+custom_minimum_size = Vector2(176, 56)
 layout_mode = 2
 size_flags_horizontal = 4
 theme_override_styles/normal = SubResource("SB_btn")
@@ -176,7 +176,7 @@ theme_override_styles/pressed = SubResource("SB_btn_hover")
 text = "分享成绩"
 
 [node name="MenuButton" type="Button" parent="Center/Panel/Margin/VBox/Buttons"]
-custom_minimum_size = Vector2(88, 28)
+custom_minimum_size = Vector2(176, 56)
 layout_mode = 2
 size_flags_horizontal = 4
 theme_override_styles/normal = SubResource("SB_btn")

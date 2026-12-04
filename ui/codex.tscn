@@ -3,44 +3,44 @@
 [ext_resource type="Script" path="res://ui/codex.gd" id="1_codex"]
 
 [sub_resource type="LabelSettings" id="LS_title"]
-font_size = 18
+font_size = 36
 font_color = Color(0, 0.878431, 0.541176, 1)
 
 [sub_resource type="LabelSettings" id="LS_status"]
-font_size = 12
+font_size = 24
 font_color = Color(0.839216, 0.968627, 0.941176, 1)
 
 [sub_resource type="StyleBoxFlat" id="SB_btn"]
 bg_color = Color(0.078431, 0.105882, 0.180392, 1)
-border_width_left = 1
-border_width_top = 1
-border_width_right = 1
-border_width_bottom = 1
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
 border_color = Color(0.117647, 0.227451, 0.290196, 1)
-corner_radius_top_left = 4
-corner_radius_top_right = 4
-corner_radius_bottom_right = 4
-corner_radius_bottom_left = 4
-content_margin_left = 12.0
-content_margin_top = 8.0
-content_margin_right = 12.0
-content_margin_bottom = 8.0
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
+content_margin_left = 24
+content_margin_top = 16
+content_margin_right = 24
+content_margin_bottom = 16
 
 [sub_resource type="StyleBoxFlat" id="SB_btn_hover"]
 bg_color = Color(0.117647, 0.164706, 0.254902, 1)
-border_width_left = 1
-border_width_top = 1
-border_width_right = 1
-border_width_bottom = 1
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
 border_color = Color(0, 0.878431, 0.541176, 1)
-corner_radius_top_left = 4
-corner_radius_top_right = 4
-corner_radius_bottom_right = 4
-corner_radius_bottom_left = 4
-content_margin_left = 12.0
-content_margin_top = 8.0
-content_margin_right = 12.0
-content_margin_bottom = 8.0
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
+content_margin_left = 24
+content_margin_top = 16
+content_margin_right = 24
+content_margin_bottom = 16
 
 [node name="Codex" type="Control"]
 layout_mode = 3
@@ -58,14 +58,14 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
-theme_override_constants/margin_left = 16
-theme_override_constants/margin_top = 16
-theme_override_constants/margin_right = 16
-theme_override_constants/margin_bottom = 16
+theme_override_constants/margin_left = 32
+theme_override_constants/margin_top = 32
+theme_override_constants/margin_right = 32
+theme_override_constants/margin_bottom = 32
 
 [node name="VBox" type="VBoxContainer" parent="Margin"]
 layout_mode = 2
-theme_override_constants/separation = 10
+theme_override_constants/separation = 20
 
 [node name="Title" type="Label" parent="Margin/VBox"]
 layout_mode = 2
@@ -73,17 +73,17 @@ label_settings = SubResource("LS_title")
 text = "羊群图鉴"
 
 [node name="ItemList" type="ItemList" parent="Margin/VBox"]
-custom_minimum_size = Vector2(0, 200)
+custom_minimum_size = Vector2(0, 400)
 layout_mode = 2
 size_flags_vertical = 3
 
 [node name="DetailRow" type="HBoxContainer" parent="Margin/VBox"]
-custom_minimum_size = Vector2(0, 140)
+custom_minimum_size = Vector2(0, 280)
 layout_mode = 2
-theme_override_constants/separation = 10
+theme_override_constants/separation = 20
 
 [node name="Portrait" type="TextureRect" parent="Margin/VBox/DetailRow"]
-custom_minimum_size = Vector2(96, 96)
+custom_minimum_size = Vector2(192, 192)
 layout_mode = 2
 size_flags_vertical = 0
 expand_mode = 1
@@ -92,7 +92,7 @@ stretch_mode = 5
 [node name="Info" type="VBoxContainer" parent="Margin/VBox/DetailRow"]
 layout_mode = 2
 size_flags_horizontal = 3
-theme_override_constants/separation = 6
+theme_override_constants/separation = 12
 
 [node name="StatusLabel" type="Label" parent="Margin/VBox/DetailRow/Info"]
 layout_mode = 2
@@ -108,7 +108,7 @@ fit_content = true
 scroll_active = false
 
 [node name="BackButton" type="Button" parent="Margin/VBox"]
-custom_minimum_size = Vector2(0, 30)
+custom_minimum_size = Vector2(0, 60)
 layout_mode = 2
 theme_override_styles/normal = SubResource("SB_btn")
 theme_override_styles/hover = SubResource("SB_btn_hover")
