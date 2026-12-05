@@ -59,6 +59,7 @@ const MECH_SEED := 20261202
 const BASELINE_ARG := "--baseline"          # A1-9 基线表模式：-- --baseline
 const G10_ARG := "--g10"                      # T11 标定探针模式：-- --g10（只跑 G10 难度曲线组）
 const G23_ARG := "--g23"                      # 阶段 1 经济层探针模式：-- --g23（只跑 G5 金币账本 + G23 经济层组）
+const G28_ARG := "--g28"                      # 阶段 4c 打野探针模式：-- --g28（只跑 G28 打野分流组）
 const BASELINE_SEEDS := [20261202, 20261203, 20261204, 20261205, 20261206]
 const G10_DISTRIBUTION_SEEDS := [20261207, 20261208, 20261209, 20261210, 20261211]  # T11 分布验证新 seed
 const G10_BASE_WIN_MIN := 0.6    # 基线 5 seed 胜率下限（60%）
@@ -73,7 +74,7 @@ var _pass_count := 0
 var _group := "G0"
 var _group_checks: Dictionary = {}      # 断言组 → 本组实际执行的断言条数（防运行时错误静默中断）
 var _group_done: Dictionary = {}        # 断言组 → 是否执行到组尾（防运行时错误把整组静默中断）
-const ALL_GROUPS := ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9", "G10", "G11", "G12", "G13", "G14", "G15", "G16", "G17", "G18", "G19", "G20", "G21", "G22", "G23", "G24", "G25", "G26", "G27"]
+const ALL_GROUPS := ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9", "G10", "G11", "G12", "G13", "G14", "G15", "G16", "G17", "G18", "G19", "G20", "G21", "G22", "G23", "G24", "G25", "G26", "G27", "G28"]
 
 
 # ---------------------------------------------------------------- 断言工具
@@ -226,6 +227,15 @@ func _ready() -> void:
 			print("  FAILED -> " + f)
 		get_tree().quit(0 if _failures.is_empty() else 1)
 		return
+	# 阶段 4c 打野探针模式：只跑 G28（打野分流 / NeutralBuilder / 掉落 / Boss 口径），用于快速回归。
+	if G28_ARG in OS.get_cmdline_user_args():
+		_g28_stage4c()
+		print("--- G28 探针汇总 ---")
+		print("通过 %d / 失败 %d / 跳过 %d" % [_pass_count, _failures.size(), _skips.size()])
+		for f in _failures:
+			print("  FAILED -> " + f)
+		get_tree().quit(0 if _failures.is_empty() else 1)
+		return
 	print("=== T8 SMOKE START ===")
 	_g1_data()
 	_group_done["G1"] = true
@@ -290,6 +300,9 @@ func _ready() -> void:
 	# G27 阶段 4b：淘汰 + 名次（名次口径 / 玩家淘汰即结算 / 结算页展示 / submit_score 只增 rank / 存档 v2）。
 	_g27_stage4b()
 	_group_done["G27"] = true
+	# G28 阶段 4c：打野回合分流 / NeutralBuilder / 掉落 / Boss 口径统一。
+	_g28_stage4c()
+	_group_done["G28"] = true
 	_self_check()
 	print("--- 汇总 ---")
 	print("通过 %d / 失败 %d / 跳过 %d" % [_pass_count, _failures.size(), _skips.size()])
@@ -807,6 +820,8 @@ func _g5_economy() -> void:
 	var trim_ok := true
 	var ledger_ok := true
 	var strict_ok := true
+	var strict_rounds := 0
+	var trim_rounds := 0
 	var income_rounds := 0
 	var g5_win_streak := 0
 	var g5_loss_streak := 0
@@ -852,9 +867,15 @@ func _g5_economy() -> void:
 		var expect_gold := gold_pre + base_income + expect_bonus + expect_interest + expect_streak_bonus - expect_trim
 		if int(rd.get("gold_post_next", -1)) != expect_gold:
 			ledger_ok = false
-		# 严格式（存款封顶未触发时）：gold_post == gold_pre + base + win_bonus + interest + streak_bonus
-		if expect_trim != 0 or int(rd.get("gold_post_next", -1)) != (gold_pre + base_income + expect_bonus + expect_interest + expect_streak_bonus):
-			strict_ok = false
+		# 严格式（只统计存款封顶**未触发**的回合）：
+		# 阶段 4c 起打野掉落把余额推过 gold_cap，封顶没收会在正常对局里触发，
+		# 触发回合的账本由上面 ledger_ok 覆盖，这里不再要求「trim 恒为 0」。
+		if expect_trim == 0:
+			strict_rounds += 1
+			if int(rd.get("gold_post_next", -1)) != (gold_pre + base_income + expect_bonus + expect_interest + expect_streak_bonus):
+				strict_ok = false
+		else:
+			trim_rounds += 1
 	_check_eq("非末回合收入结算次数 = 9", income_rounds, 9)
 	# 只记录不断言：逐回合战前金币 + 收入明细（用于标定存款上限 / 利息 / 连胜奖励的体感影响）
 	var gold_seq := PackedStringArray()
@@ -872,7 +893,8 @@ func _g5_economy() -> void:
 	_check("连胜/连败奖励逐回合可复算（3 连 1 / 4 连 1 / 5-6 连 2 / 7 连及以上 3）", streak_ok)
 	_check("存款封顶没收额逐回合可复算（last_income.gold_trim）", trim_ok)
 	_check("金币账本自洽：进回合后金币 = 战前金币 + 收入（base + win_bonus + interest + streak_bonus - 存款封顶没收）", ledger_ok)
-	_check("金币账本严格式：gold_post == gold_pre + base + win_bonus + interest + streak_bonus（存款封顶未触发）", strict_ok)
+	_check("金币账本严格式（仅封顶未触发的 %d 个回合）：gold_post == gold_pre + base + win_bonus + interest + streak_bonus" % strict_rounds, strict_ok)
+	print("[INFO] G5 存款封顶触发回合数 = %d（阶段 4c 起打野掉落会推高余额）" % trim_rounds)
 
 	# 商店概率：固定 seed 抽 1000 次，费用档分布与配置偏差 ≤ ±3pp
 	var shop_script := _script(PATH_SHOP)
@@ -4195,7 +4217,7 @@ func _g18_drive(seed_value: int, stub: Object = null) -> Dictionary:
 ## G18 总入口（玩家血量与淘汰；R1 初始血量 / R2 扣血口径 / R4 复用 FINISHED / R5 载荷只增不改）。
 func _g18_player_hp() -> void:
 	_group = "G18"
-	if not _require([PATH_CONTROLLER], ["DataRegistry"]):
+	if not _require([PATH_CONTROLLER, PATH_NEUTRAL], ["DataRegistry"]):
 		return
 	var reg := _autoload("DataRegistry")
 	var balance: Dictionary = reg.get("balance")
@@ -4216,9 +4238,17 @@ func _g18_player_hp() -> void:
 	var win_case := _g18_one_round({"winner": 0, "alive_b": -1}, 1)
 	_check_eq("G18-2 赢回合扣血 = 0", int(win_case.get("loss", -1)), 0)
 	_check_eq("G18-2 赢回合血量不变（100）", int(win_case.get("hp", -1)), 100)
-	# 基础项 + 每个敌方存活棋子（1★）：1×1 + 3×(2+1) = 10
+	# 基础项 + 每个敌方存活棋子（1★）。
+	# 阶段 4c：第 1 回合是打野回合 —— 敌方是野怪波次（只数取 neutral.waves），
+	# 不再是 unit_cap_by_round 的 3 只。波次只数从配置读，断言不硬编码。
+	var nb := _script(PATH_NEUTRAL)
+	if nb == null:
+		_skip("G18 NeutralBuilder 脚本不可用")
+		return
+	var wave1 := int(nb.call("count_for", 1))
+	_check("G18-2 第 1 回合野怪波次只数 > 0（读自 balance.neutral.waves）", wave1 > 0)
 	var all_case := _g18_one_round({"winner": 1, "alive_b": -1}, 1)
-	_check_eq("G18-2 输回合扣血 = 基础项 1 + 3 个存活敌方×3", int(all_case.get("loss", -1)), 10)
+	_check_eq("G18-2 输回合扣血 = 基础项 1 + %d 个存活野怪×3" % wave1, int(all_case.get("loss", -1)), 1 + wave1 * 3)
 	# 每个敌方存活棋子逐项：存活 2 只（1★）→ 1 + 2×3 = 7
 	var two_case := _g18_one_round({"winner": 1, "alive_b": 2}, 1)
 	_check_eq("G18-2 存活 2 个敌方（1★）扣血 = 1 + 2×3", int(two_case.get("loss", -1)), 7)
@@ -6460,6 +6490,7 @@ func _g25_codex_link() -> void:
 
 const PATH_RNG_DERIVE := "res://core/game_loop/rng_derive.gd"
 const PATH_PLAYER_POOL := "res://core/game_loop/player_pool.gd"
+const PATH_NEUTRAL := "res://core/game_loop/neutral_builder.gd"
 
 
 func _g26_stage4a() -> void:
@@ -6929,3 +6960,327 @@ func _g27_stage4b() -> void:
 	_check_eq("G27-5 更好名次（3）覆盖（取 min）", r3, 3)
 	_check_eq("G27-5 更差名次（7）不覆盖（保持 3）", r7, 3)
 	_check_eq("G27-5 rank = 0（无记录）不覆盖", r0, 3)
+
+
+# ---------------------------------------------------------------- G28 阶段 4c（打野回合）
+
+## G28 驱动：跑整局，逐回合记录打野分流 / 配对 / 掉落 / 静默对局。
+## other_match_results 在 next_round() 里产生，所以要在 next_round 之后取。
+func _g28_drive(seed_value: int) -> Dictionary:
+	var ctrl_script := _script(PATH_CONTROLLER)
+	if ctrl_script == null:
+		return {}
+	var mc = ctrl_script.new()
+	mc.start_match(seed_value)
+	var rows: Array = []
+	var total_rounds := int(mc.total_rounds())
+	for r in range(1, total_rounds + 1):
+		var bought := true
+		while bought:
+			bought = false
+			for i in mc.shop_offers.size():
+				if mc.gold >= int(mc.shop_offers[i].get("cost", 1)):
+					if mc.buy_offer(i):
+						bought = true
+					break
+		_place_bench_by_range(mc)
+		var rec := {
+			"round": r,
+			"pve": bool(mc.is_pve_round()),
+			"neutral_match": bool(mc.is_neutral_match()),
+			"pairings": (mc.pairings as Array).duplicate(true),
+			"opponent": int(mc.current_opponent_id),
+			"enemy_count": mc.enemy_board.all_units().size(),
+			"gold_before": int(mc.gold),
+		}
+		mc.enter_prep()
+		mc.start_battle()
+		rec["won"] = bool(mc.last_battle_won)
+		rec["loss"] = int(mc.last_hp_loss)
+		rec["loot"] = (mc.last_loot as Dictionary).duplicate(true)
+		rec["gold_after"] = int(mc.gold)
+		rec["hp"] = int(mc.player_hp)
+		# 本轮开打前存活的 AI 数（静默对局应当恰好这么多场）。
+		var alive_ai := 0
+		for p in mc.pool.players:
+			var pd: Dictionary = p
+			if int(pd.get("id", 0)) != 0 and bool(pd.get("alive", true)):
+				alive_ai += 1
+		rec["alive_ai_before"] = alive_ai
+		mc.next_round()
+		# 淘汰路径不跑静默模拟，other_match_results 是上一轮的残留值 —— 不取。
+		rec["others"] = [] if bool(mc.eliminated) else (mc.other_match_results as Array).duplicate(true)
+		rows.append(rec)
+		if bool(mc.eliminated):
+			break
+	return {"rows": rows, "eliminated": bool(mc.eliminated), "mc": mc}
+
+
+## G28 总入口（阶段 4c：打野回合分流 / NeutralBuilder / 掉落 / Boss 口径统一）。
+func _g28_stage4c() -> void:
+	_group = "G28"
+	if not _require([PATH_CONTROLLER, PATH_NEUTRAL, PATH_OPPONENT, PATH_PLAYER_POOL], ["DataRegistry"]):
+		return
+	var reg := _autoload("DataRegistry")
+	var balance: Dictionary = reg.get("balance")
+	var nb := _script(PATH_NEUTRAL)
+	if nb == null:
+		_skip("G28 NeutralBuilder 脚本不可用")
+		return
+
+	# ---------------- G28-1 配置面与回合口径 ----------------
+	var ncfg: Dictionary = balance.get("neutral", {})
+	_check("G28-1 balance.neutral 段存在", balance.has("neutral"))
+	_check("G28-1 neutral.enabled = true", bool(nb.call("enabled")))
+	_check("G28-1 neutral.rounds 含 1/2/3", ncfg.get("rounds", []).size() == 3)
+	_check_eq("G28-1 every_from_round = 10", int(ncfg.get("every_from_round", 0)), 10)
+	_check_eq("G28-1 every_interval = 5", int(ncfg.get("every_interval", 0)), 5)
+	_check("G28-1 waves 非空", not (ncfg.get("waves", []) as Array).is_empty())
+
+	var ctrl_script := _script(PATH_CONTROLLER)
+	var probe = ctrl_script.new()
+	probe.start_match(MATCH_SEED)
+	var pve_flags := {}
+	for r in range(1, 21):
+		probe.round_num = r
+		pve_flags[r] = bool(probe.is_pve_round())
+	var expect_pve := {}
+	for r in range(1, 21):
+		expect_pve[r] = (r == 1 or r == 2 or r == 3 or r == 10 or r == 15 or r == 20)
+	_check("G28-1 回合口径：1/2/3 + 10 起每 5 的倍数（10/15/20）为打野", pve_flags == expect_pve)
+	probe.round_num = 4
+	_check("G28-1 第 4 回合不是打野回合", not bool(probe.is_pve_round()))
+	probe.round_num = 9
+	_check("G28-1 第 9 回合不是打野回合", not bool(probe.is_pve_round()))
+	# enabled = false → 全回合不打野（行为回到阶段 4b）。
+	var saved_enabled: Variant = ncfg.get("enabled")
+	ncfg["enabled"] = false
+	probe.round_num = 1
+	_check("G28-1 enabled=false → 第 1 回合不打野", not bool(probe.is_pve_round()))
+	ncfg["enabled"] = saved_enabled
+	probe.round_num = 1
+	_check("G28-1 配置复原后第 1 回合恢复打野", bool(probe.is_pve_round()))
+
+	# ---------------- G28-2 NeutralBuilder 波次 / 掉落表 ----------------
+	_check_eq("G28-2 第 1 回合波次只数 = 2", int(nb.call("count_for", 1)), 2)
+	_check_eq("G28-2 第 2 回合波次只数 = 3", int(nb.call("count_for", 2)), 3)
+	_check_eq("G28-2 第 10 回合波次只数 = 5", int(nb.call("count_for", 10)), 5)
+	_check_eq("G28-2 未配置回合回退 fallback（只数 1）", int(nb.call("count_for", 7)), 1)
+	var loot1: Dictionary = nb.call("loot_for", 1)
+	var loot10: Dictionary = nb.call("loot_for", 10)
+	_check_eq("G28-2 第 1 回合掉落金币 = 2", int(loot1.get("gold", -1)), 2)
+	_check_eq("G28-2 第 10 回合掉落金币 = 5", int(loot10.get("gold", -1)), 5)
+	_check_eq("G28-2 掉落 xp 默认 0（本轮不引入经验掉落）", int(loot1.get("xp", -1)), 0)
+	_check("G28-2 掉落表只有 gold / xp 两键（不含装备）",
+		loot1.size() == 2 and loot1.has("gold") and loot1.has("xp"))
+
+	# 确定性 + 只数 + 属性乘数。
+	var rng_a := RandomNumberGenerator.new()
+	rng_a.seed = 12345
+	var rng_b := RandomNumberGenerator.new()
+	rng_b.seed = 12345
+	var team_a: Array = nb.call("build", 2, rng_a)
+	var team_b: Array = nb.call("build", 2, rng_b)
+	_check_eq("G28-2 同种子两次生成只数一致", team_a.size(), 3)
+	var same := team_a.size() == team_b.size()
+	if same:
+		for i in team_a.size():
+			if str(team_a[i].get_id()) != str(team_b[i].get_id()) or int(team_a[i].star) != int(team_b[i].star):
+				same = false
+	_check("G28-2 同种子两次生成逐只一致（确定性）", same)
+	_check("G28-2 野怪 owner_side 恒为 1（敌方）", int(team_a[0].owner_side) == 1)
+	# 第 2 回合波次 hp_mult = 0.7 → 野怪血量低于同角色基础值。
+	var base_hp := 0.0
+	for cd in reg.get("characters"):
+		if str((cd as Dictionary).get("id", "")) == str(team_a[0].get_id()):
+			base_hp = float(((cd as Dictionary).get("stats", {}) as Dictionary).get("hp", 0.0))
+	_check("G28-2 波次 hp_mult 生效（野怪血量 = 基础 × 0.7）",
+		base_hp > 0.0 and absf(float(team_a[0].get_stat("hp")) - base_hp * 0.7) < 0.01)
+
+	# ---------------- G28-3 整局分流 ----------------
+	var run := _g28_drive(MATCH_SEED)
+	var rows: Array = run.get("rows", [])
+	_check("G28-3 整局驱动有逐回合记录", not rows.is_empty())
+	var pve_rows: Array = []
+	var pvp_rows: Array = []
+	for rec in rows:
+		if bool((rec as Dictionary).get("pve", false)):
+			pve_rows.append(rec)
+		else:
+			pvp_rows.append(rec)
+	_check_eq("G28-3 打野回合数 = 4（1/2/3/10）", pve_rows.size(), 4 if rows.size() == 10 else pve_rows.size())
+	_check_eq("G28-3 玩家配对回合数 = 6（4~9）", pvp_rows.size(), 6 if rows.size() == 10 else pvp_rows.size())
+	_check("G28-3 本局跑满 10 回合（4 打野 + 6 配对的前提）", rows.size() == 10)
+	var pve_ok := true
+	for rec in pve_rows:
+		var rd: Dictionary = rec
+		if not (rd.get("pairings", []) as Array).is_empty() or int(rd.get("opponent", 0)) != -1:
+			pve_ok = false
+		if not bool(rd.get("neutral_match", false)):
+			pve_ok = false
+	_check("G28-3 打野回合不配对任何玩家（pairings 空 + opponent = -1 + human_vs_neutral）", pve_ok)
+	var pvp_ok := true
+	for rec in pvp_rows:
+		var rd: Dictionary = rec
+		if (rd.get("pairings", []) as Array).is_empty() or int(rd.get("opponent", -1)) < 0:
+			pvp_ok = false
+		if bool(rd.get("neutral_match", true)):
+			pvp_ok = false
+	_check("G28-3 配对回合有对手且不是野怪", pvp_ok)
+	var count_ok := true
+	for rec in pve_rows:
+		var rd: Dictionary = rec
+		if int(rd.get("enemy_count", -1)) != int(nb.call("count_for", int(rd.get("round", 0)))):
+			count_ok = false
+	_check("G28-3 打野回合敌方只数 = 波次只数", count_ok)
+
+	# ---------------- G28-4 AI 侧静默打野 ----------------
+	# 末回合（第 10 回合）按 A2-2「玩家淘汰即结算 / 终局不模拟剩余对局」**不跑**静默模拟，
+	# other_match_results 是上一轮的残留值 —— 只检查非末回合的打野回合。
+	var total_rounds_cfg := int(balance.get("match_structure", {}).get("total_rounds", 10))
+	var others_ok := true
+	var neutral_marks := true
+	var ai_count_ok := true
+	var checked := 0
+	for rec in pve_rows:
+		var rd: Dictionary = rec
+		if int(rd.get("round", 0)) >= total_rounds_cfg:
+			continue
+		checked += 1
+		var others: Array = rd.get("others", [])
+		if others.is_empty():
+			others_ok = false
+		for o in others:
+			var od: Dictionary = o
+			if not bool(od.get("is_neutral", false)) or int(od.get("b_id", 0)) != -1:
+				neutral_marks = false
+		# 存活的 AI 各打一场野怪（8 人局满员时 = 7 场）。
+		if others.size() != int(rd.get("alive_ai_before", -1)):
+			ai_count_ok = false
+	_check("G28-4 打野回合每个存活 AI 各打一场野怪（%d 个非末回合打野回合）" % checked, others_ok and ai_count_ok and checked > 0)
+	_check("G28-4 打野回合静默对局全部标记 is_neutral 且 b_id = -1", neutral_marks)
+	var final_pve_others := 0
+	for rec in pve_rows:
+		if int((rec as Dictionary).get("round", 0)) >= total_rounds_cfg:
+			final_pve_others = ((rec as Dictionary).get("others", []) as Array).size()
+	_check("G28-4 末回合打野不跑静默模拟（A2-2：终局不模拟剩余对局）", final_pve_others <= 3)
+	var pvp_others_ok := true
+	for rec in pvp_rows:
+		var rd: Dictionary = rec
+		for o in rd.get("others", []):
+			if bool((o as Dictionary).get("is_neutral", false)):
+				pvp_others_ok = false
+	_check("G28-4 配对回合静默对局不含野怪标记", pvp_others_ok)
+
+	# ---------------- G28-5 掉落（只打赢才发） ----------------
+	var loot_ok := true
+	var gold_delta_ok := true
+	var non_pve_empty := true
+	for rec in rows:
+		var rd: Dictionary = rec
+		var loot: Dictionary = rd.get("loot", {})
+		var is_pve := bool(rd.get("pve", false))
+		if not is_pve:
+			if not loot.is_empty():
+				non_pve_empty = false
+			continue
+		var won := bool(rd.get("won", false))
+		var g := int(loot.get("gold", -1))
+		if won:
+			if not bool(loot.get("granted", false)) or g != int(nb.call("loot_for", int(rd.get("round", 0))).get("gold", -2)):
+				loot_ok = false
+			if int(rd.get("gold_after", 0)) - int(rd.get("gold_before", 0)) != g:
+				gold_delta_ok = false
+		else:
+			if bool(loot.get("granted", true)) or g != 0:
+				loot_ok = false
+			if int(rd.get("gold_after", 0)) != int(rd.get("gold_before", 0)):
+				gold_delta_ok = false
+	_check("G28-5 打野打赢才发掉落（输了 granted=false 且 gold=0）", loot_ok)
+	_check("G28-5 掉落金币确实进账（战前 → 战后差额 = 掉落额）", gold_delta_ok)
+	_check("G28-5 非打野回合 last_loot 恒为空字典（不动任何账本）", non_pve_empty)
+
+	# ---------------- G28-6 打野输了扣血（裁决 S4-5） ----------------
+	var pve_loss_ok := true
+	var pve_loss_seen := false
+	for rec in pve_rows:
+		var rd: Dictionary = rec
+		if bool(rd.get("won", true)):
+			if int(rd.get("loss", -1)) != 0:
+				pve_loss_ok = false
+		else:
+			pve_loss_seen = true
+			if int(rd.get("loss", 0)) <= 0:
+				pve_loss_ok = false
+	_check("G28-6 打野回合：赢扣 0 / 输必扣血（口径与玩家对手同公式）", pve_loss_ok)
+	print("[INFO] G28 本局打野回合是否出现过败场：%s" % str(pve_loss_seen))
+
+	# ---------------- G28-7 Boss 口径统一（>= 改严格等号） ----------------
+	var ob := _script(PATH_OPPONENT)
+	if ob == null:
+		_skip("G28 OpponentBuilder 脚本不可用")
+		return
+	var boss_cfg: Dictionary = (balance.get("opponent", {}) as Dictionary).get("boss", {})
+	var boss_round := int(boss_cfg.get("round", 10))
+	var cfg_at_boss: Dictionary = ob.call("_round_config", boss_round)
+	var cfg_after: Dictionary = ob.call("_round_config", boss_round + 1)
+	var cfg_before: Dictionary = ob.call("_round_config", boss_round - 1)
+	_check_eq("G28-7 boss_round 当回合取 Boss 覆盖（hp_mult）", float(cfg_at_boss.get("hp_mult", -1.0)), float(boss_cfg.get("hp_mult", -2.0)))
+	_check("G28-7 boss_round 之后不再当 Boss（严格等号）",
+		float(cfg_after.get("hp_mult", -1.0)) != float(boss_cfg.get("hp_mult", -2.0)))
+	_check("G28-7 boss_round 之前不取 Boss 覆盖",
+		float(cfg_before.get("hp_mult", -1.0)) != float(boss_cfg.get("hp_mult", -2.0)))
+	# 控制器侧 is_boss_round 也是严格等号，两处口径一致。
+	probe.round_num = boss_round + 1
+	_check("G28-7 is_boss_round 在 boss_round+1 为 false（与 OpponentBuilder 同口径）", not bool(probe.is_boss_round()))
+	probe.round_num = boss_round
+	_check("G28-7 is_boss_round 在 boss_round 为 true", bool(probe.is_boss_round()))
+
+	# ---------------- G28-8 _ai_hp_loss_for 取胜方单位（阶段 4c 修正） ----------------
+	# 胜方存活单位的星级必须取胜方那一侧；改前取的是败方，AI 对野怪时连只数都对不上。
+	probe.round_num = 5
+	var snap := {
+		"units_a": [{"star": 1}, {"star": 1}],
+		"units_b": [{"star": 3}, {"star": 3}],
+	}
+	var res_b_wins := {
+		"winner": 1,
+		"units": [
+			{"side": 1, "is_alive": true}, {"side": 1, "is_alive": true},
+			{"side": 0, "is_alive": false}, {"side": 0, "is_alive": false},
+		],
+	}
+	var res_a_wins := {
+		"winner": 0,
+		"units": [
+			{"side": 0, "is_alive": true}, {"side": 0, "is_alive": true},
+			{"side": 1, "is_alive": false}, {"side": 1, "is_alive": false},
+		],
+	}
+	# R2 公式：round × 1 + Σ(2 + 星级)。胜方 = b（3★×2）→ 5 + 2×(2+3) = 15。
+	_check_eq("G28-8 胜方为 b 时按 units_b 的星级计（5 + 2×(2+3) = 15）",
+		int(probe.call("_ai_hp_loss_for", snap, res_b_wins)), 15)
+	# 胜方 = a（1★×2）→ 5 + 2×(2+1) = 11。
+	_check_eq("G28-8 胜方为 a 时按 units_a 的星级计（5 + 2×(2+1) = 11）",
+		int(probe.call("_ai_hp_loss_for", snap, res_a_wins)), 11)
+
+	# ---------------- G28-9 奇数落单去打野（裁决 S4-3） ----------------
+	var pool_script := _script(PATH_PLAYER_POOL)
+	if pool_script == null:
+		_skip("G28 PlayerPool 脚本不可用")
+		return
+	var pool7 = pool_script.new()
+	pool7.setup(7, 100)
+	var pairs7: Array = pool7.pair_for_round(1, false)
+	_check_eq("G28-9 7 人（奇数）配对数 = 3", pairs7.size(), 3)
+	var odd := int(pool7.odd_one_out(pairs7))
+	_check("G28-9 7 人局有且只有 1 位落单", odd >= 0)
+	var seen := {}
+	for p in pairs7:
+		var arr: Array = p
+		seen[int(arr[0])] = true
+		seen[int(arr[1])] = true
+	_check("G28-9 落单者不在任何配对里", not seen.has(odd))
+	var pool8 = pool_script.new()
+	pool8.setup(8, 100)
+	_check_eq("G28-9 8 人局（偶数）无落单者", int(pool8.odd_one_out(pool8.pair_for_round(1, false))), -1)

@@ -18,6 +18,63 @@
     "enabled": true,
     "simulate_other_matches": true
   },
+  "neutral": {
+    "_comment": "打野回合（阶段 4c · 裁决 S4-3 / S4-4 / S4-5）。回合口径沿用已裁决的「第 1/2/3 回合与 10 起每 5 的倍数回合」；every_interval 缺省 5。waves = 独立波次表，**不读 opponent 进度档**（野怪强度与八人对手的成长曲线解耦）；ids 为空时从全角色池按 cost_odds 抽 —— 真正的野怪角色数据待 B 档补齐后填 ids，本轮不新建角色。掉落只给金币（+ 可选经验），**不含装备**（GDD 装备系统属未开工的规则扩展）。第 10 回合与 Boss 并存：野怪队按 Boss 强度生成（2★ / hp 0.40 / atk 0.50，与 opponent.boss 同值），玩家扣血照走 player_hp.boss_multiplier。波次数值为首版初值，标定归 A4 档。",
+    "_semantics": {
+      "rounds": "显式打野回合列表。",
+      "every_from_round / every_interval": "从 every_from_round 起每隔 every_interval 回合打野一次。",
+      "waves[].rounds": "波次生效回合：单值，或 [起, 止] 闭区间。",
+      "waves[].count": "本波野怪只数（0 = 空波次）。",
+      "waves[].star_weights": "星级权重表 {星级: 权重}；只有一项权重 > 0 时确定性取值且不消耗随机数。",
+      "waves[].cost_odds": "费用档权重 [1费, 2费, 3费]；null = 沿用玩家商店当回合概率。ids 非空时本项不生效。",
+      "waves[].ids": "角色 id 白名单（优先于 cost_odds）；为空 = 从全角色池抽。",
+      "waves[].hp_mult / atk_mult": "野怪全体基础属性乘数；1.0 = 严格 no-op。",
+      "waves[].loot": "打赢时发放 {gold, xp}；缺省取 loot_default。打野输了不给掉落。"
+    },
+    "enabled": true,
+    "rounds": [1, 2, 3],
+    "every_from_round": 10,
+    "every_interval": 5,
+    "loot_default": { "gold": 2, "xp": 0 },
+    "waves": [
+      {
+        "rounds": [1],
+        "count": 2,
+        "star_weights": { "1": 100, "2": 0, "3": 0 },
+        "cost_odds": [100, 0, 0],
+        "hp_mult": 0.55,
+        "atk_mult": 0.55,
+        "loot": { "gold": 2, "xp": 0 }
+      },
+      {
+        "rounds": [2],
+        "count": 3,
+        "star_weights": { "1": 100, "2": 0, "3": 0 },
+        "cost_odds": [100, 0, 0],
+        "hp_mult": 0.7,
+        "atk_mult": 0.7,
+        "loot": { "gold": 2, "xp": 0 }
+      },
+      {
+        "rounds": [3],
+        "count": 3,
+        "star_weights": { "1": 100, "2": 0, "3": 0 },
+        "cost_odds": [70, 30, 0],
+        "hp_mult": 0.85,
+        "atk_mult": 0.85,
+        "loot": { "gold": 3, "xp": 0 }
+      },
+      {
+        "rounds": [10],
+        "count": 5,
+        "star_weights": { "1": 0, "2": 100, "3": 0 },
+        "cost_odds": null,
+        "hp_mult": 0.4,
+        "atk_mult": 0.5,
+        "loot": { "gold": 5, "xp": 0 }
+      }
+    ]
+  },
   "population": {
     "_comment": "阶段 2 人口/经验：等级 = 可上场只数上限。每回合自然 +1 XP；准备阶段可花 xp_buy_cost 金买 xp_buy_amount XP。xp_to_next 为累计 XP 阈值（升到第 2/3/4 级所需累计 XP）。unit_cap_by_level 索引 = level-1。不买经验时玩家上限逐位复现 match_structure.unit_cap_by_round（G24-2 护栏），买经验才产生超额上限。",
     "enabled": true,

@@ -59,3 +59,17 @@ static func for_battle(match_seed: int, round_num: int, a_id: int, b_id: int) ->
 	var lo := mini(a_id, b_id)
 	var hi := maxi(a_id, b_id)
 	return derive(match_seed, ["battle", round_num, lo, hi])
+
+
+# --- 阶段 4c：打野回合用途键 ---
+
+## 野怪队：`derive(match_seed, "neutral", round)`。
+## 键里**不含 player_id** —— 同一回合全场所有玩家打同一波野怪（Dota Auto Chess 口径）。
+static func for_neutral(match_seed: int, round_num: int) -> RandomNumberGenerator:
+	return make_rng(match_seed, ["neutral", round_num])
+
+
+## 打野战斗种子：`derive(match_seed, "battle", "neutral", round, player_id)`。
+## 与 for_battle 的键空间不相交（多一个 "neutral" 字符串键），不会与任何玩家配对撞种子。
+static func for_neutral_battle(match_seed: int, round_num: int, player_id: int) -> int:
+	return derive(match_seed, ["battle", "neutral", round_num, player_id])
