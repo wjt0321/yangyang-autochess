@@ -152,6 +152,10 @@ func unit_cap_for_level(level: int) -> int:
 	var cap := int(caps[clampi(lv - 1, 0, caps.size() - 1)])
 	var b: Dictionary = DataRegistry.balance.get("board", {})
 	var cells := int(b.get("rows", 2)) * int(b.get("cols", 5))
+	# board.max_units_cap = 棋盘级人数硬顶（活配置；0 = 不额外封顶）。
+	var hard_cap := int(b.get("max_units_cap", 0))
+	if hard_cap > 0:
+		cap = mini(cap, hard_cap)
 	return mini(cap, cells)
 
 

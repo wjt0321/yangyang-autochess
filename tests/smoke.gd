@@ -6147,6 +6147,11 @@ func _g24_population() -> void:
 		if int(caps[i]) != int(caps_by_level[int(levels_caps[i]) - 1]):
 			lvl_ok = false
 	_check("G24-2 逐回合上限 == 等级派生上限（unit_cap_by_level）", lvl_ok)
+	# G24-2b 平行驱动等价护栏：G24 专用驱动（空购买计划）的整局 replay_hash 必须与基线驱动 _run_match 逐位一致。
+	# 作用：证明两条驱动的动作序列等价，防止日后 _run_match 改动后两条驱动各走各的、导致上方护栏失真。
+	var ref_run := _run_match(MATCH_SEED)
+	_check("G24-2b 平行驱动与基线驱动 _run_match 的逐回合 replay_hash 一致（防驱动漂移）",
+		(run_caps.get("hashes", []) as Array) == (ref_run.get("hashes", []) as Array))
 
 	# ---------------- G24-3 买经验：扣金币 / 加 XP / 溢出保留 ----------------
 	var cost := int(pop.get("xp_buy_cost", 0))
@@ -6181,6 +6186,10 @@ func _g24_population() -> void:
 	_check("G24-4 unit_cap_by_level 末值 %d ≤ 棋盘格数 %d" % [
 		int(caps_by_level[caps_by_level.size() - 1]), cells,
 	], int(caps_by_level[caps_by_level.size() - 1]) <= cells)
+	_check_eq("G24-4b board.max_units_cap（棋盘级硬顶，活配置）== unit_cap_by_level 末值",
+		int(bcfg.get("max_units_cap", 0)), int(caps_by_level[caps_by_level.size() - 1]))
+	_check("G24-4b 有效上限 ≤ board.max_units_cap（等级上限不越硬顶）",
+		int(caps_by_level[caps_by_level.size() - 1]) <= int(bcfg.get("max_units_cap", 0)))
 
 	# ---------------- G24-5 买经验不消耗 rng ----------------
 	var mc_a = ctrl_script.new()

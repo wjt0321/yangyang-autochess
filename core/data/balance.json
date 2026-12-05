@@ -84,10 +84,11 @@
     "soft_cap_optional": { "cost1": 24, "cost2": 16, "cost3": 10 }
   },
   "board": {
+    "_comment": "棋盘几何与人数上限。max_units_cap 已由死配置转为**活配置**：玩家上场上限 = min(population.unit_cap_by_level[等级], board.max_units_cap, 棋盘格数)，本值即棋盘级硬顶（与 population 段末值一致，阶段 3 改棋盘时一并调）。rows/cols = 棋盘格数，bench_slots = 板凳位数。",
     "rows": 2,
     "cols": 5,
     "max_units_start": 3,
-    "max_units_cap": 5,
+    "max_units_cap": 6,
     "bench_slots": 6
   },
   "opponent": {
