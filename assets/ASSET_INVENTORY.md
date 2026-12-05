@@ -43,6 +43,7 @@
   人工 QC（`assets/QC_CHECKLIST.md` 13 项逐张放大目检）：10 张 A2 + 10 张 A3 全部通过。**已知偏差（非本次引入）**：① 武器/面甲与 `art_direction` 的差异沿袭自 A4 源图（A4 本身即无弓/无爪/无面甲），A2/A3 与 A4 一致；② 朱羽羊、麟甲羊两张的画风比其余 8 只更扁平（模型重绘时降了细节）；③ 麟甲羊 A4 保留橙色描边辉光与脚下地面反光，与旧版持平。
 - **麟甲羊 A4 已按 `art_direction.horns`（鹿角状独角）重出**：新源 `assets/style_anchor/hd_batch/hd_YZ-MT-GRD-001_2308c.jpg`；旧源 `..._2308.png` 是双角，与 art_direction 不符，保留备查未删。
 - A5 帧量估算：10 角色 × 4 朝向 × (4 待机 + 4 攻击 + 3 技能 + 2 受击 + 2 阵亡) ≈ **600 帧** → 巨量产出，管线分配见 §5。
+- **A5 于 2026-12-06 B 档（B3-1）定为挂账占位（0 帧）**：主人指示本机资源被并行任务占用、且**不用付费视频 API**；同时实测确认 **A5 当前零消费点**（`asset_resolver.gd:31` 有 `res://assets/sprites/%s/frames/` 模板但全仓零调用；战斗表现走 `ui/battle_stage.gd` 的 Tween / CPUParticles2D / ColorRect 程序化动画）→ 不产帧不缺任何东西。**帧量可降到 ≈150**：实测 `grep -rn "flip\|朝向\|facing\|rotation" --include=*.gd ui/ core/` **零命中** —— 棋子不翻转不旋转，**4 朝向用不上**；建议只做单朝向 10 × (4+4+3+2+2) = 150 帧（阶段 3/4 若引入朝向再扩）。完整规格与阻塞见 `docs/review/2026-12-06-B档-A5至A8资产生产规格与阻塞.md`。
 - A9 依赖存档 schema（拆分任务 T6）。**2026-12-05 复核（T26）**：A9 载体是存档数据（GDD §10.3「图鉴收集记录 / 存档数据 / 本地最高星级」），schema（`characters.{id}.{max_star,best_score,unlocked}`）、图鉴页展示（`ui/codex.gd` 的「已录/未录」「已收录/未收录」）、autoload 自动绑定链路（`core/save/save_manager.gd` 的 `_process` → `_scan_controllers` → `bind_match_controller` → `record_match_result`）均已就位；**但 `match_finished` 载荷（`core/game_loop/match_controller.gd:645`）只含 `total`/`rounds`/`seed`/`final_win`/`eliminated`/`player_hp`/`rounds_played`/`player_level`/`final_unit_cap`，不含 `_extract_character_entries` 认的 `characters`/`roster`/`units`/`board`/`stars` 任一键** → 该函数恒返回空数组 → `update_character` 永不执行 → 收集记录永不写入（全局 `best_score` 因载荷含 `total` 仍正常）。`tests/smoke.gd` 对 A9 零断言（无 `update_character`/`record_match_result`/`unlocked`），故此前未被暴露。故 T26 先置 🟡（部分）而非 ✅。
   **2026-12-05 T28 修复（PR #37，已合并 `6af8de4`）**：① `match_controller.gd` 的 `match_finished` 载荷新增 `characters` 键（**只增不改**，既有 9 键全保留），由新增 `_final_roster_entries()` 供数（棋盘 row-major + 板凳序，**只含我方单位**，元素 `{id, star}`，纯读取、不耗随机数）；② `save_manager.gd` 的 `_extract_character_entries` 改为「源条目带 `score` 才写 `score` 键」，修掉**角色 `best_score` 恒为 0**（此前无条件写死 0，使 `record_match_result` 的 `entry.get("score", score)` 回退永远失效）。**新增 G25 断言组 21 条**覆盖载荷层 / 抽取层 / 写档层（含判别力断言 G25-5：无 `characters` 键 → 抽取必须为空），`tests/smoke.gd` 现 **752 / 0 / 0**；50 个 `replay_hash` 与 main 逐位一致。**故 10 只置 ✅。**
 - 赤尾羊 ID 已于 2026-12-02 归正 QH→QL（尾宿属苍龙七宿，火相仅七曜风味）。
@@ -85,6 +86,15 @@
 | COM-SC-001 | 棋盘霓虹道场背景 | assets/（场景目录待建） | ⬜ | mmx 关键帧+引擎 tiled |
 | COM-SC-002 | 主菜单背景 | 同上 | ⬜ | 同上 |
 
+> **2026-12-06 B 档（B3-2 / B3-3 / B3-4）实测结论 —— 本表 COM-FX / COM-UI / COM-AU 全部暂不生产**：
+> ① **零消费点**：`assets.fx` / `assets.icons` / `assets.audio` 三个字段**全仓零读取**（`grep -rn "COM-FX\|COM-UI\|COM-AU\|\.fx\b\|\.icons\b\|\.audio\b" --include=*.gd core/ ui/ platform/ tests/` → 空）；活消费点只有 A2 `codex_portrait`（`ui/codex.gd:80`）、A3 `shop_card`（`ui/shop_card.gd:46`）、A4 `sprite_sheet`（`ui/battle_stage.gd:663` / `ui/game.gd:355,623`）。
+> ② **无解析路径**：`core/assets/asset_resolver.gd:37-39` 的 `COMMON_PATHS` **只有 `COM-SPR-001`** → `COM-FX-*` / `COM-UI-*` / `COM-AU-*` 全部 unresolvable；`register()`（`:95`）存在但**零调用者**。
+> ③ **目录不存在**：`assets/` 下无 `fx/` / `icons/` / `audio/`（本轮**不创建**空目录）。
+> ④ **A6 贴图当前根本不需要**：`ui/battle_stage.gd:1511-1531` `_burst()` 的 `CPUParticles2D` **不设 `texture`**（靠 `scale_amount` 3–7 + `color` 出方块粒子），血条 / 护盾 / 闪白全是 `ColorRect` → 裁决「A6 = 引擎粒子为主」**已由代码满足**。
+> ⑤ **入库管线无法验收**：`tools/asset_intake_hd.py` 的 `resolve_hit` 断言要求 `AssetResolver.resolve` 命中正式路径（`fallback=false`）→ 现在生产必失败，属「无法验收的预投入」。
+> ⑥ **A7 无工具**：本机无音频生成 MCP（`magpie-image` 只有图片 / 视频，视频已禁用）；本机 ASR 不可用 → 挂账。
+> **将来要做的两处前置（都不在 B 档所有权内）**：`COMMON_PATHS` 补条目（`asset_resolver.gd` 属 **T7 资产解析**，不在 A/B 档任一侧 → 需 PR 提请裁决）+ `ui/` 消费点（A 档单写者）。规格表见 `docs/review/2026-12-06-B档-A5至A8资产生产规格与阻塞.md` §3.3 / §4.2。
+>
 > **2026-12-02 主会话裁决增补（交接清单 C2/A1）**：以上 FX-005~006 / AU-004~008 / UI-004~015 为职业/阵营徽记与技能音效预登记编号。characters JSON 的 `assets.fx/audio/icons` 旧式名→编号对照：`common_hit→COM-FX-001`、`common_shield→COM-FX-002`、`common_heal→COM-FX-003`、`common_burn→COM-FX-004`、`common_crit→COM-FX-005`、`common_debuff→COM-FX-006`；音频 `common_hit→COM-AU-002`、`common_skill_slash/fire/arcane/heal/shield→COM-AU-004~008`；`prof_<职业>→COM-UI-004~010`（CHG/GRD/HRD/ARC/ASA/MGE/SCT 顺序）、`camp_<阵营>→COM-UI-011~015`（QL/MT/QH/XW/BH 顺序）。**A1-2 编号转换已于 2026-12-04 执行**（分支 feat/t12-asset-intake）：10 个 characters JSON 的 `assets.fx/audio/icons` 旧式名已全量转编号；行为零变化（该三字段当前无代码消费点，`core/`+`ui/` grep 命中为零，转换工具只改这三项并自检禁改字段）。
 
 ## 4. 风格锚登记（暂定）
