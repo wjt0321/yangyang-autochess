@@ -4,6 +4,8 @@
 > 编号体系沿用 GDD v0.2 §10（归档：`docs/archive/羊羊自走棋_GDD_v0.2.md`）。配置内只写素材 ID，禁硬编码路径。
 > 状态图例：✅ 已入库｜🟡 占位/部分｜⬜ 待产｜🔒 阻塞（门未过）。
 > 状态列维护规则：状态列由 `tools/asset_intake.py update-inventory --asset-id <编号>` 维护；⬜→✅ 仅在该资产 QC 人工判定项全部通过、`AssetResolver.resolve` 命中正式路径（fallback=false / tint=WHITE）、落盘为真 PNG 且 `.import` 关键项与风格锚一致之后才可置 ✅。工具不自动判图，QC 判定须由人工用 `asset_intake.py qc` 录入。
+> **例外（A9，2026-12-05 T28 起）**：A9 的载体是**存档数据**而非图片资产（GDD §10.3「图鉴收集记录 / 存档数据 / 本地最高星级」），上述图片判据（QC 判图 / 真 PNG / `.import` 关键项 / 风格锚一致）**均不适用**。A9 置 ✅ 的判据 = 写档链路端到端可用 **且** 有断言覆盖（现为 G25 21 条，见 §2 末 A9 说明）。
+> 已知环境问题（2026-12-05 T26 实测）：`tools/asset_intake.py` 顶层 `from PIL import Image`，本机 python 未装 Pillow → 该工具当前**无法 import**，`update-inventory` / `qc` 子命令实际跑不起来；状态列暂时只能手工维护。另：该文件 `STATUS_WIP = "\u26a1"` 实际是 ⚡（U+26A1），与本清单图例的 🟡（U+1F7E1）**不是同一字符**；该常量目前零使用，但若用它写清单会写入图例外的字符。
 
 ## 1. 编号规则
 
@@ -17,16 +19,16 @@
 
 | 角色 ID | 名 / 营·职 | A1 | A2 | A3 | A4 | A5 | A6 | A7 | A8 | A9 |
 |---|---|---|---|---|---|---|---|---|---|---|
-| YZ-QL-CHG-001 | 青角羊·木·冲锋 | ✅ | ⬜ | ⬜ | ✅ | ⬜ | ⬜ | ⬜ | ⬜ | 🟡 |
-| YZ-QL-SCT-001 | 林驹羊·木·斥候 | ✅ | ⬜ |  | ✅ |  | ⬜ |  | ⬜ | 🟡 |
-| YZ-QL-ARC-001 | 赤尾羊·木·射手 | ✅ | ⬜ | ⬜ | ✅ | ⬜ | ⬜ | ⬜ | ⬜ | 🟡 |
-| YZ-QH-MGE-001 | 朱羽羊·火·法师 | ✅ | ⬜ | ⬜ | ✅ | ⬜ | ⬜ | ⬜ | ⬜ | 🟡 |
-| YZ-QH-ARC-002 | 鬼金羊·火·射手 | ✅ | ⬜ | ⬜ | ✅ | ⬜ | ⬜ | ⬜ | ⬜ | 🟡 |
-| YZ-XW-GRD-001 | 霜牙羊·水·守卫 | ✅ | ⬜ | ⬜ | ✅ | ⬜ | ⬜ | ⬜ | ⬜ | 🟡 |
-| YZ-XW-MGE-001 | 星目羊·水·法师 | ✅ | ⬜ | ⬜ | ✅ | ⬜ | ⬜ | ⬜ | ⬜ | 🟡 |
-| YZ-BH-ASA-001 | 金威羊·金·突击 | ✅ | ⬜ | ⬜ | ✅ | ⬜ | ⬜ | ⬜ | ⬜ | 🟡 |
-| YZ-MT-HRD-001 | 归牧羊·土·牧者 | ✅ | ⬜ | ⬜ | ✅ | ⬜ | ⬜ | ⬜ | ⬜ | 🟡 |
-| YZ-MT-GRD-001 | 麟甲羊·土·守卫 | ✅ | ⬜ | ⬜ | ✅ | ⬜ | ⬜ | ⬜ | ⬜ | 🟡 |
+| YZ-QL-CHG-001 | 青角羊·木·冲锋 | ✅ | ⬜ | ⬜ | ✅ | ⬜ | ⬜ | ⬜ | ⬜ | ✅ |
+| YZ-QL-SCT-001 | 林驹羊·木·斥候 | ✅ | ⬜ |  | ✅ |  | ⬜ |  | ⬜ | ✅ |
+| YZ-QL-ARC-001 | 赤尾羊·木·射手 | ✅ | ⬜ | ⬜ | ✅ | ⬜ | ⬜ | ⬜ | ⬜ | ✅ |
+| YZ-QH-MGE-001 | 朱羽羊·火·法师 | ✅ | ⬜ | ⬜ | ✅ | ⬜ | ⬜ | ⬜ | ⬜ | ✅ |
+| YZ-QH-ARC-002 | 鬼金羊·火·射手 | ✅ | ⬜ | ⬜ | ✅ | ⬜ | ⬜ | ⬜ | ⬜ | ✅ |
+| YZ-XW-GRD-001 | 霜牙羊·水·守卫 | ✅ | ⬜ | ⬜ | ✅ | ⬜ | ⬜ | ⬜ | ⬜ | ✅ |
+| YZ-XW-MGE-001 | 星目羊·水·法师 | ✅ | ⬜ | ⬜ | ✅ | ⬜ | ⬜ | ⬜ | ⬜ | ✅ |
+| YZ-BH-ASA-001 | 金威羊·金·突击 | ✅ | ⬜ | ⬜ | ✅ | ⬜ | ⬜ | ⬜ | ⬜ | ✅ |
+| YZ-MT-HRD-001 | 归牧羊·土·牧者 | ✅ | ⬜ | ⬜ | ✅ | ⬜ | ⬜ | ⬜ | ⬜ | ✅ |
+| YZ-MT-GRD-001 | 麟甲羊·土·守卫 | ✅ | ⬜ | ⬜ | ✅ | ⬜ | ⬜ | ⬜ | ⬜ | ✅ |
 
 - A4 🟡 = 通用占位 `COM-SPR-001` + 引擎阵营 tint；正式 sheet 待锚终定后生产。
 - **A4 已于 T24 换为高清插画风（256×256）**：锚图 = `assets/style_anchor/mmx_probe/hd_anchor_A_cel_2101.png`
@@ -35,7 +37,8 @@
   入库工具 = `tools/asset_intake_hd.py`（**不量化 / 不块对齐降采样**；墨线屏障抠图 + 脚底裁切 + 地面特效屏蔽）。
   生产口径与 QC 记录见 `docs/tasks/t14-asset-production.md` §HD 口径。
 - A5 帧量估算：10 角色 × 4 朝向 × (4 待机 + 4 攻击 + 3 技能 + 2 受击 + 2 阵亡) ≈ **600 帧** → 巨量产出，管线分配见 §5。
-- A9 依赖存档 schema（拆分任务 T6）。**2026-12-05 复核（T26）**：A9 载体是存档数据（GDD §10.3「图鉴收集记录 / 存档数据 / 本地最高星级」），schema（`characters.{id}.{max_star,best_score,unlocked}`）、图鉴页展示（`ui/codex.gd` 的「已录/未录」「已收录/未收录」）、autoload 自动绑定链路（`core/save/save_manager.gd` 的 `_process` → `_scan_controllers` → `bind_match_controller` → `record_match_result`）均已就位；**但 `match_finished` 载荷（`core/game_loop/match_controller.gd:645`）只含 `total`/`rounds`/`seed`/`final_win`/`eliminated`/`player_hp`/`rounds_played`/`player_level`/`final_unit_cap`，不含 `_extract_character_entries` 认的 `characters`/`roster`/`units`/`board`/`stars` 任一键** → 该函数恒返回空数组 → `update_character` 永不执行 → 收集记录永不写入（全局 `best_score` 因载荷含 `total` 仍正常）。`tests/smoke.gd` 对 A9 零断言（无 `update_character`/`record_match_result`/`unlocked`），故此前未被暴露。因此 10 只置 🟡（部分）而非 ✅。补齐需在结算载荷增加角色条目，属 `core/game_loop/` 所有权，不在本任务范围。
+- A9 依赖存档 schema（拆分任务 T6）。**2026-12-05 复核（T26）**：A9 载体是存档数据（GDD §10.3「图鉴收集记录 / 存档数据 / 本地最高星级」），schema（`characters.{id}.{max_star,best_score,unlocked}`）、图鉴页展示（`ui/codex.gd` 的「已录/未录」「已收录/未收录」）、autoload 自动绑定链路（`core/save/save_manager.gd` 的 `_process` → `_scan_controllers` → `bind_match_controller` → `record_match_result`）均已就位；**但 `match_finished` 载荷（`core/game_loop/match_controller.gd:645`）只含 `total`/`rounds`/`seed`/`final_win`/`eliminated`/`player_hp`/`rounds_played`/`player_level`/`final_unit_cap`，不含 `_extract_character_entries` 认的 `characters`/`roster`/`units`/`board`/`stars` 任一键** → 该函数恒返回空数组 → `update_character` 永不执行 → 收集记录永不写入（全局 `best_score` 因载荷含 `total` 仍正常）。`tests/smoke.gd` 对 A9 零断言（无 `update_character`/`record_match_result`/`unlocked`），故此前未被暴露。故 T26 先置 🟡（部分）而非 ✅。
+  **2026-12-05 T28 修复（PR #37，已合并 `6af8de4`）**：① `match_controller.gd` 的 `match_finished` 载荷新增 `characters` 键（**只增不改**，既有 9 键全保留），由新增 `_final_roster_entries()` 供数（棋盘 row-major + 板凳序，**只含我方单位**，元素 `{id, star}`，纯读取、不耗随机数）；② `save_manager.gd` 的 `_extract_character_entries` 改为「源条目带 `score` 才写 `score` 键」，修掉**角色 `best_score` 恒为 0**（此前无条件写死 0，使 `record_match_result` 的 `entry.get("score", score)` 回退永远失效）。**新增 G25 断言组 21 条**覆盖载荷层 / 抽取层 / 写档层（含判别力断言 G25-5：无 `characters` 键 → 抽取必须为空），`tests/smoke.gd` 现 **752 / 0 / 0**；50 个 `replay_hash` 与 main 逐位一致。**故 10 只置 ✅。**
 - 赤尾羊 ID 已于 2026-12-02 归正 QH→QL（尾宿属苍龙七宿，火相仅七曜风味）。
 
 ## 3. 通用资产
