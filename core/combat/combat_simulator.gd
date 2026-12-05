@@ -89,9 +89,12 @@ static func simulate(snapshot: Dictionary, seed: int) -> Dictionary:
 	var final_tick := 0
 	var elapsed := 0.0
 	var overtime_logged := false
-	for tick in range(1, MAX_TICKS + 1):
+	# 阶段 4a（A1-14）：tick 步长与上限改读 balance.combat（缺省回退原常量）。
+	var step_sec := tick_seconds()
+	var tick_limit := max_ticks()
+	for tick in range(1, tick_limit + 1):
 		final_tick = tick
-		elapsed = float(tick) * TICK_SECONDS
+		elapsed = float(tick) * step_sec
 		var modifiers := overtime_modifiers(elapsed)
 		# T13a A1-1.7：加时开始记一条 overtime_start（回放器不靠时间推算档位）。
 		if not overtime_logged and int(modifiers.get("level", 0)) > 0:
@@ -229,7 +232,7 @@ static func _has_living(units: Array) -> bool:
 static func _tick_status(unit: Dictionary, tick: int, elapsed: float, log: Array) -> void:
 	if int(unit.attack_speed_stacks) <= 0:
 		return
-	unit["buff_remaining"] = float(unit.buff_remaining) - TICK_SECONDS
+	unit["buff_remaining"] = float(unit.buff_remaining) - tick_seconds()
 	if float(unit.buff_remaining) <= EPSILON:
 		unit["buff_remaining"] = 0.0
 		unit["attack_speed_stacks"] = 0
@@ -259,7 +262,7 @@ static func _tick_move(unit: Dictionary, enemies: Array, units: Array, board: Di
 	# 间隔非整数倍时（如移速被动 0.5 ÷ 1.2 = 0.4167s），超出量带入下一轮 → 移速真正生效。
 	var remaining := float(unit.get("move_remaining", 0.0))
 	var ready_now := remaining <= EPSILON
-	remaining -= TICK_SECONDS
+	remaining -= tick_seconds()
 	unit["move_remaining"] = remaining
 	if remaining > EPSILON:
 		return
@@ -275,13 +278,14 @@ static func _tick_move(unit: Dictionary, enemies: Array, units: Array, board: Di
 	if target == null:
 		unit["move_remaining"] = 0.0
 		return
-	var side := int(unit.get("side", 0))
+	# 所在侧（board_side）：跨到敌方棋盘的单位按其实际所在侧算移动边界。
+	var side := Targets.board_side_of(unit)
 	var rows := maxi(1, int(board.get("rows", 2)))
 	var cols := maxi(1, int(board.get("cols", 5)))
 	var occupied := Targets.occupied_cells(units)
 	var from_cell: Vector2i = unit.get("cell", Vector2i.ZERO)
 	var to_cell := from_cell
-	var target_side := int(target.get("side", 1 - side))
+	var target_side := Targets.board_side_of(target)
 	for i in step_cells:
 		var next_cell := Targets.step_towards(side, to_cell, target_side, target.get("cell", Vector2i.ZERO), rows, cols, occupied)
 		if next_cell == to_cell:
@@ -320,7 +324,7 @@ static func _effective_reach(unit: Dictionary) -> float:
 
 static func _tick_attack(unit: Dictionary, enemies: Array, tick: int, elapsed: float, log: Array, rng: RandomNumberGenerator, modifiers: Dictionary, element_mods: Dictionary, mechanic_effects: Array, camp_elements: Dictionary) -> void:
 	var speed := (1.0 + float(unit.attack_speed_value) * int(unit.attack_speed_stacks)) * float(modifiers.attack_speed)
-	unit["attack_remaining"] = float(unit.attack_remaining) - TICK_SECONDS * speed
+	unit["attack_remaining"] = float(unit.attack_remaining) - tick_seconds() * speed
 	if float(unit.attack_remaining) > EPSILON:
 		return
 	var stats: Dictionary = unit.stats
@@ -372,7 +376,7 @@ static func _tick_regen(unit: Dictionary, tick: int, elapsed: float, log: Array,
 	var rate := float(unit.get("hp_regen", 0.0))
 	if rate <= 0.0 or not bool(unit.get("is_alive", false)):
 		return
-	var heal := float(unit.max_hp) * rate * TICK_SECONDS
+	var heal := float(unit.max_hp) * rate * tick_seconds()
 	# T13d A2：受疗乘区 = 1 + (羁绊受疗加成 + 被动受疗光环 aura_heal_received)。
 	var heal_received := 1.0 + Status.heal_bonus(unit)
 	var gen_bonus := Effects.generating_bonus(unit, element_mods)
@@ -693,7 +697,7 @@ static func _tick_skill(unit: Dictionary, enemies: Array, units: Array, board: D
 	var active: Dictionary = unit.skill_active
 	if active.is_empty() or active.get("trigger", "") != "cooldown":
 		return
-	unit["skill_remaining"] = float(unit.skill_remaining) - TICK_SECONDS
+	unit["skill_remaining"] = float(unit.skill_remaining) - tick_seconds()
 	if float(unit.skill_remaining) > EPSILON:
 		return
 	var effect := str(active.get("effect_type", ""))
@@ -791,13 +795,13 @@ static func _backline_lowest_hp(enemies: Array) -> Array:
 
 ## 射程内攻击力最高的敌方；并列取数组序第一个。
 static func _highest_atk_in_range(unit: Dictionary, enemies: Array, skill_range: float) -> Array:
-	var origin := Targets.battle_cell(int(unit.get("side", 0)), unit.get("cell", Vector2i.ZERO))
+	var origin := Targets.battle_cell(Targets.board_side_of(unit), unit.get("cell", Vector2i.ZERO))
 	var best: Dictionary = {}
 	var best_atk := -INF
 	for enemy: Dictionary in enemies:
 		if not bool(enemy.get("is_alive", false)):
 			continue
-		var ecell := Targets.battle_cell(int(enemy.get("side", 0)), enemy.get("cell", Vector2i.ZERO))
+		var ecell := Targets.battle_cell(Targets.board_side_of(enemy), enemy.get("cell", Vector2i.ZERO))
 		if float(Targets.grid_distance(origin, ecell)) > skill_range:
 			continue
 		var estats: Dictionary = enemy.get("stats", {})
@@ -817,12 +821,12 @@ static func _cluster_targets(enemies: Array, params: Dictionary) -> Array:
 	for enemy: Dictionary in enemies:
 		if not bool(enemy.get("is_alive", false)):
 			continue
-		var ecell := Targets.battle_cell(int(enemy.get("side", 0)), enemy.get("cell", Vector2i.ZERO))
+		var ecell := Targets.battle_cell(Targets.board_side_of(enemy), enemy.get("cell", Vector2i.ZERO))
 		var count := 0
 		for other: Dictionary in enemies:
 			if not bool(other.get("is_alive", false)):
 				continue
-			var ocell := Targets.battle_cell(int(other.get("side", 0)), other.get("cell", Vector2i.ZERO))
+			var ocell := Targets.battle_cell(Targets.board_side_of(other), other.get("cell", Vector2i.ZERO))
 			if Targets.grid_distance(ecell, ocell) <= radius:
 				count += 1
 		if count > best_count:
@@ -830,12 +834,12 @@ static func _cluster_targets(enemies: Array, params: Dictionary) -> Array:
 			center = enemy
 	if center.is_empty():
 		return []
-	var ccell := Targets.battle_cell(int(center.get("side", 0)), center.get("cell", Vector2i.ZERO))
+	var ccell := Targets.battle_cell(Targets.board_side_of(center), center.get("cell", Vector2i.ZERO))
 	var out: Array = []
 	for other: Dictionary in enemies:
 		if not bool(other.get("is_alive", false)):
 			continue
-		var ocell := Targets.battle_cell(int(other.get("side", 0)), other.get("cell", Vector2i.ZERO))
+		var ocell := Targets.battle_cell(Targets.board_side_of(other), other.get("cell", Vector2i.ZERO))
 		if Targets.grid_distance(ccell, ocell) <= radius:
 			out.append(other)
 	return out
@@ -868,12 +872,12 @@ static func _ally_lowest_hp(units: Array, side: int) -> Array:
 
 ## 以自身为中心、战场曼哈顿距离 ≤1 的全部存活敌方。
 static func _around_enemies(unit: Dictionary, enemies: Array) -> Array:
-	var origin := Targets.battle_cell(int(unit.get("side", 0)), unit.get("cell", Vector2i.ZERO))
+	var origin := Targets.battle_cell(Targets.board_side_of(unit), unit.get("cell", Vector2i.ZERO))
 	var out: Array = []
 	for enemy: Dictionary in enemies:
 		if not bool(enemy.get("is_alive", false)):
 			continue
-		var ecell := Targets.battle_cell(int(enemy.get("side", 0)), enemy.get("cell", Vector2i.ZERO))
+		var ecell := Targets.battle_cell(Targets.board_side_of(enemy), enemy.get("cell", Vector2i.ZERO))
 		if Targets.grid_distance(origin, ecell) <= 1:
 			out.append(enemy)
 	return out
@@ -945,8 +949,8 @@ static func _dash_towards(unit: Dictionary, target: Dictionary, cells: int, unit
 	var occupied := Targets.occupied_cells(units)
 	var from_cell: Vector2i = unit.get("cell", Vector2i.ZERO)
 	var to_cell := from_cell
-	var side := int(unit.get("side", 0))
-	var target_side := int(target.get("side", 1 - side))
+	var side := Targets.board_side_of(unit)
+	var target_side := Targets.board_side_of(target)
 	for i in cells:
 		var next_cell := Targets.step_towards(side, to_cell, target_side, target.get("cell", Vector2i.ZERO), rows, cols, occupied)
 		if next_cell == to_cell:
@@ -990,9 +994,10 @@ static func _skill_blink(unit: Dictionary, target: Dictionary, units: Array, boa
 static func _blink_landing(unit: Dictionary, target: Dictionary, units: Array, board: Dictionary) -> Dictionary:
 	var rows := maxi(1, int(board.get("rows", 2)))
 	var cols := maxi(1, int(board.get("cols", 5)))
-	var side := int(unit.get("side", 0))
+	# 落点所在侧（board_side）：已跨到敌方棋盘的单位继续在敌方棋盘内找落点。
+	var side := Targets.board_side_of(unit)
 	var tcell: Vector2i = target.get("cell", Vector2i.ZERO)
-	var tbattle := Targets.battle_cell(int(target.get("side", 0)), tcell)
+	var tbattle := Targets.battle_cell(Targets.board_side_of(target), tcell)
 	var occupied := Targets.occupied_cells(units)
 	var candidates: Array = []
 	for x in cols:
@@ -1038,8 +1043,8 @@ static func _skill_pierce(unit: Dictionary, target: Dictionary, enemies: Array, 
 ## 穿透次级目标：从主目标格起沿格向量方向逐格向后扫（最多 2 格），取第一个存活的敌方单位。
 ## 格向量为 0（攻击者与主目标同格）→ 无次级目标。
 static func _pierce_secondary(unit: Dictionary, target: Dictionary, enemies: Array) -> Variant:
-	var from_cell := Targets.battle_cell(int(unit.get("side", 0)), unit.get("cell", Vector2i.ZERO))
-	var to_cell := Targets.battle_cell(int(target.get("side", 0)), target.get("cell", Vector2i.ZERO))
+	var from_cell := Targets.battle_cell(Targets.board_side_of(unit), unit.get("cell", Vector2i.ZERO))
+	var to_cell := Targets.battle_cell(Targets.board_side_of(target), target.get("cell", Vector2i.ZERO))
 	var dx := to_cell.x - from_cell.x
 	var dy := to_cell.y - from_cell.y
 	if dx == 0 and dy == 0:
@@ -1051,7 +1056,7 @@ static func _pierce_secondary(unit: Dictionary, target: Dictionary, enemies: Arr
 		for enemy: Dictionary in enemies:
 			if not bool(enemy.get("is_alive", false)):
 				continue
-			var ecell := Targets.battle_cell(int(enemy.get("side", 0)), enemy.get("cell", Vector2i.ZERO))
+			var ecell := Targets.battle_cell(Targets.board_side_of(enemy), enemy.get("cell", Vector2i.ZERO))
 			if ecell == probe:
 				return enemy
 	return null
@@ -1331,19 +1336,59 @@ static func _unit_state(unit: Dictionary) -> Dictionary:
 	}
 
 
+## 加时赛修正（阶段 4a · A1-14：数值改读 balance.combat，原硬编码常量已废止）。
+## 读不到配置时回退到原硬编码值（25.0 / 15.0 / 33.0 / 1.08），保证旧断言与旧行为不破。
+## ⚠️ tests/smoke.gd 的 G11-1 硬断言 `overtime_start 的 time = 25.0` —— 改 balance.combat.overtime_start_sec 必须同步该断言。
 static func overtime_modifiers(elapsed: float) -> Dictionary:
+	var cfg: Dictionary = _combat_config()
+	var start := float(cfg.get("overtime_start_sec", OVERTIME_START))
+	var window := float(cfg.get("overtime_max_sec", OVERTIME_WINDOW))
+	var cc_at := float(cfg.get("overtime_cc_immune_after_sec", OVERTIME_CC_IMMUNE_AT))
+	var dmg_mult := float(cfg.get("overtime_dmg_mult_per_sec", 1.08))
+	var heal_decay := float(cfg.get("overtime_heal_decay_per_sec", 0.10))
+	var heal_cap := float(cfg.get("overtime_heal_decay_cap", 0.60))
 	var level := 0
-	if elapsed >= OVERTIME_START:
-		var overtime_elapsed := clampf(elapsed - OVERTIME_START, 0.0, OVERTIME_WINDOW)
+	if elapsed >= start:
+		var overtime_elapsed := clampf(elapsed - start, 0.0, window)
 		level = mini(15, int(floor(overtime_elapsed + EPSILON)) + 1)
-	var damage := 1.0 if level == 0 else pow(1.08, float(level))
+	var damage := 1.0 if level == 0 else pow(dmg_mult, float(level))
 	return {
 		"level": level,
 		"damage": damage,
 		"attack_speed": damage,
-		"healing": maxf(0.4, 1.0 - 0.1 * float(level)),
-		"cc_immune": elapsed >= OVERTIME_CC_IMMUNE_AT,
+		"healing": maxf(1.0 - heal_cap, 1.0 - heal_decay * float(level)),
+		"cc_immune": elapsed >= cc_at,
 	}
+
+
+## balance.combat 配置段（阶段 4a · A1-14：让 12 个键从死配置变活配置）。
+## DataRegistry 不可用时返回空字典 → 调用方回退硬编码默认值。
+static func _combat_config() -> Dictionary:
+	var root := Engine.get_main_loop()
+	if root == null:
+		return {}
+	var registry: Node = root.root.get_node_or_null("DataRegistry")
+	if registry == null:
+		return {}
+	var balance: Variant = registry.get("balance")
+	if balance is Dictionary:
+		return (balance as Dictionary).get("combat", {})
+	return {}
+
+
+## tick 步长（阶段 4a · A1-14：读 balance.combat.tick_sec，缺省 0.1）。
+static func tick_seconds() -> float:
+	return float(_combat_config().get("tick_sec", TICK_SECONDS))
+
+
+## 最大 tick 数（阶段 4a · A1-14：读 balance.combat.time_limit_sec / tick_sec，缺省 400）。
+static func max_ticks() -> int:
+	var cfg := _combat_config()
+	var limit := float(cfg.get("time_limit_sec", 40.0))
+	var step := float(cfg.get("tick_sec", TICK_SECONDS))
+	if step <= 0.0:
+		return MAX_TICKS
+	return maxi(1, int(roundf(limit / step)))
 
 
 static func canonical_json(value: Variant) -> String:

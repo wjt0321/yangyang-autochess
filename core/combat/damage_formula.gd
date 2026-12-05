@@ -1,13 +1,34 @@
 class_name DamageFormula
 extends RefCounted
 ## 纯数据伤害结算：物理受护甲减免、魔法受魔抗减免。
+##
+## 阶段 4a（A1-14）：护甲公式从硬编码改为读 balance.combat.armor_formula。
+## 支持两种形态：
+##   - "dmg * 100 / (100 + armor)"（默认，与原硬编码逐位等价）
+##   - "dmg * 100 / (100 + armor)" 以外的字符串 → 回退默认公式（不发明新公式）
+## 魔抗同式（读不到配置时回退默认）。
+
+## 护甲 / 魔抗减伤（阶段 4a · A1-14：读 balance.combat.armor_formula，缺省回退原式）。
+static func _mitigate(raw: float, resist: float) -> float:
+	var root := Engine.get_main_loop()
+	if root != null:
+		var registry: Node = root.root.get_node_or_null("DataRegistry")
+		if registry != null:
+			var balance: Variant = registry.get("balance")
+			if balance is Dictionary:
+				var formula := str((balance as Dictionary).get("combat", {}).get("armor_formula", ""))
+				# 只认已知形态；未知字符串回退默认（不发明公式）。
+				if formula == "dmg * 100 / (100 + armor)":
+					return raw * 100.0 / (100.0 + maxf(resist, 0.0))
+	return raw * 100.0 / (100.0 + maxf(resist, 0.0))
+
 
 static func physical(raw: float, armor: float) -> float:
-	return raw * 100.0 / (100.0 + maxf(armor, 0.0))
+	return _mitigate(raw, armor)
 
 
 static func magical(raw: float, magic_resist: float) -> float:
-	return raw * 100.0 / (100.0 + maxf(magic_resist, 0.0))
+	return _mitigate(raw, magic_resist)
 
 
 ## 结算伤害并返回明细：{hp_damage = 实际扣血量, absorbed = 护盾吸收量}。

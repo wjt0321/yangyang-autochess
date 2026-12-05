@@ -11,8 +11,10 @@ extends RefCounted
 ##   （作用于普攻与技能伤害；持续时间走 balance.json combat_mechanics.atk_buff_short）。
 ## - `heal_over_time`（牧者 tier2，trigger=round_start，value=每秒回复最大生命比例）：开战瞬间全队挂
 ##   持续治疗（战斗层无回合概念，round_start 视作开战瞬间）。
-## - `charge_on_battle_start`（冲锋 tier2，value=冲刺格数）：开战瞬间向最近敌人冲刺（纯位移，不带伤害）。
-## - `jump_to_backline`（斥候 tier2，value=目标行号）：开战瞬间跳到该行（纯位移，不带伤害）。
+## - `charge_on_battle_start`（冲锋 tier2，value=冲刺格数）：开战瞬间向最近敌人冲刺，
+##   并对冲刺目标造成**冲撞伤害**（裁决 T10-④；数值走 balance.combat_mechanics.charge）。
+## - `jump_to_backline`（斥候 tier2）：开战瞬间跳到**敌方后排**（裁决 T10-⑤，GDD「位移绕后突袭」）。
+##   原口径 value=目标行号（跳己方后排）已废止 —— 实测该口径下敌方斥候 5 seed 只释放 3 次（近乎无目标）。
 ##
 ## 数值来源：balance.json → `combat_mechanics`（占位起步值，PR「数值提案表」逐条列出）。
 ## 确定性纪律：遍历按数组序（单位序 / effects 序）；**本层不引入任何随机源**
@@ -27,8 +29,22 @@ const Damage = preload("res://core/combat/damage_formula.gd")
 const Targets = preload("res://core/combat/target_selector.gd")
 const EventLog = preload("res://core/combat/combat_event_log.gd")
 
-## 战斗 tick 步长（与 combat_simulator.TICK_SECONDS 一致；此处不反向引用以免 preload 环）。
+## 战斗 tick 步长（阶段 4a · A1-14：读 balance.combat.tick_sec，缺省 0.1）。
+## 此处不反向 preload combat_simulator 以免环依赖，改用同源配置读取。
 const TICK_SECONDS := 0.1
+
+
+static func tick_seconds() -> float:
+	var root := Engine.get_main_loop()
+	if root == null:
+		return TICK_SECONDS
+	var registry: Node = root.root.get_node_or_null("DataRegistry")
+	if registry == null:
+		return TICK_SECONDS
+	var balance: Variant = registry.get("balance")
+	if balance is Dictionary:
+		return float((balance as Dictionary).get("combat", {}).get("tick_sec", TICK_SECONDS))
+	return TICK_SECONDS
 
 const EFFECT_BURN := "attack_apply_burn"
 const EFFECT_SPREAD := "burn_spread_on_tick"
@@ -227,7 +243,7 @@ static func tick_statuses(unit: Dictionary, element_mods: Dictionary, modifiers:
 		if dps <= 0.0:
 			continue
 		# T13d A2：减伤乘区（灼烧 DoT 同样吃减伤；无被动来源时乘子恒为 1）。
-		var amount := dps * TICK_SECONDS
+		var amount := dps * tick_seconds()
 		amount *= damage_reduction_multiplier(unit, log, tick, elapsed)
 		var hit := Damage.apply_detailed(unit, amount, true, 0.0)
 		var fields := {}
@@ -248,7 +264,7 @@ static func tick_statuses(unit: Dictionary, element_mods: Dictionary, modifiers:
 	# 持续治疗（受疗加成 / 五行相生 / 加时衰减照常生效）
 	var hot_ratio := Status.hot_ratio(unit)
 	if hot_ratio > 0.0:
-		var heal := float(unit.get("max_hp", 0.0)) * hot_ratio * TICK_SECONDS
+		var heal := float(unit.get("max_hp", 0.0)) * hot_ratio * tick_seconds()
 		# T13d A2：受疗乘区 = 1 + (羁绊受疗加成 + 被动受疗光环 aura_heal_received)。
 		var heal_received := 1.0 + Status.heal_bonus(unit)
 		var gen_bonus := Effects.generating_bonus(unit, element_mods)
@@ -264,7 +280,7 @@ static func tick_statuses(unit: Dictionary, element_mods: Dictionary, modifiers:
 			fields["target_max_hp"] = float(unit.get("max_hp", 0.0))
 			_record(log, tick, elapsed, "hot_tick", fields)
 	# 计时到期
-	for expired in Status.advance(unit, TICK_SECONDS):
+	for expired in Status.advance(unit, tick_seconds()):
 		var ed: Dictionary = expired
 		var fields := {}
 		fields.merge(EventLog.actor_fields(unit))
@@ -339,12 +355,17 @@ static func _apply_heal_over_time(effect: Dictionary, units: Array, camp_element
 
 static func _apply_charge(effect: Dictionary, units: Array, camp_elements: Dictionary, board: Dictionary, log: Array) -> void:
 	var cells := int(effect.get("value", 1))
-	var max_cells := int(Effects.mechanics().get("charge", {}).get("max_cells", 3))
+	var charge_cfg: Dictionary = Effects.mechanics().get("charge", {})
+	var max_cells := int(charge_cfg.get("max_cells", 3))
 	cells = clampi(cells, 0, max_cells)
 	if cells <= 0:
 		return
 	var rows := maxi(1, int(board.get("rows", 2)))
 	var cols := maxi(1, int(board.get("cols", 5)))
+	# 裁决 T10-④：冲锋带**冲撞伤害**（GDD 4A.6「冲向敌方造成冲撞伤害」）。
+	# 伤害 = 攻击力 × charge.damage_ratio（balance.combat_mechanics.charge）；
+	# 缺字段或 ratio <= 0 时退化为纯位移（不发明数值）。
+	var dmg_ratio := float(charge_cfg.get("damage_ratio", 0.0))
 	for unit: Dictionary in units:
 		if not in_scope(unit, effect, camp_elements):
 			continue
@@ -359,40 +380,62 @@ static func _apply_charge(effect: Dictionary, units: Array, camp_elements: Dicti
 		var occupied := Targets.occupied_cells(units)
 		var from_cell: Vector2i = unit.get("cell", Vector2i.ZERO)
 		var cell := from_cell
-		var target_side := int(target.get("side", 1 - int(unit.get("side", 0))))
+		var unit_side := Targets.board_side_of(unit)
+		var tdict: Dictionary = target
+		var target_side := Targets.board_side_of(tdict)
 		for i in cells:
-			var next_cell := Targets.step_towards(int(unit.get("side", 0)), cell, target_side,
-				target.get("cell", Vector2i.ZERO), rows, cols, occupied)
+			var next_cell := Targets.step_towards(unit_side, cell, target_side,
+				tdict.get("cell", Vector2i.ZERO), rows, cols, occupied)
 			if next_cell == cell:
 				break
 			cell = next_cell
-		if cell == from_cell:
-			continue
-		unit["cell"] = cell
+		var moved := cell != from_cell
+		if moved:
+			unit["cell"] = cell
 		var fields := {}
 		fields.merge(EventLog.actor_fields(unit))
-		fields.merge(EventLog.target_fields(target))
-		fields.merge(EventLog.move_fields(from_cell, cell))
-		_record(log, 0, 0.0, "charge", fields)
+		fields.merge(EventLog.target_fields(tdict))
+		if moved:
+			fields.merge(EventLog.move_fields(from_cell, cell))
+		# 冲撞伤害：裁决 T10-④ —— 伤害**不依赖位移成功**（已贴脸时位移为 0 仍要结算伤害，
+		# 否则「冲撞伤害」在近战对撞场景恒不触发）。仅当配置了 damage_ratio 且目标存活时结算
+		# （物理伤害，走护甲与护盾）。
+		if dmg_ratio > 0.0 and bool(tdict.get("is_alive", false)):
+			# 攻击力取 stats.atk（与 _apply_burn / 战斗层同源；单位顶层无 atk 键）。
+			var usats: Dictionary = unit.get("stats", {})
+			var raw := float(usats.get("atk", 0.0)) * dmg_ratio
+			var dealt := Damage.apply(tdict, raw, false)
+			fields["charge_damage"] = dealt
+		if moved or fields.has("charge_damage"):
+			_record(log, 0, 0.0, "charge", fields)
 
 
 static func _apply_jump(effect: Dictionary, units: Array, camp_elements: Dictionary, board: Dictionary, log: Array) -> void:
 	var rows := maxi(1, int(board.get("rows", 2)))
 	var cols := maxi(1, int(board.get("cols", 5)))
-	var row := clampi(int(effect.get("value", 1)), 0, maxi(0, rows - 1))
+	# 裁决 T10-⑤：跳**敌方后排**（GDD「位移绕后突袭」）。
+	# 敌方逻辑 y = rows-1 是敌方后排（战场最远行）；保留原列。
+	# 原口径「value = 目标行号（跳己方后排）」已废止 —— 实测敌方斥候 5 seed 只释放 3 次。
+	var enemy_back_row := rows - 1
 	for unit: Dictionary in units:
 		if not in_scope(unit, effect, camp_elements):
 			continue
+		var side := int(unit.get("side", 0))
 		var cell: Vector2i = unit.get("cell", Vector2i.ZERO)
-		var to_cell := Vector2i(cell.x, row)
-		# T13a A1-2：移动上线后斥候落点合法性自检——越界或被占则不跳（不改跳法语义）。
+		# 落点：敌方棋盘的后排行、保留原列。
+		# 落点合法性：列在本方 cols 内、敌方后排行在敌方棋盘内、且战场格未被占用。
+		var to_cell := Vector2i(cell.x, enemy_back_row)
 		if to_cell.x < 0 or to_cell.x >= cols or to_cell.y < 0 or to_cell.y >= rows:
 			continue
-		if Targets.occupied_cells(units).has(Targets.battle_cell(int(unit.get("side", 0)), to_cell)):
+		var occupied := Targets.occupied_cells(units)
+		var to_battle := Targets.battle_cell(1 - side, to_cell)
+		if occupied.has(to_battle):
 			continue
-		if to_cell == cell:
+		if to_cell == cell and side == 1:
 			continue
+		# 单位跨到敌方棋盘：`side`（阵营）不变，新增 `board_side`（站在谁的棋盘上）→ 坐标换算按所在侧。
 		unit["cell"] = to_cell
+		unit["board_side"] = 1 - side
 		var fields := {}
 		fields.merge(EventLog.actor_fields(unit))
 		fields.merge(EventLog.move_fields(cell, to_cell))

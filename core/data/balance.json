@@ -8,6 +8,16 @@
     "unit_cap_by_round": [3, 3, 4, 4, 4, 5, 5, 5, 5, 5],
     "target_match_minutes": [8, 15]
   },
+  "players": {
+    "_comment": "阶段 4a 八人淘汰赛（裁决 S4-1 A2 纯函数对手 / S4-3 配对细则）：count = 玩家总数（id 0 = 人类，1..count-1 = AI）。AI 血量沿用 player_hp.initial 口径（下方 ai_hp_initial = 0 表示「沿用 player_hp.initial」）。对手阵容 = f(match_seed, player_id, round)，无跨回合状态。",
+    "count": 8,
+    "ai_hp_initial": 0
+  },
+  "pairing": {
+    "_comment": "配对规则（裁决 S4-3）：存活玩家一轮内不重复、出局后循环重置；奇数存活时落单者去打野（odd_one_out）。打野回合（is_pve_round）不配对任何玩家。enabled = false 时退回阶段 3 的「每回合重抽一个一次性脚本队」旧行为。",
+    "enabled": true,
+    "simulate_other_matches": true
+  },
   "population": {
     "_comment": "阶段 2 人口/经验：等级 = 可上场只数上限。每回合自然 +1 XP；准备阶段可花 xp_buy_cost 金买 xp_buy_amount XP。xp_to_next 为累计 XP 阈值（升到第 2/3/4 级所需累计 XP）。unit_cap_by_level 索引 = level-1。不买经验时玩家上限逐位复现 match_structure.unit_cap_by_round（G24-2 护栏），买经验才产生超额上限。",
     "enabled": true,
@@ -181,7 +191,9 @@
       "duration": 4.0
     },
     "charge": {
-      "max_cells": 3
+      "_comment": "裁决 T10-④：冲锋带冲撞伤害（GDD 4A.6「冲向敌方造成冲撞伤害」）。damage_ratio = 冲撞伤害占冲锋者攻击力的比例（物理伤害，走护甲与护盾）；0 或缺字段 = 纯位移（不发明数值）。起步值 0.5 = 半次普攻，保守不破平衡。",
+      "max_cells": 3,
+      "damage_ratio": 0.5
     },
     "move": {
       "interval_sec": 0.5,
