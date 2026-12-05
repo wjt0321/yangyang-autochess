@@ -23,8 +23,17 @@ import sys
 from pathlib import Path
 from typing import Any
 
-import numpy as np
-from PIL import Image
+try:
+    import numpy as np
+except ImportError:  # pragma: no cover
+    sys.stderr.write("[asset_intake_hd] 需要 numpy：pip install numpy\n")
+    raise
+
+try:
+    from PIL import Image
+except ImportError:  # pragma: no cover
+    sys.stderr.write("[asset_intake_hd] 需要 Pillow：pip install Pillow\n")
+    raise
 
 try:
     from scipy import ndimage as _ndimage

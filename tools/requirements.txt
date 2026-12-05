@@ -1,0 +1,20 @@
+# tools/ 目录下 Python 工具的第三方依赖。
+#
+# 2026-12-05 T44 新建。此前仓库无任何依赖声明文件（无 requirements.txt / pyproject.toml），
+# 而 tools/ 下 3 个工具共需 Pillow / numpy / scipy —— 新环境装完直接跑会 ImportError。
+#
+# 安装：pip install -r tools/requirements.txt
+# 必需项之外的 scipy 见下方「可选」说明：缺失时 asset_intake.py 会自动回退到纯 numpy 实现
+# （_HAVE_SCIPY = False），只是形态学运算变慢；asset_intake_hd.py 则把 scipy 当必需。
+
+# --- 必需（缺失即无法 import）---
+# tools/asset_intake.py    : Pillow(Image/ImageFilter) + numpy
+# tools/asset_intake_hd.py : Pillow(Image) + numpy + scipy
+Pillow>=10.0.0
+numpy>=1.24.0
+
+# --- 可选（缺失时降级或跳过，不报错）---
+# tools/asset_intake.py    : scipy 缺失 -> _HAVE_SCIPY=False，自动回退纯 numpy 形态学实现
+# tools/export_verify.py   : Pillow 缺失 -> _screenshot_stats() 返回 {"ok": False, "reason": ...}
+#                             （该文件不 import numpy / scipy）
+scipy>=1.10.0
