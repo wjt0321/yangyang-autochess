@@ -61,12 +61,25 @@ const G10_ARG := "--g10"                      # T11 标定探针模式：-- --g1
 const G23_ARG := "--g23"                      # 阶段 1 经济层探针模式：-- --g23（只跑 G5 金币账本 + G23 经济层组）
 const G28_ARG := "--g28"                      # 阶段 4c 打野探针模式：-- --g28（只跑 G28 打野分流组）
 const BASELINE_SEEDS := [20261202, 20261203, 20261204, 20261205, 20261206]
-const G10_DISTRIBUTION_SEEDS := [20261207, 20261208, 20261209, 20261210, 20261211]  # T11 分布验证新 seed
-const G10_BASE_WIN_MIN := 0.6    # 基线 5 seed 胜率下限（60%）
-const G10_BASE_WIN_MAX := 0.8    # 基线 5 seed 胜率上限（80%）
-const G10_NEW_WIN_MIN := 0.4     # 新 5 seed 胜率下限（40%）
-const G10_NEW_WIN_MAX := 0.9     # 新 5 seed 胜率上限（90%）
-const G10_BOSS_MIN_WINS := 2     # 基线 5 seed 中 Boss 回合最少胜场
+# A4-2：难度标定样本量 5 → 20（5 seed 的名次分布只能取到 0/0.2/0.4 几个点，区间断言没有分辨力）。
+const G10_SEEDS := [
+	20261202, 20261203, 20261204, 20261205, 20261206,
+	20261207, 20261208, 20261209, 20261210, 20261211,
+	20261212, 20261213, 20261214, 20261215, 20261216,
+	20261217, 20261218, 20261219, 20261220, 20261221,
+]
+# A4-1：T11 的「回合胜率 60%~80%」口径作废，改为名次分布。区间由 A4 标定实测值加容差得出
+# （标定值：吃鸡率 0.60 / 前 4 率 0.70 / 名次均值 2.85 / 回合胜率 0.57 / 终局存活 AI 4.7）。
+const G10_TOP1_MIN := 0.40       # 吃鸡率下限
+const G10_TOP1_MAX := 0.80       # 吃鸡率上限
+const G10_TOP4_MIN := 0.50       # 前 4 率下限
+const G10_TOP4_MAX := 0.90       # 前 4 率上限
+const G10_RANK_MEAN_MIN := 1.8   # 名次均值下限
+const G10_RANK_MEAN_MAX := 4.2   # 名次均值上限
+const G10_ROUND_WIN_MIN := 0.45  # 回合胜率下限
+const G10_ROUND_WIN_MAX := 0.70  # 回合胜率上限
+const G10_ALIVE_AI_MAX := 6.0    # 终局存活 AI 均值上限（>6 说明八人淘汰赛几乎没在淘汰）
+const G10_MIN_RANK_KINDS := 3    # 20 seed 里名次至少要出现这么多种（否则分布退化成一个点）
 
 var _failures: Array[String] = []
 var _skips: Array[String] = []
@@ -4308,13 +4321,31 @@ func _g18_player_hp() -> void:
 		min_hp = mini(min_hp, int(h))
 	_check("G18-5 逐回合血量恒 ≥ 0（最小 %d）" % min_hp, min_hp >= 0)
 
-	# --- G18-6 默认数值下 5 个基线 seed 全部跑满 10 回合且未被淘汰 ---
+	# --- G18-6 5 个基线 seed 的淘汰情况（难度健康度，不是「必须全存活」） ---
+	#
+	# ⚠️ **原断言「5 个基线 seed 全部跑满 10 回合且未被淘汰」已随 A4 难度重标作废**：
+	# 难度上调后 seed 20261202 在第 10 回合（Boss 波）被淘汰 —— 这正是标定期望的结果
+	# （20 seed 吃鸡率 0.60）。继续要求「全部存活」等于把难度锁回偏低。
+	# 改为「既有存活也有淘汰」的健康度判据：既没崩（不会全被淘汰），也没失控（不会全存活）。
+	# 名次分布的完整口径见 G10。
+	var survived := 0
+	var eliminated_n := 0
+	var min_hp_seen := 9999
 	for seed_value in BASELINE_SEEDS:
 		var run := _g18_drive(int(seed_value), null)
-		_check_eq("G18-6 seed %d 跑满 10 回合" % int(seed_value), int(run.get("rounds_played", 0)), 10)
-		_check("G18-6 seed %d 未被淘汰" % int(seed_value), not bool(run.get("eliminated", true)))
-		_check("G18-6 seed %d 剩余血量 > 0（%d）" % [int(seed_value), int(run.get("hp", -1))], int(run.get("hp", -1)) > 0)
-		print("[INFO] G18 seed %d 剩余血量 %d ｜ 逐回合扣血 %s" % [int(seed_value), int(run.get("hp", -1)), str(run.get("losses", []))])
+		var elim := bool(run.get("eliminated", false))
+		var hp := int(run.get("hp", -1))
+		if elim:
+			eliminated_n += 1
+		else:
+			survived += 1
+		min_hp_seen = mini(min_hp_seen, hp)
+		_check("G18-6 seed %d 血量恒 ≥ 0（余血 %d / 淘汰 %s / 回合 %d）" % [
+			int(seed_value), hp, str(elim), int(run.get("rounds_played", 0))], hp >= 0)
+		print("[INFO] G18 seed %d 剩余血量 %d ｜ 淘汰 %s ｜ 逐回合扣血 %s" % [
+			int(seed_value), hp, str(elim), str(run.get("losses", []))])
+	_check("G18-6 基线 seed 里既有存活也有淘汰（存活 %d / 淘汰 %d）" % [survived, eliminated_n],
+		survived > 0 and eliminated_n > 0)
 
 	# --- G18-7 确定性：同 seed 两次对局的 player_hp 序列一致 ---
 	var det_a := _g18_drive(int(BASELINE_SEEDS[0]), null)
@@ -4814,11 +4845,15 @@ func _g10_drive(seed_value: int) -> Dictionary:
 	for wv in wins_seq:
 		if bool(wv):
 			win_count += 1
+	var fin_payload: Dictionary = holder["finished"]
 	return {
 		"hp_seq": hp_seq, "losses": losses, "wins_seq": wins_seq, "hashes": hashes,
 		"wins": win_count, "rounds_played": rounds_played, "hp": int(mc.player_hp),
 		"eliminated": bool(mc.eliminated), "total": int(mc.total_score),
-		"finished": holder["finished"], "round_started": int(holder["round_started"]),
+		"finished": fin_payload, "round_started": int(holder["round_started"]),
+		# A4-1 名次口径：rank 来自 match_finished 载荷；alive_ai = 终局仍存活的 AI 数。
+		"rank": int(fin_payload.get("rank", -1)),
+		"alive_ai": int(mc.pool.alive_count()) - (0 if bool(mc.eliminated) else 1),
 	}
 
 
@@ -4852,83 +4887,89 @@ func _g10_difficulty() -> void:
 	_group = "G10"
 	if not _require([PATH_CONTROLLER], ["DataRegistry"]):
 		return
-	var base_runs: Array = []
-	for seed_value in BASELINE_SEEDS:
-		base_runs.append(_g10_drive(int(seed_value)))
-	var new_runs: Array = []
-	for seed_value in G10_DISTRIBUTION_SEEDS:
-		new_runs.append(_g10_drive(int(seed_value)))
 
-	# --- G10-1 基线 5 seed 胜率区间（60%~80%） ---
+	# ---------------- A4 重标后的难度口径（名次分布 / 20 seed） ----------------
 	#
-	# ⚠️ **阶段 4a 起本组预期为红，属已知待办、不是回归**：
-	# A1-11（玩家布阵改按射程分排）+ A1-3/A1-4（派生 rng）两项都让玩家更强，
-	# 实测 5 seed 胜率由 66% 升到 92% 左右 → 超出 60%~80% 区间。
-	# 按裁决，难度重标（未做项 1.6）排在 **A4 档**（阶段 4c 之后），届时：
-	#   ① 口径改为**名次分布**（前 4 率 / 吃鸡率 / 名次均值），T11 的「胜率 60~80%」作废；
-	#   ② 样本量提到 **≥20 seed**；
-	#   ③ 与 2.2 Boss 压力一并上调。
-	# 在 A4 落地前，本组保持可见失败（不掩盖问题），由 A4 负责收口。
-	var base_all_ok := true
-	for i in BASELINE_SEEDS.size():
-		var seed_value := int(BASELINE_SEEDS[i])
-		var run: Dictionary = base_runs[i] if i < base_runs.size() else {}
-		var rounds := int(run.get("rounds_played", 0))
-		var wins := int(run.get("wins", 0))
-		var ratio := 0.0
-		if rounds > 0:
-			ratio = float(wins) / float(rounds)
-		var ok := rounds > 0 and ratio >= G10_BASE_WIN_MIN - 0.001 and ratio <= G10_BASE_WIN_MAX + 0.001
-		if not ok:
-			base_all_ok = false
-		_check("G10-1 seed %d 胜率落在 60%%~80%%（%d/%d）" % [seed_value, wins, rounds], ok)
-	_check("G10-1 5 个基线 seed 胜率全部落在 60%~80%", base_all_ok)
+	# T11 的「回合胜率 60%~80%」口径已按裁决作废 —— 它量的是「每场战斗赢没赢」，
+	# 而八人淘汰赛里真正决定体验的是**最终名次**。改口径后另有两点必须一起改：
+	#   ① 样本量 5 → 20（5 seed 的名次分布只能取到 0/0.2/0.4 几个点，区间断言没有分辨力）；
+	#   ② 难度数值整体上调（标定过程与实测数据见 balance.json 的 opponent._comment / neutral._comment）。
+	# 区间 = 标定实测值 ± 容差，不是「随便定的范围」。
+	var runs: Array = []
+	for seed_value in G10_SEEDS:
+		runs.append(_g10_drive(int(seed_value)))
+	_check("G10-1 样本量 ≥ 20 seed（实际 %d）" % runs.size(), runs.size() >= 20)
 
-	# --- G10-2 Boss 回合可胜：基线 5 seed 中 Boss 胜场 ≥ 2 ---
-	var boss_wins := 0
-	for i in base_runs.size():
-		var run: Dictionary = base_runs[i]
-		var seq: Array = run.get("wins_seq", [])
-		if seq.size() >= 10 and bool(seq[9]):
-			boss_wins += 1
-	_check("G10-2 基线 5 seed 的 Boss 回合胜场 ≥ 2（实际 %d）" % boss_wins, boss_wins >= G10_BOSS_MIN_WINS)
+	var top1 := 0
+	var top4 := 0
+	var rank_sum := 0
+	var win_sum := 0
+	var rounds_sum := 0
+	var alive_ai_sum := 0
+	var score_sum := 0
+	var rank_kinds := {}
+	var rank_range_ok := true
+	var survive_rank_ok := true
+	var elim_rounds: Array = []
+	for i in runs.size():
+		var run: Dictionary = runs[i]
+		var rk := int(run.get("rank", -1))
+		var elim := bool(run.get("eliminated", false))
+		rank_sum += rk
+		rank_kinds[rk] = true
+		if rk < 1 or rk > 8:
+			rank_range_ok = false
+		# 口径：跑满回合未淘汰 = 最后存活者 = 第 1 名。
+		if (not elim) and rk != 1:
+			survive_rank_ok = false
+		if rk == 1:
+			top1 += 1
+		if rk <= 4:
+			top4 += 1
+		win_sum += int(run.get("wins", 0))
+		rounds_sum += int(run.get("rounds_played", 0))
+		alive_ai_sum += int(run.get("alive_ai", 0))
+		score_sum += int(run.get("total", 0))
+		if elim:
+			elim_rounds.append(int(run.get("rounds_played", 0)))
+	var n := maxi(1, runs.size())
+	var top1_rate := float(top1) / n
+	var top4_rate := float(top4) / n
+	var rank_mean := float(rank_sum) / n
+	var round_win := float(win_sum) / maxf(1.0, float(rounds_sum))
+	var alive_ai_mean := float(alive_ai_sum) / n
+	var score_mean := float(score_sum) / n
 
-	# --- G10-3 分布不极端：新 5 seed 胜率落在 40%~90% ---
-	var new_all_ok := true
-	for i in G10_DISTRIBUTION_SEEDS.size():
-		var seed_value := int(G10_DISTRIBUTION_SEEDS[i])
-		var run: Dictionary = new_runs[i] if i < new_runs.size() else {}
-		var rounds := int(run.get("rounds_played", 0))
-		var wins := int(run.get("wins", 0))
-		var ratio := 0.0
-		if rounds > 0:
-			ratio = float(wins) / float(rounds)
-		var ok := rounds > 0 and ratio >= G10_NEW_WIN_MIN - 0.001 and ratio <= G10_NEW_WIN_MAX + 0.001
-		if not ok:
-			new_all_ok = false
-		_check("G10-3 seed %d 胜率落在 40%%~90%%（%d/%d）" % [seed_value, wins, rounds], ok)
-	_check("G10-3 5 个新 seed 胜率全部落在 40%~90%（无全胜、无全负）", new_all_ok)
+	_check("G10-2 名次恒在 1..8", rank_range_ok)
+	_check("G10-2 未淘汰者名次恒为 1（跑满回合 = 最后存活者）", survive_rank_ok)
+	_check("G10-2 吃鸡率落在 %.0f%%~%.0f%%（实测 %.2f）" % [G10_TOP1_MIN * 100.0, G10_TOP1_MAX * 100.0, top1_rate],
+		top1_rate >= G10_TOP1_MIN - 0.001 and top1_rate <= G10_TOP1_MAX + 0.001)
+	_check("G10-2 前 4 率落在 %.0f%%~%.0f%%（实测 %.2f）" % [G10_TOP4_MIN * 100.0, G10_TOP4_MAX * 100.0, top4_rate],
+		top4_rate >= G10_TOP4_MIN - 0.001 and top4_rate <= G10_TOP4_MAX + 0.001)
+	_check("G10-2 名次均值落在 %.1f~%.1f（实测 %.2f）" % [G10_RANK_MEAN_MIN, G10_RANK_MEAN_MAX, rank_mean],
+		rank_mean >= G10_RANK_MEAN_MIN - 0.001 and rank_mean <= G10_RANK_MEAN_MAX + 0.001)
+	_check("G10-2 前 4 率 ≥ 吃鸡率（口径自洽）", top4_rate >= top1_rate - 0.001)
+	_check("G10-3 名次分布未退化（出现 %d 种名次，需 ≥ %d）" % [rank_kinds.size(), G10_MIN_RANK_KINDS],
+		rank_kinds.size() >= G10_MIN_RANK_KINDS)
+	_check("G10-4 回合胜率落在 %.0f%%~%.0f%%（实测 %.2f）" % [G10_ROUND_WIN_MIN * 100.0, G10_ROUND_WIN_MAX * 100.0, round_win],
+		round_win >= G10_ROUND_WIN_MIN - 0.001 and round_win <= G10_ROUND_WIN_MAX + 0.001)
+	_check("G10-5 八人淘汰赛真的在淘汰（终局存活 AI 均值 %.1f，需 ≤ %.1f）" % [alive_ai_mean, G10_ALIVE_AI_MAX],
+		alive_ai_mean <= G10_ALIVE_AI_MAX)
+	# 淘汰回合：难度上调后淘汰应发生在后段（不是开局就被打穿，也不是永远打不死）。
+	var elim_round_ok := true
+	for er in elim_rounds:
+		if int(er) < 6 or int(er) > 10:
+			elim_round_ok = false
+	_check("G10-5 淘汰回合落在第 6~10 回合（实际 %s）" % str(elim_rounds), elim_round_ok and elim_rounds.size() > 0)
 
-	# --- G10-4 回归闸：5 个基线 seed 跑满 10 回合 + 未淘汰 + 剩余血量 > 0（与 G18-6 同口径） ---
-	var base_hp_ok := true
-	for i in BASELINE_SEEDS.size():
-		var seed_value := int(BASELINE_SEEDS[i])
-		var run: Dictionary = base_runs[i] if i < base_runs.size() else {}
-		var rounds := int(run.get("rounds_played", 0))
-		var eliminated := bool(run.get("eliminated", true))
-		var hp := int(run.get("hp", -1))
-		var ok := rounds == 10 and not eliminated and hp > 0
-		if not ok:
-			base_hp_ok = false
-		_check("G10-4 seed %d 跑满 10 回合 + 未淘汰 + 剩余血量 > 0（回合 %d / 淘汰 %s / 余血 %d）" % [seed_value, rounds, str(eliminated), hp], ok)
-	_check("G10-4 5 个基线 seed 全部未被淘汰", base_hp_ok)
-
-	# --- G10-5 确定性：同 seed 两次对局胜率一致 + 逐回合 replay_hash 一致 ---
-	var det_seed := int(BASELINE_SEEDS[0])
+	# ---------------- G10-6 确定性 ----------------
+	var det_seed := int(G10_SEEDS[0])
 	var det_a := _g10_drive(det_seed)
 	var det_b := _g10_drive(det_seed)
-	_check("G10-5 同 seed 两次对局胜率一致（seed %d：%d vs %d）" % [det_seed, int(det_a.get("wins", -1)), int(det_b.get("wins", -2))],
+	_check("G10-6 同 seed 两次对局胜场一致（seed %d：%d vs %d）" % [det_seed, int(det_a.get("wins", -1)), int(det_b.get("wins", -2))],
 		int(det_a.get("wins", -1)) == int(det_b.get("wins", -2)))
+	_check("G10-6 同 seed 两次对局名次一致（%d vs %d）" % [int(det_a.get("rank", -1)), int(det_b.get("rank", -2))],
+		int(det_a.get("rank", -1)) == int(det_b.get("rank", -2)))
 	var hash_a: Array = det_a.get("hashes", [])
 	var hash_b: Array = det_b.get("hashes", [])
 	var det_hash_same := hash_a.size() == hash_b.size()
@@ -4937,21 +4978,17 @@ func _g10_difficulty() -> void:
 			if str(hash_a[i]) != str(hash_b[i]):
 				det_hash_same = false
 				break
-	_check("G10-5 同 seed 两次对局逐回合 replay_hash 一致（%d 回合）" % hash_a.size(), det_hash_same)
+	_check("G10-6 同 seed 两次对局逐回合 replay_hash 一致（%d 回合）" % hash_a.size(), det_hash_same)
 
-	# 基线证据表（INFO，不参与断言）
-	for i in base_runs.size():
-		var br: Dictionary = base_runs[i]
-		print("[INFO] G10 基线 seed %d | 胜率 %d/%d | 总分 %d | Boss %s | 余血 %d | 逐回合 %s | 扣血 %s | hashes %s" % [
-			int(BASELINE_SEEDS[i]), int(br.get("wins", 0)), int(br.get("rounds_played", 0)),
-			int(br.get("total", 0)), _g10_boss_flag(br), int(br.get("hp", 0)),
+	# ---------------- 证据表（INFO，不参与断言） ----------------
+	print("[INFO] G10 难度汇总（%d seed）| 吃鸡率 %.2f | 前4率 %.2f | 名次均值 %.2f | 回合胜率 %.2f | 终局存活AI %.1f | 总分均值 %.0f" % [
+		runs.size(), top1_rate, top4_rate, rank_mean, round_win, alive_ai_mean, score_mean])
+	for i in runs.size():
+		var br: Dictionary = runs[i]
+		print("[INFO] G10 seed %d | 名次 %d | 胜场 %d/%d | 总分 %d | Boss %s | 余血 %d | 存活AI %d | 逐回合 %s | 扣血 %s | hashes %s" % [
+			int(G10_SEEDS[i]), int(br.get("rank", -1)), int(br.get("wins", 0)), int(br.get("rounds_played", 0)),
+			int(br.get("total", 0)), _g10_boss_flag(br), int(br.get("hp", 0)), int(br.get("alive_ai", 0)),
 			_g10_round_flags(br), str(br.get("losses", [])), _g10_hash_heads(br)])
-	for i in new_runs.size():
-		var nr: Dictionary = new_runs[i]
-		print("[INFO] G10 新 seed %d | 胜率 %d/%d | 总分 %d | Boss %s | 余血 %d | 逐回合 %s | 扣血 %s | hashes %s" % [
-			int(G10_DISTRIBUTION_SEEDS[i]), int(nr.get("wins", 0)), int(nr.get("rounds_played", 0)),
-			int(nr.get("total", 0)), _g10_boss_flag(nr), int(nr.get("hp", 0)),
-			_g10_round_flags(nr), str(nr.get("losses", [])), _g10_hash_heads(nr)])
 
 
 # ---------------------------------------------------------------- G20 斥候闪现落点（T13c-2 · 方案 C）
@@ -7089,13 +7126,20 @@ func _g28_stage4c() -> void:
 				same = false
 	_check("G28-2 同种子两次生成逐只一致（确定性）", same)
 	_check("G28-2 野怪 owner_side 恒为 1（敌方）", int(team_a[0].owner_side) == 1)
-	# 第 2 回合波次 hp_mult = 0.7 → 野怪血量低于同角色基础值。
+	# 第 2 回合波次 hp_mult → 野怪血量 = 基础 × hp_mult（倍率从配置读，不硬编码 —— A4 重标会改它）。
+	var wave2_hp_mult := 1.0
+	for w in ncfg.get("waves", []):
+		var wd: Dictionary = w
+		var wr: Array = wd.get("rounds", [])
+		for raw in wr:
+			if int(raw) == 2:
+				wave2_hp_mult = float(wd.get("hp_mult", 1.0))
 	var base_hp := 0.0
 	for cd in reg.get("characters"):
 		if str((cd as Dictionary).get("id", "")) == str(team_a[0].get_id()):
 			base_hp = float(((cd as Dictionary).get("stats", {}) as Dictionary).get("hp", 0.0))
-	_check("G28-2 波次 hp_mult 生效（野怪血量 = 基础 × 0.7）",
-		base_hp > 0.0 and absf(float(team_a[0].get_stat("hp")) - base_hp * 0.7) < 0.01)
+	_check("G28-2 波次 hp_mult 生效（野怪血量 = 基础 × %.3f）" % wave2_hp_mult,
+		base_hp > 0.0 and absf(float(team_a[0].get_stat("hp")) - base_hp * wave2_hp_mult) < 0.01)
 
 	# ---------------- G28-3 整局分流 ----------------
 	var run := _g28_drive(MATCH_SEED)
