@@ -48,6 +48,8 @@ func _ready() -> void:
 ##   mode: "round" | "final"｜round:int｜result:Dictionary（battle_finished 结果）
 ##   breakdown:Dictionary（round_score 分解）｜rounds:Array（终局逐回合）
 ##   total:int｜final_win:bool｜seed:int｜comp:Dictionary（阵容快照）
+##   阶段 4b（只增）：rank:int（终局名次，1 = 第一名，0 = 未记录）
+##                   alive_count:int｜eliminated_players:Array｜player_count:int
 func setup(payload: Dictionary) -> void:
 	_payload = payload
 	_is_final = str(payload.get("mode", "round")) == "final"
@@ -109,15 +111,31 @@ func _fill_final() -> void:
 	var player_hp := int(_payload.get("player_hp", 0))
 	var total_rounds := int(_payload.get("total_rounds", 10))
 	var rounds_played := int(_payload.get("rounds_played", rounds.size()))
+	# 阶段 4b（裁决 S4-6）：终局名次 / 存活人数 / 已淘汰名单（全部为只增载荷键）。
+	var rank := int(_payload.get("rank", 0))
+	var alive_count := int(_payload.get("alive_count", 0))
+	var player_count := int(_payload.get("player_count", 0))
+	var eliminated_players: Array = _payload.get("eliminated_players", [])
 	title_label.text = "淘汰出局" if eliminated else "终局结算"
 	result_label.text = "血尽退场" if eliminated else ("旗开得胜" if bool(_payload.get("final_win", false)) else "再整旗鼓")
 	score_label.text = "总分 %d" % total
 	hp_label.text = "玩家血量 %d ｜ 存活回合 %d/%d" % [player_hp, rounds_played, total_rounds]
+	# 名次行置于逐回合列表之上（最显眼位置）；rank = 0 视为未记录，不显示。
+	if rank > 0:
+		var denom := (" / %d 人" % player_count) if player_count > 0 else ""
+		_add_row("最终名次", "第 %d 名%s" % [rank, denom], true)
 	for i in rounds.size():
 		var r: Dictionary = rounds[i]
 		_add_row("第 %d 回合" % (i + 1), _fmt(r.get("total", 0)))
 	_add_row("单局总分", _fmt(total), true)
 	_add_note("单局总分 = 各回合战斗得分累计（D1 口径）")
+	if rank > 0:
+		# 照实说明名次口径，避免玩家对不上账（与 MatchController._final_rank 同源）。
+		if eliminated:
+			_add_note("名次口径：最后存活者 = 第 1 名；每淘汰一人，名次 = 当时存活人数 + 1。")
+		else:
+			_add_note("名次口径：本局存活到终局，记为第 1 名。")
+		_add_note("终局存活 %d 人 ｜ 已淘汰 %d 人" % [alive_count, eliminated_players.size()])
 	var comp: Dictionary = _payload.get("comp", {})
 	# 阶段 2：最终等级与上场上限（只增不改的载荷键）。
 	var player_level := int(_payload.get("player_level", 0))
@@ -136,11 +154,14 @@ func _fill_final() -> void:
 ## 成绩提交（每局一次，终局总结页触发）。
 ## B1 裁决形态：submit_score({"score":…,"level":…}, replay)。
 ## replay 含 battle_finished.result 的 seed / replay_hash + 阵容快照，平台可复算验分。
+## 阶段 4b（裁决 S4-7）：score 字典**只增** `rank` 键（终局名次，1 = 第一名）；
+## `level` 继续写回合数、语义不变（去留等抖音真接入时再定）。
 func _submit_score() -> void:
 	var result: Dictionary = _payload.get("result", {})
 	var comp: Dictionary = _payload.get("comp", {})
 	var total := int(_payload.get("total", 0))
 	var level := int(_payload.get("round", 1))
+	var rank := int(_payload.get("rank", 0))
 	var replay := {
 		"seed": int(result.get("seed", _payload.get("seed", 0))),
 		"replay_hash": str(result.get("replay_hash", "")),
@@ -148,7 +169,7 @@ func _submit_score() -> void:
 		"match_seed": int(_payload.get("seed", 0)),
 		"comp": comp,
 	}
-	PlatformManager.impl.submit_score({"score": total, "level": level, "comp": comp}, replay)
+	PlatformManager.impl.submit_score({"score": total, "level": level, "comp": comp, "rank": rank}, replay)
 
 
 func _on_share_pressed() -> void:
@@ -172,6 +193,11 @@ func _refresh_best() -> void:
 	if platform_best != null:
 		best = maxi(best, int(platform_best))
 	best_label.text = "本地最高 %d" % best
+	# 阶段 4b（裁决 S4-8）：历史最佳名次（名次越小越好；0 = 尚无名次记录，不显示）。
+	var saved_rank: Variant = SaveManager.data.get("best_rank", 0)
+	var best_rank := int(saved_rank) if saved_rank != null else 0
+	if best_rank > 0:
+		best_label.text += " ｜ 最佳名次 第 %d 名" % best_rank
 
 
 func _add_row(label: String, value: String, emphasize: bool = false) -> void:

@@ -164,18 +164,28 @@ func human_opponent(pairs: Array) -> int:
 
 ## 名次（4b 用）：玩家淘汰时名次 = 当时存活人数 + 1；最后存活者 = 1。
 ## 未出局返回 0（尚无确定名次）。
+##
+## 口径（裁决 S4-6）：名次 = 1 + 「比自己撑得更久的人数」。
+##   撑得更久 = 仍存活，或出局回合更晚；同回合出局时按 id 大者排后（确定性、不重号）。
+## 例：8 人局 A 第 1 回合出局、B 第 2 回合出局、6 人存活 → A = 1+6+1 = 8，B = 1+6 = 7。
 func rank_of(player_id: int) -> int:
 	if is_alive(player_id):
 		return 0
 	var eliminated_at := int(players[player_id].get("eliminated_round", 0))
-	# 统计同回合或更早出局的人数 → 名次 = 总人数 - 比自己晚出局的人数。
-	var later := 0
+	var survived_longer := 0
 	for p in players:
-		if p is Dictionary and not bool(p.get("alive", false)):
-			var r := int(p.get("eliminated_round", 0))
-			if r > eliminated_at:
-				later += 1
-	return players.size() - later
+		if p is Dictionary and bool(p.get("alive", false)):
+			survived_longer += 1
+			continue
+		if not (p is Dictionary):
+			continue
+		var pid := int(p.get("id", -1))
+		if pid == player_id:
+			continue
+		var r := int(p.get("eliminated_round", 0))
+		if r > eliminated_at or (r == eliminated_at and pid > player_id):
+			survived_longer += 1
+	return survived_longer + 1
 
 
 ## 重置循环状态（新的一局）。

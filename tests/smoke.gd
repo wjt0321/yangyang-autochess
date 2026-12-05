@@ -29,6 +29,9 @@ extends Node
 ##   G22 敌方布阵（T22）按射程分前后排（远程后排 / 近战前排 / 溢出补位 / 落点合法唯一 / 确定性 / 真实对局后排非空 + 闪现真释放）
 ##   G23 经济层（阶段 1 · T23）利息（每 10 金 +1 / cap / 存款封顶）/ 连胜连败计数与奖励表逐档 / 锁店开关生效 / 共享卡池买走扣减与卖出回池 / 同 seed 整局逐项一致 / last_income 逐项对账
 ##   G24 人口/经验（阶段 2）population 配置面 / 自然经验路径玩家上限逐位复现 unit_cap_by_round（护栏）/ 买经验（扣金加 XP、溢出保留、不耗 rng）/ 满级封顶 / 确定性 / 上场只数 ≤ 等级上限
+##   G26 阶段 4a 派生 rng 确定性 / 八人池 / 配对规则 / 每轮静默模拟 / 跨棋盘位移 / 冲撞伤害 / balance.combat 活配置
+##   G27 阶段 4b 名次口径（不重号、同回合按 id 定序）/ 玩家淘汰即结算且不再推进 / 未淘汰 = 第 1 名 /
+##                    结算页名次展示 / submit_score 只增 rank / 存档 schema v2 + best_rank 取 min
 ##
 ## 动态化纪律：生产类一律经 ResourceLoader.exists() + load() + Script.call() 取用，
 ## autoload 一律经 root.get_node_or_null() 取用——本文件不出现任何生产类名/自动加载标识符，
@@ -70,7 +73,7 @@ var _pass_count := 0
 var _group := "G0"
 var _group_checks: Dictionary = {}      # 断言组 → 本组实际执行的断言条数（防运行时错误静默中断）
 var _group_done: Dictionary = {}        # 断言组 → 是否执行到组尾（防运行时错误把整组静默中断）
-const ALL_GROUPS := ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9", "G10", "G11", "G12", "G13", "G14", "G15", "G16", "G17", "G18", "G19", "G20", "G21", "G22", "G23", "G24", "G25", "G26"]
+const ALL_GROUPS := ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9", "G10", "G11", "G12", "G13", "G14", "G15", "G16", "G17", "G18", "G19", "G20", "G21", "G22", "G23", "G24", "G25", "G26", "G27"]
 
 
 # ---------------------------------------------------------------- 断言工具
@@ -284,6 +287,9 @@ func _ready() -> void:
 	# G26 阶段 4a：派生 rng / 八人池 / 配对 / 静默模拟 / 跨棋盘位移。
 	_g26_stage4a()
 	_group_done["G26"] = true
+	# G27 阶段 4b：淘汰 + 名次（名次口径 / 玩家淘汰即结算 / 结算页展示 / submit_score 只增 rank / 存档 v2）。
+	_g27_stage4b()
+	_group_done["G27"] = true
 	_self_check()
 	print("--- 汇总 ---")
 	print("通过 %d / 失败 %d / 跳过 %d" % [_pass_count, _failures.size(), _skips.size()])
@@ -905,8 +911,15 @@ func _g6_save() -> void:
 		return
 	var save := _autoload("SaveManager")
 
+	# 当前存档版本从脚本常量表取（阶段 4b 升到 v2 后不再硬编码 1，避免升级即翻红）。
+	var expected_version := 1
+	var save_script := _script(PATH_SAVE)
+	if save_script != null:
+		var cmap: Dictionary = save_script.get_script_constant_map()
+		expected_version = int(cmap.get("CURRENT_VERSION", 1))
+
 	var migrated: Dictionary = save.call("migrate_data", {"best_score": 7})
-	_check_eq("v0 旧档迁移到 version 1", int(migrated.get("version", 0)), 1)
+	_check_eq("v0 旧档迁移到当前版本", int(migrated.get("version", 0)), expected_version)
 	_check("旧档补齐 characters/settings", migrated.has("characters") and migrated.has("settings"))
 	_check_eq("迁移保留已有 best_score", int(migrated.get("best_score", 0)), 7)
 
@@ -916,7 +929,7 @@ func _g6_save() -> void:
 	var readback: Dictionary = save.call("load_game")
 	_check_eq("写→读回环一致", int(readback.get("best_score", 0)), 12345)
 	_check("写档后 has_save() 为真", bool(save.call("has_save")))
-	_check_eq("存档 version 字段为 1", int(readback.get("version", 0)), 1)
+	_check_eq("存档 version 字段为当前版本", int(readback.get("version", 0)), expected_version)
 
 
 # ---------------------------------------------------------------- G7 资产
@@ -6670,3 +6683,249 @@ func _g26_human_marked(ctrl_script: Variant, seed_value: int) -> bool:
 	mc.enter_prep()
 	mc.start_battle()
 	return bool(marked["v"])
+
+
+# ---------------------------------------------------------------- G27 阶段 4b（淘汰 + 名次）
+#
+# 覆盖（裁决 S4-6 / S4-7 / S4-8）：
+#   G27-1 名次口径：名次 = 1 + 撑得更久的人数；先出局者名次更差、不重号、同回合按 id 定序
+#   G27-2 玩家淘汰即结算：血尽 → FINISHED + match_finished 恰好一次；再推进不生效
+#   G27-3 跑满回合未淘汰：rank = 1，载荷四键齐全且既有键全保留（只增不改）
+#   G27-4 结算页名次展示 + submit_score 只增 rank（level 语义不变）
+#   G27-5 存档 schema v2：v1 → v2 补 best_rank 不丢数据；record_match_result 名次取 min
+
+const PATH_SETTLEMENT := "res://ui/settlement.tscn"
+const PATH_PLATFORM_IFACE := "res://platform/platform_interface.gd"
+
+
+## G27 驱动：人类血量压到 1 + **空棋盘**开战 → 本回合必败必扣血 → 血尽淘汰。
+## 返回终局载荷、match_finished 次数、round_started 次数与推进后的状态。
+func _g27_drive_eliminated(seed_value: int) -> Dictionary:
+	var ctrl_script := _script(PATH_CONTROLLER)
+	if ctrl_script == null:
+		return {}
+	var mc = ctrl_script.new()
+	var holder := {"payload": {}, "finished": 0, "rounds_started": 0}
+	mc.match_finished.connect(func(s: Dictionary) -> void:
+		holder["payload"] = s
+		holder["finished"] = int(holder["finished"]) + 1)
+	mc.round_started.connect(func(_r: int) -> void:
+		holder["rounds_started"] = int(holder["rounds_started"]) + 1)
+	mc.start_match(seed_value)
+	var rounds_started_before := int(holder["rounds_started"])
+	var round_before := int(mc.round_num)
+	mc.player_hp = 1
+	mc.enter_prep()
+	mc.start_battle()
+	var won := bool(mc.last_battle_won)
+	var loss := int(mc.last_hp_loss)
+	var eliminated := bool(mc.eliminated)
+	mc.next_round()
+	var finished_first := int(holder["finished"])
+	var round_after := int(mc.round_num)
+	var state_after := int(mc.fsm.current)
+	var rounds_started_after := int(holder["rounds_started"])
+	# 淘汰后再推一次：不得再发 match_finished / 不得再推进回合 / 不得再发 round_started。
+	mc.next_round()
+	return {
+		"payload": holder["payload"],
+		"won": won,
+		"loss": loss,
+		"eliminated": eliminated,
+		"finished_first": finished_first,
+		"finished_second": int(holder["finished"]),
+		"round_before": round_before,
+		"round_after": round_after,
+		"round_after_second": int(mc.round_num),
+		"state_after": state_after,
+		"rounds_started_before": rounds_started_before,
+		"rounds_started_after": rounds_started_after,
+		"rounds_started_second": int(holder["rounds_started"]),
+	}
+
+
+## G27 总入口（阶段 4b：淘汰 + 名次）。
+func _g27_stage4b() -> void:
+	_group = "G27"
+	if not _require([PATH_CONTROLLER, PATH_PLAYER_POOL, PATH_SAVE], ["DataRegistry", "SaveManager", "PlatformManager"]):
+		return
+
+	# ---------------- G27-1 名次口径（纯函数层） ----------------
+	var pool_script := _script(PATH_PLAYER_POOL)
+	if pool_script == null:
+		_skip("G27 玩家池脚本不可用")
+		return
+	# 逐个淘汰：第 1..7 回合各出局 1 人（id 7 → 1），最后剩 id 0（人类）。
+	var pool = pool_script.new()
+	pool.setup(8, 100)
+	var order: Array[int] = [7, 6, 5, 4, 3, 2, 1]
+	var ranks: Array[int] = []
+	for i in order.size():
+		var pid: int = order[i]
+		pool.apply_hp_loss(pid, 999, i + 1)
+		ranks.append(int(pool.rank_of(pid)))
+	var expected_ranks: Array[int] = [8, 7, 6, 5, 4, 3, 2]
+	_check_eq("G27-1 第一个出局者名次 = 8", ranks[0], 8)
+	_check_eq("G27-1 第二个出局者名次 = 7", ranks[1], 7)
+	_check_eq("G27-1 最后一个出局者名次 = 2", ranks[6], 2)
+	_check("G27-1 名次严格递减（先出局者名次更差）", ranks == expected_ranks)
+	var uniq := {}
+	for r in ranks:
+		uniq[r] = true
+	_check_eq("G27-1 名次不重号", uniq.size(), 7)
+	_check_eq("G27-1 最后存活者 rank_of = 0（未确定；控制器口径给 1）", int(pool.rank_of(0)), 0)
+	_check_eq("G27-1 终局存活人数 = 1", int(pool.alive_count()), 1)
+	# 同回合出局：按 id 定序，不重号。
+	var pool2 = pool_script.new()
+	pool2.setup(8, 100)
+	pool2.apply_hp_loss(1, 999, 3)
+	pool2.apply_hp_loss(2, 999, 3)
+	_check_eq("G27-1 同回合出局：id 小者名次更差（1 → 第 8 名）", int(pool2.rank_of(1)), 8)
+	_check_eq("G27-1 同回合出局：id 大者名次更好（2 → 第 7 名）", int(pool2.rank_of(2)), 7)
+
+	# ---------------- G27-2 玩家淘汰即结算 ----------------
+	var run := _g27_drive_eliminated(MATCH_SEED)
+	var payload: Dictionary = run.get("payload", {})
+	_check("G27-2 空棋盘开战必败（构造前提）", not bool(run.get("won", true)))
+	_check("G27-2 败回合确实扣血", int(run.get("loss", 0)) > 0)
+	_check("G27-2 血尽即淘汰", bool(run.get("eliminated", false)))
+	_check_eq("G27-2 match_finished 恰好发 1 次", int(run.get("finished_first", 0)), 1)
+	_check_eq("G27-2 淘汰后再推进不再发 match_finished", int(run.get("finished_second", 0)), 1)
+	_check_eq("G27-2 淘汰后回合数不再推进", int(run.get("round_after_second", -1)), int(run.get("round_after", -2)))
+	_check_eq("G27-2 淘汰后不再发 round_started", int(run.get("rounds_started_second", -1)), int(run.get("rounds_started_after", -2)))
+	var states := _fsm_states()
+	_check_eq("G27-2 淘汰后状态机 = FINISHED", int(run.get("state_after", -1)), int(states.get("FINISHED", 4)))
+	_check("G27-2 载荷 eliminated = true", bool(payload.get("eliminated", false)))
+	_check_eq("G27-2 8 人局首位出局 → 第 8 名", int(payload.get("rank", -1)), 8)
+	_check_eq("G27-2 placement 与 rank 同值", int(payload.get("placement", -1)), int(payload.get("rank", -2)))
+	_check_eq("G27-2 alive_count = 7（人类已出局）", int(payload.get("alive_count", -1)), 7)
+	_check("G27-2 eliminated_players 含人类 id 0", (payload.get("eliminated_players", []) as Array).has(0))
+
+	# ---------------- G27-3 跑满回合未淘汰 ----------------
+	var full := _g25_drive(MATCH_SEED)
+	var fp: Dictionary = full.get("payload", {})
+	var full_eliminated := bool(fp.get("eliminated", false))
+	_check("G27-3 载荷含 rank / placement / alive_count / eliminated_players",
+		fp.has("rank") and fp.has("placement") and fp.has("alive_count") and fp.has("eliminated_players"))
+	if not full_eliminated:
+		_check_eq("G27-3 未淘汰跑满回合 → 第 1 名", int(fp.get("rank", -1)), 1)
+	_check_eq("G27-3 placement 与 rank 同值", int(fp.get("placement", -1)), int(fp.get("rank", -2)))
+	_check("G27-3 alive_count ≥ 1", int(fp.get("alive_count", 0)) >= 1)
+	var keep_ok := true
+	for k in ["total", "rounds", "seed", "final_win", "eliminated", "player_hp", "rounds_played", "player_level", "final_unit_cap", "characters", "players", "other_matches"]:
+		if not fp.has(k):
+			keep_ok = false
+	_check("G27-3 既有载荷键全部保留（只增不改）", keep_ok)
+
+	# ---------------- G27-4 结算页名次展示 + submit_score 只增 rank ----------------
+	if not ResourceLoader.exists(PATH_SETTLEMENT) or _script(PATH_PLATFORM_IFACE) == null:
+		_skip("G27 结算页场景 / 平台接口不可用")
+	else:
+		# 运行期生成 stub（extends 平台接口脚本路径，避免本文件出现生产类名）。
+		var src := "extends \"%s\"\nvar captured: Dictionary = {}\nfunc submit_score(score: Dictionary, replay: Dictionary) -> void:\n\tcaptured = {\"score\": score, \"replay\": replay}\nfunc load_local(_key: String) -> Variant:\n\treturn null\n" % PATH_PLATFORM_IFACE
+		var gd := GDScript.new()
+		gd.source_code = src
+		var reload_err := gd.reload()
+		_check_eq("G27-4 运行期生成平台 stub 成功", reload_err, OK)
+		if reload_err == OK:
+			var stub = gd.new()
+			var pm := _autoload("PlatformManager")
+			var original_impl: Variant = pm.get("impl")
+			pm.set("impl", stub)
+			var panel = (load(PATH_SETTLEMENT) as PackedScene).instantiate()
+			add_child(panel)
+			panel.setup({
+				"mode": "final",
+				"round": 7,
+				"result": {"replay_hash": "abc12345", "seed": 1},
+				"rounds": [{"total": 100}],
+				"total": 321,
+				"total_rounds": 10,
+				"final_win": false,
+				"seed": MATCH_SEED,
+				"comp": {"synergies": []},
+				"eliminated": true,
+				"player_hp": 0,
+				"rounds_played": 7,
+				"rank": 3,
+				"alive_count": 2,
+				"eliminated_players": [0, 4, 5, 6, 7],
+				"player_count": 8,
+			})
+			var captured: Dictionary = stub.get("captured")
+			var score_dict: Dictionary = captured.get("score", {})
+			_check("G27-4 submit_score 收到 score 字典", not score_dict.is_empty())
+			_check_eq("G27-4 score.rank = 终局名次（只增键）", int(score_dict.get("rank", -1)), 3)
+			_check_eq("G27-4 score.level 仍为回合数（语义未改）", int(score_dict.get("level", -1)), 7)
+			_check_eq("G27-4 score.score = 本局总分", int(score_dict.get("score", -1)), 321)
+			_check("G27-4 score.comp 仍在", score_dict.has("comp"))
+			var texts: Array[String] = []
+			var box: Node = panel.get("breakdown_box")
+			for child in box.get_children():
+				if child is HBoxContainer:
+					for lbl in (child as HBoxContainer).get_children():
+						if lbl is Label:
+							texts.append((lbl as Label).text)
+				elif child is Label:
+					texts.append((child as Label).text)
+			var joined := "|".join(texts)
+			_check("G27-4 结算页出现「最终名次」行", joined.contains("最终名次"))
+			_check("G27-4 结算页显示「第 3 名」", joined.contains("第 3 名"))
+			_check("G27-4 结算页显示名次口径说明", joined.contains("名次口径"))
+			remove_child(panel)
+			panel.queue_free()
+			pm.set("impl", original_impl)
+
+	# ---------------- G27-5 存档 schema v2（best_rank） ----------------
+	var save := _autoload("SaveManager")
+	var save_script := _script(PATH_SAVE)
+	if save_script == null:
+		_skip("G27 存档脚本不可用")
+		return
+	var cmap: Dictionary = save_script.get_script_constant_map()
+	_check_eq("G27-5 CURRENT_VERSION = 2", int(cmap.get("CURRENT_VERSION", 0)), 2)
+	var v1 := {
+		"version": 1, "best_score": 500,
+		"characters": {"YZ-A": {"max_star": 2, "best_score": 100, "unlocked": true}},
+		"settings": {"volume": 0.5},
+	}
+	var m1: Dictionary = save.call("migrate_data", v1)
+	_check_eq("G27-5 v1 → v2 版本号", int(m1.get("version", 0)), 2)
+	_check_eq("G27-5 v1 → v2 补 best_rank = 0", int(m1.get("best_rank", -1)), 0)
+	_check_eq("G27-5 v1 → v2 保留 best_score", int(m1.get("best_score", 0)), 500)
+	var chars1: Dictionary = m1.get("characters", {})
+	_check("G27-5 v1 → v2 保留 characters 记录", chars1.has("YZ-A") and int((chars1["YZ-A"] as Dictionary).get("max_star", 0)) == 2)
+	var m2: Dictionary = save.call("migrate_data", {"version": 2, "best_score": 800, "best_rank": 3, "characters": {}, "settings": {}})
+	_check_eq("G27-5 v2 档 best_rank 原样保留", int(m2.get("best_rank", 0)), 3)
+
+	# record_match_result 会写 user://save.json —— 先备份、跑完原样还原，不污染开发者真实存档。
+	var save_path := "user://save.json"
+	var had_file := FileAccess.file_exists(save_path)
+	var backup := ""
+	if had_file:
+		var rf := FileAccess.open(save_path, FileAccess.READ)
+		if rf != null:
+			backup = rf.get_as_text()
+			rf.close()
+	var probe = save_script.new()
+	probe.set("data", save.call("migrate_data", {"version": 1, "best_score": 0, "characters": {}, "settings": {}}))
+	probe.call("record_match_result", {"total": 100, "rank": 5, "characters": []})
+	var r5 := int((probe.get("data") as Dictionary).get("best_rank", 0))
+	probe.call("record_match_result", {"total": 200, "rank": 3, "characters": []})
+	var r3 := int((probe.get("data") as Dictionary).get("best_rank", 0))
+	probe.call("record_match_result", {"total": 300, "rank": 7, "characters": []})
+	var r7 := int((probe.get("data") as Dictionary).get("best_rank", 0))
+	probe.call("record_match_result", {"total": 400, "rank": 0, "characters": []})
+	var r0 := int((probe.get("data") as Dictionary).get("best_rank", 0))
+	probe.free()
+	if had_file:
+		var wf := FileAccess.open(save_path, FileAccess.WRITE)
+		if wf != null:
+			wf.store_string(backup)
+			wf.close()
+	else:
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(save_path))
+	_check_eq("G27-5 首次记录 rank = 5", r5, 5)
+	_check_eq("G27-5 更好名次（3）覆盖（取 min）", r3, 3)
+	_check_eq("G27-5 更差名次（7）不覆盖（保持 3）", r7, 3)
+	_check_eq("G27-5 rank = 0（无记录）不覆盖", r0, 3)

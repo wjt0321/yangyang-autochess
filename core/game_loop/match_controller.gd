@@ -858,7 +858,10 @@ func _final_roster_entries() -> Array[Dictionary]:
 
 
 ## 终局载荷（只增不改）：既有 9 键 + T28 的 characters 键语义与类型全不动；
-## 阶段 4a 追加 players / other_matches（供 UI 与测试观察八人局），4b 再加 rank / placement / eliminated_players。
+## 阶段 4a 追加 players / other_matches；阶段 4b 追加 rank / placement / eliminated_players。
+##
+## 名次口径（裁决 S4-6）：玩家淘汰即结算 → 名次 = 当时存活人数 + 1；
+## 跑满全部回合且未淘汰 → 视为存活到终局，名次按池内最终存活情况定。
 func _match_finished_payload() -> Dictionary:
 	return {
 		"total": total_score,
@@ -877,7 +880,47 @@ func _match_finished_payload() -> Dictionary:
 		# 阶段 4a（只增不改）：八人池快照 + 本轮其他对局结果。
 		"players": pool.players.duplicate(true),
 		"other_matches": other_match_results.duplicate(true),
+		# 阶段 4b（只增不改，裁决 S4-6）：名次 / 存活人数 / 已淘汰名单。
+		"rank": _final_rank(),
+		"placement": _final_rank(),
+		"alive_count": pool.alive_count(),
+		"eliminated_players": _eliminated_player_ids(),
 	}
+
+
+## 终局名次（裁决 S4-6）：
+## - 玩家已淘汰 → pool.rank_of(0)（= 当时存活人数 + 1，由 PlayerPool 按出局回合推算）；
+## - 玩家跑满回合未淘汰 → 1（视为本局存活到终局；八人局完整淘汰链由 4c/后续补全）。
+func _final_rank() -> int:
+	if pool.count() == 0:
+		return 1
+	if eliminated:
+		var r := pool.rank_of(PlayerPool.HUMAN_ID)
+		return r if r > 0 else pool.alive_count() + 1
+	return 1
+
+
+## 已淘汰玩家 id 列表（按 id 升序，固定顺序）。
+func _eliminated_player_ids() -> Array[int]:
+	var out: Array[int] = []
+	for p in pool.players:
+		var pd: Dictionary = p
+		if not bool(pd.get("alive", true)):
+			out.append(int(pd.get("id", 0)))
+	return out
+
+
+## 把人类玩家当前血量 / 淘汰状态同步进八人池（单一数据源）。
+## 纯记账：不消耗随机数、不改棋盘 → 不影响 replay_hash 与 5 seed 基线。
+## 必须在任何终局载荷（rank / alive_count / eliminated_players）之前调用。
+func _sync_human_into_pool() -> void:
+	if pool.count() == 0:
+		return
+	var me: Dictionary = pool.players[PlayerPool.HUMAN_ID]
+	me["hp"] = player_hp
+	if eliminated:
+		me["alive"] = false
+		me["eliminated_round"] = round_num
 
 
 func next_round() -> void:
@@ -885,6 +928,9 @@ func next_round() -> void:
 		return
 	# T13b R4：淘汰复用 FINISHED 态（不新增状态机状态）；淘汰路径不发收入、不进下一回合、不发 round_started。
 	if eliminated or round_num >= total_rounds():
+		# 阶段 4b：终局前先把人类状态同步进池（单一数据源）——
+		# 否则 rank_of(0) 仍认为人类存活 → 名次会回退成 alive_count()+1（8 人局误报第 9 名）。
+		_sync_human_into_pool()
 		fsm.transition(MatchStateMachine.State.FINISHED)
 		match_finished.emit(_match_finished_payload())
 		return
@@ -892,11 +938,7 @@ func next_round() -> void:
 	# 人类自己那一场已在 start_battle / _settle 里结算完。
 	fsm.transition(MatchStateMachine.State.PAIRING)
 	# 人类血量同步进池（单一数据源），再跑其他对局。
-	if pool.count() > 0:
-		pool.players[PlayerPool.HUMAN_ID]["hp"] = player_hp
-		if eliminated:
-			pool.players[PlayerPool.HUMAN_ID]["alive"] = false
-			pool.players[PlayerPool.HUMAN_ID]["eliminated_round"] = round_num
+	_sync_human_into_pool()
 	_simulate_other_matches()
 	# 人类在 PAIRING 里被判定出局（自己那场已淘汰）→ 直接终局。
 	if eliminated:

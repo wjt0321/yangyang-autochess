@@ -857,6 +857,11 @@ func _present_final_summary(score: Dictionary) -> void:
 		# 阶段 2：最终等级与上场上限（只增不改的载荷键，供结算页展示）。
 		"player_level": int(score.get("player_level", controller.player_level)),
 		"final_unit_cap": int(score.get("final_unit_cap", controller.player_unit_cap())),
+		# 阶段 4b（裁决 S4-6，只增不改）：终局名次 / 存活人数 / 已淘汰名单，供结算页展示。
+		"rank": int(score.get("rank", 0)),
+		"alive_count": int(score.get("alive_count", 0)),
+		"eliminated_players": score.get("eliminated_players", []),
+		"player_count": (score.get("players", []) as Array).size(),
 	})
 
 
