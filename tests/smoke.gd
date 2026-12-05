@@ -46,6 +46,7 @@ const PATH_STATUS := "res://core/combat/combat_status.gd"
 const PATH_MECHANICS := "res://core/combat/combat_mechanics.gd"
 const PATH_TARGETS := "res://core/combat/target_selector.gd"
 const PATH_STAGE := "res://ui/battle_stage.tscn"
+const PATH_SAVE := "res://core/save/save_manager.gd"
 
 const SHOP_SAMPLES := 1000
 const SHOP_SEED := 20261202
@@ -69,7 +70,7 @@ var _pass_count := 0
 var _group := "G0"
 var _group_checks: Dictionary = {}      # 断言组 → 本组实际执行的断言条数（防运行时错误静默中断）
 var _group_done: Dictionary = {}        # 断言组 → 是否执行到组尾（防运行时错误把整组静默中断）
-const ALL_GROUPS := ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9", "G10", "G11", "G12", "G13", "G14", "G15", "G16", "G17", "G18", "G19", "G20", "G21", "G22", "G23", "G24"]
+const ALL_GROUPS := ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9", "G10", "G11", "G12", "G13", "G14", "G15", "G16", "G17", "G18", "G19", "G20", "G21", "G22", "G23", "G24", "G25"]
 
 
 # ---------------------------------------------------------------- 断言工具
@@ -277,6 +278,9 @@ func _ready() -> void:
 	# G24 人口 / 经验（阶段 2）：等级 = 上阵上限 + 买经验；含「自然经验路径逐位复现 unit_cap_by_round」护栏。
 	_g24_population()
 	_group_done["G24"] = true
+	# G25 A9 图鉴收集链路（T28）：match_finished → characters → SaveManager 写档。
+	_g25_codex_link()
+	_group_done["G25"] = true
 	_self_check()
 	print("--- 汇总 ---")
 	print("通过 %d / 失败 %d / 跳过 %d" % [_pass_count, _failures.size(), _skips.size()])
@@ -6263,3 +6267,147 @@ func _g24_population() -> void:
 		if int(caps10[i]) != int(caps_by_level[int(levels10[i]) - 1]):
 			cap_ok10 = false
 	_check("G24-10 逐回合棋盘上限 == 等级派生上限", cap_ok10)
+
+
+# ---------------------------------------------------------------- G25 A9 图鉴收集链路
+
+## G25 驱动：跑完整局，捕获 match_finished 载荷与终局我方阵容（棋盘 + 板凳）。
+func _g25_drive(seed_value: int) -> Dictionary:
+	var ctrl_script := _script(PATH_CONTROLLER)
+	if ctrl_script == null:
+		return {}
+	var mc = ctrl_script.new()
+	var holder := {"payload": {}}
+	mc.match_finished.connect(func(s: Dictionary) -> void: holder["payload"] = s)
+	mc.start_match(seed_value)
+	var total_rounds := int(mc.total_rounds())
+	for r in range(1, total_rounds + 1):
+		var bought := true
+		while bought:
+			bought = false
+			for i in mc.shop_offers.size():
+				if mc.gold >= int(mc.shop_offers[i].get("cost", 1)):
+					if mc.buy_offer(i):
+						bought = true
+					break
+		while mc.bench.units.size() > 0:
+			var placed := false
+			for y in range(mc.board.rows):
+				for x in range(mc.board.cols):
+					if mc.board.can_place(Vector2i(x, y)):
+						placed = mc.place_from_bench(0, Vector2i(x, y))
+						break
+				if placed:
+					break
+			if not placed:
+				break
+		mc.enter_prep()
+		mc.start_battle()
+		mc.next_round()
+		if bool(mc.eliminated):
+			break
+	var mine: Array = []
+	for u in mc.board.all_units():
+		mine.append({"id": str(u.get_id()), "star": int(u.star)})
+	for u in mc.bench.units:
+		mine.append({"id": str(u.get_id()), "star": int(u.star)})
+	return {
+		"payload": holder["payload"],
+		"mine": mine,
+		"enemy_count": mc.enemy_board.all_units().size(),
+	}
+
+
+## G25 总入口（A9 图鉴收集链路）：载荷层 → 抽取层 → 写档层，逐层断言。
+## 写档层用**全新脚本实例**（不入场景树、不触发 _ready 的 load_game、不调 save_game），
+## 避免把测试角色记录写进开发者真实 user://save.json。
+func _g25_codex_link() -> void:
+	_group = "G25"
+	if not _require([PATH_CONTROLLER, PATH_SAVE], ["DataRegistry"]):
+		return
+	var run := _g25_drive(MATCH_SEED)
+	var payload: Dictionary = run.get("payload", {})
+	var mine: Array = run.get("mine", [])
+	var total_score := int(payload.get("total", 0))
+
+	# ---------------- G25-1 载荷层：match_finished 带 characters ----------------
+	_check("G25-1 match_finished 载荷带 characters 键", payload.has("characters"))
+	var chars: Array = payload.get("characters", [])
+	_check("G25-1 characters 非空（终局我方阵容）", chars.size() > 0)
+	_check_eq("G25-1 characters 条数 == 棋盘 + 板凳单位数（不含敌方）", chars.size(), mine.size())
+
+	# ---------------- G25-2 条目结构与同序 ----------------
+	var struct_ok := true
+	var same_order := chars.size() == mine.size()
+	for i in mini(chars.size(), mine.size()):
+		var a: Dictionary = chars[i]
+		var b: Dictionary = mine[i]
+		if str(a.get("id", "")) == "" or int(a.get("star", 0)) < 1:
+			struct_ok = false
+		if str(a.get("id", "")) != str(b.get("id", "")) or int(a.get("star", 0)) != int(b.get("star", 0)):
+			same_order = false
+	_check("G25-2 每条含非空 id 且 star >= 1", struct_ok)
+	_check("G25-2 characters 与终局我方阵容逐条同序同值", same_order)
+
+	# ---------------- G25-3 只增不改：既有载荷键全部保留 ----------------
+	var keys_ok := true
+	for k in ["total", "rounds", "seed", "final_win", "eliminated", "player_hp", "rounds_played", "player_level", "final_unit_cap"]:
+		if not payload.has(k):
+			keys_ok = false
+	_check("G25-3 既有 9 个载荷键全部保留（只增不改）", keys_ok)
+
+	# ---------------- G25-4 抽取层：T26 证伪的断点已修复 ----------------
+	var save_script := _script(PATH_SAVE)
+	var inst = save_script.new()
+	var extracted: Array = inst.call("_extract_character_entries", payload)
+	_check_eq("G25-4 _extract_character_entries 条数 == 载荷 characters 条数", extracted.size(), chars.size())
+	_check("G25-4 抽取结果非空（修复前恒为空 → A9 永不写档）", extracted.size() > 0)
+
+	# ---------------- G25-5 判别力：无 characters 键 → 抽取为空 ----------------
+	var legacy := {"total": 100, "rounds": [], "seed": 1, "final_win": true}
+	_check_eq("G25-5 无 characters 键 → 抽取为空（证明 G25-4 有判别力）", (inst.call("_extract_character_entries", legacy) as Array).size(), 0)
+
+	# ---------------- G25-6 写档层：update_character 语义 ----------------
+	var probe_id := "YZ-G25-PROBE"
+	var r1: Dictionary = inst.call("update_character", probe_id, 2, 500, true)
+	_check("G25-6 首次写入 unlocked = true", bool(r1.get("unlocked", false)))
+	_check_eq("G25-6 首次写入 max_star = 2", int(r1.get("max_star", 0)), 2)
+	_check_eq("G25-6 首次写入 best_score = 500", int(r1.get("best_score", 0)), 500)
+	var r2: Dictionary = inst.call("update_character", probe_id, 1, 900, false)
+	_check_eq("G25-6 max_star 只增不减（1★ 不覆盖 2★）", int(r2.get("max_star", 0)), 2)
+	_check_eq("G25-6 best_score 取最大（900 > 500）", int(r2.get("best_score", 0)), 900)
+	_check("G25-6 unlocked 不被 false 回退", bool(r2.get("unlocked", false)))
+	var rec: Dictionary = inst.call("get_character_record", probe_id)
+	_check_eq("G25-6 get_character_record 与内存一致", int(rec.get("max_star", 0)), 2)
+
+	# ---------------- G25-7 端到端：真实载荷经写档循环 ----------------
+	# 复刻 record_match_result 的循环体（不调它本身，避免 save_game() 写坏真实存档）。
+	var linked := 0
+	var fallback_ok := true
+	var records_ok := true
+	for entry in extracted:
+		var e: Dictionary = entry
+		var cid := str(e.get("id", ""))
+		if cid == "":
+			continue
+		var per_score := int(e.get("score", total_score))
+		if per_score != total_score:
+			fallback_ok = false
+		inst.call("update_character", cid, int(e.get("star", 0)), per_score, true)
+		linked += 1
+		var got: Dictionary = inst.call("get_character_record", cid)
+		if not bool(got.get("unlocked", false)) or int(got.get("best_score", 0)) != total_score:
+			records_ok = false
+	_check_eq("G25-7 载荷每条都写进收集记录", linked, chars.size())
+	_check("G25-7 无单角色分数 → 回退到本局总分（T28 修复的第二个断点）", fallback_ok)
+	_check("G25-7 终局阵容全部 unlocked 且 best_score = 本局总分", records_ok)
+
+	# ---------------- G25-8 score 键的两种形态 ----------------
+	var with_score := {"characters": [{"id": "YZ-G25-PROBE2", "star": 3, "score": 42}]}
+	var ex2: Array = inst.call("_extract_character_entries", with_score)
+	_check("G25-8 源条目带 score → 保留该分数", ex2.size() == 1 and int((ex2[0] as Dictionary).get("score", -1)) == 42)
+	var no_score := {"characters": [{"id": "YZ-G25-PROBE2", "star": 3}]}
+	var ex3: Array = inst.call("_extract_character_entries", no_score)
+	_check("G25-8 源条目无 score → 不写 score 键（回退生效）", ex3.size() == 1 and not (ex3[0] as Dictionary).has("score"))
+
+	inst.free()
