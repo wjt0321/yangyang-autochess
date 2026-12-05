@@ -67,6 +67,7 @@ var _hp_fill_style: StyleBoxFlat = null   # T13b 血条填充色块（按血量�
 @onready var hp_label: Label = $Margin/VBox/HUD/HpLabel
 @onready var level_label: Label = $Margin/VBox/LevelLabel
 @onready var synergy_label: Label = $Margin/VBox/SynergyLabel
+@onready var shop_title_label: Label = $Margin/VBox/ShopTitle
 @onready var board_grid: GridContainer = $Margin/VBox/BoardGrid
 @onready var bench_row: HBoxContainer = $Margin/VBox/BenchRow
 @onready var shop_row: HBoxContainer = $Margin/VBox/ShopRow
@@ -459,6 +460,7 @@ func _refresh_hud() -> void:
 	round_label.text = "回合 %d/%d" % [controller.round_num, controller.total_rounds()]
 	limit_label.text = "上场 %d/%d" % [controller.board.unit_count(), controller.board.max_units]
 	_refresh_level_label()
+	_refresh_shop_title()
 	_refresh_hp_display()
 	_refresh_synergy_label()
 	_refresh_controls()
@@ -478,6 +480,22 @@ func _refresh_level_label() -> void:
 	level_label.text = "等级 %d · 经验 %d/%d · 上阵上限 %d" % [
 		level, mini(xp, total_xp), total_xp, controller.player_unit_cap(),
 	]
+
+
+## T30 利息 / 商店费用档概率显示。
+## 落点选 ShopTitle（原文本「商店」，约 44px，横向余量约 644px）而非 HUD / 新增节点：
+##   - 新增 VBox 子节点 = 1.5×字号 + 16 separation ≥ 28px > 27px 余量（vbox_min 1253/1280），必破断言；
+##   - HUD 横向仅剩约 96px，追加文案会撑破 ≤720（视觉上限 688）；
+##   - SynergyLabel / FooterLabel 是 autowrap_mode=3，文本变长会换行加高，同样吃光余量。
+## 全部为纯读展示：interest_for / odds_for_round 均不消耗 rng、不改状态（smoke 基线不受影响）。
+func _refresh_shop_title() -> void:
+	var interest := controller.interest_for(controller.gold)
+	var odds: Array = ShopModel.odds_for_round(controller.round_num)
+	var parts: Array[String] = ["商店"]
+	parts.append("利息 +%d" % interest)
+	if odds.size() >= 3:
+		parts.append("概率 %d/%d/%d" % [int(odds[0]), int(odds[1]), int(odds[2])])
+	shop_title_label.text = " · ".join(parts)
 
 
 ## T13b 玩家血量显示：血条 + 文字；血量档位用色块区分（绿 / 黄 / 红）。
