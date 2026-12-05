@@ -5,7 +5,7 @@
 > 状态图例：✅ 已入库｜🟡 占位/部分｜⬜ 待产｜🔒 阻塞（门未过）。
 > 状态列维护规则：状态列由 `tools/asset_intake.py update-inventory --asset-id <编号>` 维护；⬜→✅ 仅在该资产 QC 人工判定项全部通过、`AssetResolver.resolve` 命中正式路径（fallback=false / tint=WHITE）、落盘为真 PNG 且 `.import` 关键项与风格锚一致之后才可置 ✅。工具不自动判图，QC 判定须由人工用 `asset_intake.py qc` 录入。
 > **例外（A9，2026-12-05 T28 起）**：A9 的载体是**存档数据**而非图片资产（GDD §10.3「图鉴收集记录 / 存档数据 / 本地最高星级」），上述图片判据（QC 判图 / 真 PNG / `.import` 关键项 / 风格锚一致）**均不适用**。A9 置 ✅ 的判据 = 写档链路端到端可用 **且** 有断言覆盖（现为 G25 21 条，见 §2 末 A9 说明）。
-> 已知环境问题（2026-12-05 T26 实测）：`tools/asset_intake.py` 顶层 `from PIL import Image`，本机 python 未装 Pillow → 该工具当前**无法 import**，`update-inventory` / `qc` 子命令实际跑不起来；状态列暂时只能手工维护。另：该文件 `STATUS_WIP = "\u26a1"` 实际是 ⚡（U+26A1），与本清单图例的 🟡（U+1F7E1）**不是同一字符**；该常量目前零使用，但若用它写清单会写入图例外的字符。
+> 环境复核（2026-12-06 B 档实测）：Pillow 12.2.0 / numpy 2.4.2 / scipy 1.18.0 均已安装，`tools/asset_intake.py` 与 `tools/asset_intake_hd.py` 均可正常 import；本次 §2 的 20 个 A2/A3 单元格即由 `update-inventory` 写入（此前 2026-12-05 T26 记录的「未装 Pillow、工具跑不起来」已过期）。⚠️ 仍受限：`qc` 子命令只认 `asset_intake.py` 自建的 `intake_report.json`，而 HD 管线（`asset_intake_hd.py`）不写该报告 → HD 资产的人工 QC 判定无法用 `qc` 录入，只能记在 §2 的说明里。另：`STATUS_WIP` 现为 🟡（U+1F7E1），与本清单图例一致（T44 已修正，原 ⚡ U+26A1 不再存在）。
 
 ## 1. 编号规则
 
@@ -19,16 +19,16 @@
 
 | 角色 ID | 名 / 营·职 | A1 | A2 | A3 | A4 | A5 | A6 | A7 | A8 | A9 |
 |---|---|---|---|---|---|---|---|---|---|---|
-| YZ-QL-CHG-001 | 青角羊·木·冲锋 | ✅ | ⬜ | ⬜ | ✅ | ⬜ | ⬜ | ⬜ | ⬜ | ✅ |
-| YZ-QL-SCT-001 | 林驹羊·木·斥候 | ✅ | ⬜ | ⬜ | ✅ | ⬜ | ⬜ | ⬜ | ⬜ | ✅ |
-| YZ-QL-ARC-001 | 赤尾羊·木·射手 | ✅ | ⬜ | ⬜ | ✅ | ⬜ | ⬜ | ⬜ | ⬜ | ✅ |
-| YZ-QH-MGE-001 | 朱羽羊·火·法师 | ✅ | ⬜ | ⬜ | ✅ | ⬜ | ⬜ | ⬜ | ⬜ | ✅ |
-| YZ-QH-ARC-002 | 鬼金羊·火·射手 | ✅ | ⬜ | ⬜ | ✅ | ⬜ | ⬜ | ⬜ | ⬜ | ✅ |
-| YZ-XW-GRD-001 | 霜牙羊·水·守卫 | ✅ | ⬜ | ⬜ | ✅ | ⬜ | ⬜ | ⬜ | ⬜ | ✅ |
-| YZ-XW-MGE-001 | 星目羊·水·法师 | ✅ | ⬜ | ⬜ | ✅ | ⬜ | ⬜ | ⬜ | ⬜ | ✅ |
-| YZ-BH-ASA-001 | 金威羊·金·突击 | ✅ | ⬜ | ⬜ | ✅ | ⬜ | ⬜ | ⬜ | ⬜ | ✅ |
-| YZ-MT-HRD-001 | 归牧羊·土·牧者 | ✅ | ⬜ | ⬜ | ✅ | ⬜ | ⬜ | ⬜ | ⬜ | ✅ |
-| YZ-MT-GRD-001 | 麟甲羊·土·守卫 | ✅ | ⬜ | ⬜ | ✅ | ⬜ | ⬜ | ⬜ | ⬜ | ✅ |
+| YZ-QL-CHG-001 | 青角羊·木·冲锋 | ✅ | ✅ | ✅ | ✅ | ⬜ | ⬜ | ⬜ | ⬜ | ✅ |
+| YZ-QL-SCT-001 | 林驹羊·木·斥候 | ✅ | ✅ | ✅ | ✅ | ⬜ | ⬜ | ⬜ | ⬜ | ✅ |
+| YZ-QL-ARC-001 | 赤尾羊·木·射手 | ✅ | ✅ | ✅ | ✅ | ⬜ | ⬜ | ⬜ | ⬜ | ✅ |
+| YZ-QH-MGE-001 | 朱羽羊·火·法师 | ✅ | ✅ | ✅ | ✅ | ⬜ | ⬜ | ⬜ | ⬜ | ✅ |
+| YZ-QH-ARC-002 | 鬼金羊·火·射手 | ✅ | ✅ | ✅ | ✅ | ⬜ | ⬜ | ⬜ | ⬜ | ✅ |
+| YZ-XW-GRD-001 | 霜牙羊·水·守卫 | ✅ | ✅ | ✅ | ✅ | ⬜ | ⬜ | ⬜ | ⬜ | ✅ |
+| YZ-XW-MGE-001 | 星目羊·水·法师 | ✅ | ✅ | ✅ | ✅ | ⬜ | ⬜ | ⬜ | ⬜ | ✅ |
+| YZ-BH-ASA-001 | 金威羊·金·突击 | ✅ | ✅ | ✅ | ✅ | ⬜ | ⬜ | ⬜ | ⬜ | ✅ |
+| YZ-MT-HRD-001 | 归牧羊·土·牧者 | ✅ | ✅ | ✅ | ✅ | ⬜ | ⬜ | ⬜ | ⬜ | ✅ |
+| YZ-MT-GRD-001 | 麟甲羊·土·守卫 | ✅ | ✅ | ✅ | ✅ | ⬜ | ⬜ | ⬜ | ⬜ | ✅ |
 
 - ~~A4 🟡 = 通用占位 `COM-SPR-001` + 引擎阵营 tint；正式 sheet 待锚终定后生产。~~ **（2026-12-05 T43 删除：与下一行自相矛盾 —— 上表 A4 列 10 只全为 ✅，且锚已由主人 2026-12-04 拍板。此行是 T24 之前的遗留说明，已过期。）**
 - **A4 已于 T24 换为高清插画风（256×256）**：锚图 = `assets/style_anchor/mmx_probe/hd_anchor_A_cel_2101.png`
@@ -36,6 +36,12 @@
   2× 迁移后）。旧的 52×52 像素精灵全部作废。
   入库工具 = `tools/asset_intake_hd.py`（**不量化 / 不块对齐降采样**；墨线屏障抠图 + 脚底裁切 + 地面特效屏蔽）。
   生产口径与 QC 记录见 `docs/tasks/t14-asset-production.md` §HD 口径。
+- **A2 / A3 已于 2026-12-06（B 档）入库，各 10 张**：A2 图鉴立绘 = **256×256**（显示框 `ui/codex.tscn` Portrait `custom_minimum_size` 192×192）；A3 商店卡面 = **320×224**（卡面 `ui/shop_card.tscn` 的 `Art` 框实测 120×84 = 10:7，故按 10:7 出图；**不用** `asset_intake_hd.py` 的 `HD_TARGET_SIZES` A3 默认 256×256 —— 正方形会在 120×84 框里被 letterbox 成 84×84，白丢一半宽度）。
+  生产方式 = magpie-image（`minimax-cn/MiniMax-H3-Image`）以对应 A4 的 1024 源图为 `reference_images` 做图生图：A2 = 全身正面立姿、A3 = 腰上取景。源图存 `assets/style_anchor/hd_batch/a2/` 与 `.../a3/`。
+  **A3 源图入库前在底部补 64px 背景色**（`a3_<ID>_<v>_pad.jpg`）：腰上取景会让身体贴到画幅下边，抠图的边界洪水填充会从下边吃进躯干（实测朱羽羊躯干被吃空、另 8 张底边被啃出缺口）；补边后主体底边成为高对比墨线屏障，10 张抠图全部完整。
+  入库命令 = `python tools/asset_intake_hd.py batch --manifest assets/style_anchor/hd_batch/hd_intake_manifest_b.json`；21 项（A2×10 + A3×10 + 麟甲羊 A4 重出）的机械校验 / `.import` 关键项 / 无头 resolve 断言全部通过。
+  人工 QC（`assets/QC_CHECKLIST.md` 13 项逐张放大目检）：10 张 A2 + 10 张 A3 全部通过。**已知偏差（非本次引入）**：① 武器/面甲与 `art_direction` 的差异沿袭自 A4 源图（A4 本身即无弓/无爪/无面甲），A2/A3 与 A4 一致；② 朱羽羊、麟甲羊两张的画风比其余 8 只更扁平（模型重绘时降了细节）；③ 麟甲羊 A4 保留橙色描边辉光与脚下地面反光，与旧版持平。
+- **麟甲羊 A4 已按 `art_direction.horns`（鹿角状独角）重出**：新源 `assets/style_anchor/hd_batch/hd_YZ-MT-GRD-001_2308c.jpg`；旧源 `..._2308.png` 是双角，与 art_direction 不符，保留备查未删。
 - A5 帧量估算：10 角色 × 4 朝向 × (4 待机 + 4 攻击 + 3 技能 + 2 受击 + 2 阵亡) ≈ **600 帧** → 巨量产出，管线分配见 §5。
 - A9 依赖存档 schema（拆分任务 T6）。**2026-12-05 复核（T26）**：A9 载体是存档数据（GDD §10.3「图鉴收集记录 / 存档数据 / 本地最高星级」），schema（`characters.{id}.{max_star,best_score,unlocked}`）、图鉴页展示（`ui/codex.gd` 的「已录/未录」「已收录/未收录」）、autoload 自动绑定链路（`core/save/save_manager.gd` 的 `_process` → `_scan_controllers` → `bind_match_controller` → `record_match_result`）均已就位；**但 `match_finished` 载荷（`core/game_loop/match_controller.gd:645`）只含 `total`/`rounds`/`seed`/`final_win`/`eliminated`/`player_hp`/`rounds_played`/`player_level`/`final_unit_cap`，不含 `_extract_character_entries` 认的 `characters`/`roster`/`units`/`board`/`stars` 任一键** → 该函数恒返回空数组 → `update_character` 永不执行 → 收集记录永不写入（全局 `best_score` 因载荷含 `total` 仍正常）。`tests/smoke.gd` 对 A9 零断言（无 `update_character`/`record_match_result`/`unlocked`），故此前未被暴露。故 T26 先置 🟡（部分）而非 ✅。
   **2026-12-05 T28 修复（PR #37，已合并 `6af8de4`）**：① `match_controller.gd` 的 `match_finished` 载荷新增 `characters` 键（**只增不改**，既有 9 键全保留），由新增 `_final_roster_entries()` 供数（棋盘 row-major + 板凳序，**只含我方单位**，元素 `{id, star}`，纯读取、不耗随机数）；② `save_manager.gd` 的 `_extract_character_entries` 改为「源条目带 `score` 才写 `score` 键」，修掉**角色 `best_score` 恒为 0**（此前无条件写死 0，使 `record_match_result` 的 `entry.get("score", score)` 回退永远失效）。**新增 G25 断言组 21 条**覆盖载荷层 / 抽取层 / 写档层（含判别力断言 G25-5：无 `characters` 键 → 抽取必须为空），`tests/smoke.gd` 现 **752 / 0 / 0**；50 个 `replay_hash` 与 main 逐位一致。**故 10 只置 ✅。**
