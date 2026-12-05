@@ -1566,9 +1566,16 @@ def convert_characters(project: Path, apply: bool) -> list[dict[str, Any]]:
 # --------------------------------------------------------------------------------------
 
 STATUS_OK = "\u2705"      # ✅
-STATUS_WIP = "\u26a1"     # 🟡
+STATUS_WIP = "\U0001f7e1"  # 🟡（2026-12-05 T44 修正：原为 "\u26a1" 即 ⚡，与 ASSET_INVENTORY.md 图例不符）
 STATUS_TODO = "\u2b1c"    # ⬜
 STATUS_LOCK = "\U0001f512"  # 🔒
+
+# 图例内状态字符（与 assets/ASSET_INVENTORY.md 第 5 行「状态图例」保持一致）。
+# update-inventory 会把 status 原样写进清单表格，写入图例外的字符会破坏清单可读性，
+# 故此处集中声明并自检：四个常量必须互不相同且均为单字符。
+STATUS_LEGEND: tuple[str, ...] = (STATUS_OK, STATUS_WIP, STATUS_TODO, STATUS_LOCK)
+assert len(set(STATUS_LEGEND)) == len(STATUS_LEGEND), "STATUS_* 常量出现重复字符"
+assert all(len(s) == 1 for s in STATUS_LEGEND), "STATUS_* 常量必须是单个字符"
 
 
 def update_inventory(project: Path, asset_id: str, status: str) -> dict[str, Any]:
