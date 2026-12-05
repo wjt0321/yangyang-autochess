@@ -1,5 +1,5 @@
 extends Button
-## 商店候选卡（64×96，GDD A3 卡面规格）。
+## 商店候选卡（128×192，GDD A3 卡面规格）。
 ##
 ## 纪律（A3 独立叠加层 + A2-1 纹理/tint 分离）：
 ## - 卡面图**只放角色形象**，取图只经 AssetResolver.resolve(assets.shop_card)，

@@ -358,7 +358,7 @@ func _asset_id_for_char(char_id: String) -> String:
 	return asset_id
 
 
-## 棋盘格（64×64）：卡面/精灵图 + 名称 + 星级槽，全部为引擎叠加层。
+## 棋盘格（128×128）：卡面/精灵图 + 名称 + 星级槽，全部为引擎叠加层。
 func _make_cell_slot() -> Button:
 	var btn := Button.new()
 	btn.custom_minimum_size = Vector2(128, 128)
@@ -370,7 +370,7 @@ func _make_cell_slot() -> Button:
 	return btn
 
 
-## 板凳位（48×48）。
+## 板凳位（96×96）。
 func _make_bench_slot() -> Button:
 	var btn := Button.new()
 	btn.custom_minimum_size = Vector2(96, 96)
