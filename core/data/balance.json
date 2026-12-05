@@ -2,10 +2,22 @@
   "_comment": "数值总表（MVP 基线草案，依据 research/R02 §5；全部待对局验证后按调参回路微调）。设计依据见 GDD 第 5 章。",
   "version": "0.2.0-r02-baseline",
   "match_structure": {
+    "_comment": "unit_cap_by_round 的语义已收窄为「敌方阵容规模」（敌方棋盘上阵只数）。玩家侧上场上限改为等级派生，见 population 段；本表数值一个都不动。",
     "total_rounds": 10,
     "boss_round": 10,
     "unit_cap_by_round": [3, 3, 4, 4, 4, 5, 5, 5, 5, 5],
     "target_match_minutes": [8, 15]
+  },
+  "population": {
+    "_comment": "阶段 2 人口/经验：等级 = 可上场只数上限。每回合自然 +1 XP；准备阶段可花 xp_buy_cost 金买 xp_buy_amount XP。xp_to_next 为累计 XP 阈值（升到第 2/3/4 级所需累计 XP）。unit_cap_by_level 索引 = level-1。不买经验时玩家上限逐位复现 match_structure.unit_cap_by_round（G24-2 护栏），买经验才产生超额上限。",
+    "enabled": true,
+    "start_level": 1,
+    "max_level": 4,
+    "xp_per_round": 1,
+    "xp_buy_cost": 2,
+    "xp_buy_amount": 4,
+    "xp_to_next": [2, 5, 10],
+    "unit_cap_by_level": [3, 4, 5, 6]
   },
   "player_hp": {
     "_comment": "T13b 玩家血量与淘汰口径（主会话裁决 R1/R2）：初始 100；仅未获胜回合扣血（winner != 0，含平局）；Boss 回合整体 × boss_multiplier；数值标定归 T11。",

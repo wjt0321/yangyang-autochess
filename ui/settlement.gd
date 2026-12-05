@@ -119,10 +119,15 @@ func _fill_final() -> void:
 	_add_row("单局总分", _fmt(total), true)
 	_add_note("单局总分 = 各回合战斗得分累计（D1 口径）")
 	var comp: Dictionary = _payload.get("comp", {})
-	info_label.text = "种子 %d ｜ 回放 #%s ｜ 羁绊 %d 项" % [
+	# 阶段 2：最终等级与上场上限（只增不改的载荷键）。
+	var player_level := int(_payload.get("player_level", 0))
+	var final_cap := int(_payload.get("final_unit_cap", 0))
+	info_label.text = "种子 %d ｜ 回放 #%s ｜ 羁绊 %d 项 ｜ 等级 %d ｜ 上阵上限 %d" % [
 		int(_payload.get("seed", 0)),
 		_short_hash(_payload.get("result", {})),
-		(comp.get("synergies", []) as Array).size()
+		(comp.get("synergies", []) as Array).size(),
+		player_level,
+		final_cap,
 	]
 	again_button.text = "再来一局"
 	_submit_score()

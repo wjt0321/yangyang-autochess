@@ -17,6 +17,8 @@ signal battle_finished(result: Dictionary)
 signal match_finished(score: Dictionary)
 # T13b（additive，不改既有信号名与签名）：玩家血量变化通知（hp = 变化后血量，loss = 本回合扣血）。
 signal player_hp_changed(hp: int, loss: int, round: int)
+# 阶段 2 人口/经验（additive，不改既有信号名与签名）：等级 / 累计经验 / 玩家上场上限变化通知。
+signal population_changed(level: int, xp: int, unit_cap: int)
 # D2 收紧（2026-12-02，T5 迁移完成后主会话执行）：deprecated 信号 round_advanced/gold_changed/score_settled 已移除。
 
 var fsm := MatchStateMachine.new()
@@ -47,6 +49,9 @@ var loss_streak: int = 0
 var player_hp: int = 100
 var last_hp_loss: int = 0
 var eliminated: bool = false
+# 阶段 2 人口/经验：等级 = 玩家可上场只数上限；经验为累计制（跨阈值保留溢出）。
+var player_level: int = 1
+var player_xp: int = 0
 
 func _init() -> void:
 	var eco: Dictionary = DataRegistry.balance.get("economy", {})
@@ -72,8 +77,13 @@ func start_match(seed_value: int = -1) -> void:
 	fsm.reset()
 	round_num = 1
 	gold = int(DataRegistry.balance.get("economy", {}).get("start_gold", 5))
+	# 阶段 2：每局重置等级 / 累计经验（等级由 XP 推导，初始取 population.start_level）。
+	var pop := population_config()
+	player_level = clampi(int(pop.get("start_level", 1)), 1, int(pop.get("max_level", 1)))
+	player_xp = 0
 	var b: Dictionary = DataRegistry.balance.get("board", {})
-	board = BoardModel.new(int(b.get("rows", 2)), int(b.get("cols", 5)), unit_cap_for_round(1))
+	# 玩家棋盘上限改由等级派生（人口段关闭时回退回合查表 = 旧行为）。
+	board = BoardModel.new(int(b.get("rows", 2)), int(b.get("cols", 5)), player_unit_cap())
 	enemy_board = BoardModel.new(int(b.get("rows", 2)), int(b.get("cols", 5)), unit_cap_for_round(1))
 	bench = BenchModel.new(int(b.get("bench_slots", 6)))
 	shop_offers.clear()
@@ -106,6 +116,83 @@ func is_boss_round() -> bool:
 func unit_cap_for_round(r: int) -> int:
 	var caps: Array = DataRegistry.balance.get("match_structure", {}).get("unit_cap_by_round", [3, 3, 4, 4, 4, 5, 5, 5, 5, 5])
 	return int(caps[clampi(r - 1, 0, caps.size() - 1)])
+
+
+## --- 阶段 2 人口 / 经验（balance.population）---
+##
+## 口径分离：unit_cap_for_round 只服务**敌方**阵容规模（值不动，G19 / G22 继续读它）；
+## 玩家侧上阵上限改由「等级 = 累计 XP 推导」派生（unit_cap_for_level）。
+
+## 人口配置段（balance.population）。
+func population_config() -> Dictionary:
+	return DataRegistry.balance.get("population", {})
+
+
+## 等级推导：level = start_level + (xp_to_next 中 ≤ xp 的项数)，再 clamp 到 [start_level, max_level]。
+## 阈值表按「≤ xp 计数」处理，不依赖数组顺序，也不依赖 Dictionary 迭代序。
+func player_level_for_xp(xp: int) -> int:
+	var cfg := population_config()
+	var start_level := int(cfg.get("start_level", 1))
+	var max_level := int(cfg.get("max_level", start_level))
+	var passed := 0
+	for t in cfg.get("xp_to_next", []):
+		if xp >= int(t):
+			passed += 1
+	return clampi(start_level + passed, start_level, max_level)
+
+
+## 等级 → 玩家可上场只数上限（索引 = level - 1），并 clamp 到棋盘格数（rows × cols）。
+## 等级本身已由 max_level 封顶；这里只做数值兜底（配置写错时不越界）。
+func unit_cap_for_level(level: int) -> int:
+	var cfg := population_config()
+	var caps: Array = cfg.get("unit_cap_by_level", [])
+	if caps.is_empty():
+		return unit_cap_for_round(1)
+	var lv := clampi(level, 1, int(cfg.get("max_level", 1)))
+	var cap := int(caps[clampi(lv - 1, 0, caps.size() - 1)])
+	var b: Dictionary = DataRegistry.balance.get("board", {})
+	var cells := int(b.get("rows", 2)) * int(b.get("cols", 5))
+	return mini(cap, cells)
+
+
+## 当前玩家上阵上限：人口段启用 → 等级派生；关闭 → 回退回合查表（旧行为）。
+func player_unit_cap() -> int:
+	var cfg := population_config()
+	if not bool(cfg.get("enabled", false)):
+		return unit_cap_for_round(round_num)
+	return unit_cap_for_level(player_level)
+
+
+## 自然经验发放（回合结束结算点，即 next_round 内）：每回合 +xp_per_round，累计制（溢出保留）。
+func grant_round_xp() -> void:
+	var cfg := population_config()
+	if not bool(cfg.get("enabled", false)):
+		return
+	player_xp += int(cfg.get("xp_per_round", 0))
+	player_level = player_level_for_xp(player_xp)
+
+
+## 买经验（准备阶段专用，与买卡 / 刷新同一窗口）：扣 xp_buy_cost 金、加 xp_buy_amount XP、
+## 重算等级；等级提升则立即放开棋盘上限。**全程不消耗任何随机数**（保基线硬约束）。
+## 失败（非准备阶段 / 金币不足 / 已满级）→ 返回 false 且状态完全不变。
+func buy_experience() -> bool:
+	if not _in_preparation():
+		return false
+	var cfg := population_config()
+	if not bool(cfg.get("enabled", false)):
+		return false
+	var cost := int(cfg.get("xp_buy_cost", 0))
+	var amount := int(cfg.get("xp_buy_amount", 0))
+	if gold < cost:
+		return false
+	if player_level >= int(cfg.get("max_level", 1)):
+		return false
+	_add_gold(-cost)
+	player_xp += amount
+	player_level = player_level_for_xp(player_xp)
+	board.set_max_units(player_unit_cap())
+	population_changed.emit(player_level, player_xp, player_unit_cap())
+	return true
 
 func _in_preparation() -> bool:
 	return fsm.current == MatchStateMachine.State.SHOP or fsm.current == MatchStateMachine.State.PREP
@@ -560,6 +647,9 @@ func next_round() -> void:
 			"eliminated": eliminated,
 			"player_hp": player_hp,
 			"rounds_played": round_scores.size(),
+			# 阶段 2（只增不改）：最终等级与玩家上场上限，供结算页展示。
+			"player_level": player_level,
+			"final_unit_cap": player_unit_cap(),
 		})
 		return
 	var eco: Dictionary = DataRegistry.balance.get("economy", {})
@@ -600,7 +690,9 @@ func next_round() -> void:
 	}
 	_add_gold(base + win_bonus + interest + streak_bonus)
 	round_num += 1
-	board.set_max_units(unit_cap_for_round(round_num))
+	# 阶段 2：回合结束结算点发自然 XP → 重算等级 → 刷新玩家棋盘上限（等级派生）。
+	grant_round_xp()
+	board.set_max_units(player_unit_cap())
 	fsm.transition(MatchStateMachine.State.SHOP)
 	# 锁店：lock_enabled 关闭时锁店整体失效（商店照常刷新）；开启且已锁 → 保留本回合商店。
 	if not (shop_lock_enabled() and shop_locked):
