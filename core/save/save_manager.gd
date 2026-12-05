@@ -230,13 +230,18 @@ static func _extract_character_entries(payload: Dictionary) -> Array[Dictionary]
 			continue
 		for item in list:
 			if item is String:
-				out.append({ "id": str(item), "star": 0, "score": 0 })
+				out.append({ "id": str(item), "star": 0 })
 			elif item is Dictionary:
 				var d: Dictionary = item
 				var id := str(d.get("id", d.get("character_id", "")))
 				if id == "":
 					continue
-				out.append({ "id": id, "star": int(d.get("star", 0)), "score": int(d.get("score", 0)) })
+				var entry := { "id": id, "star": int(d.get("star", 0)) }
+				# T28：源条目带 score 才写 score 键。record_match_result 靠 entry.get("score", score)
+				# 回退到本局总分；此前无条件写死 0，使该回退永远失效（角色 best_score 恒为 0）。
+				if d.has("score"):
+					entry["score"] = int(d.get("score", 0))
+				out.append(entry)
 	if payload.has("stars") and payload["stars"] is Dictionary:
 		var stars: Dictionary = payload["stars"]
 		for id in stars.keys():
@@ -247,5 +252,5 @@ static func _extract_character_entries(payload: Dictionary) -> Array[Dictionary]
 					found = true
 					break
 			if not found:
-				out.append({ "id": sid, "star": int(stars[id]), "score": 0 })
+				out.append({ "id": sid, "star": int(stars[id]) })
 	return out

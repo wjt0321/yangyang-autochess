@@ -636,6 +636,19 @@ func _enemy_alive_stars(result: Dictionary) -> Array[int]:
 			stars.append(int(enemies[i].star))
 	return stars
 
+## 终局玩家阵容（A9 图鉴收集记录数据源）：棋盘 row-major + 板凳序，固定遍历序。
+## 只含我方单位（board / bench），不含 enemy_board；元素为 {id, star}。
+## 同一角色出现多条（不同星级）时，SaveManager.update_character 取 max（星级 / 分数只增不减）。
+## 纯读取，不消耗随机数、不改任何状态——不影响 replay_hash 与 5 seed 基线。
+func _final_roster_entries() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for u in board.all_units():
+		out.append({"id": str(u.get_id()), "star": int(u.star)})
+	for u in bench.units:
+		out.append({"id": str(u.get_id()), "star": int(u.star)})
+	return out
+
+
 func next_round() -> void:
 	if fsm.current != MatchStateMachine.State.SETTLE:
 		return
@@ -654,6 +667,8 @@ func next_round() -> void:
 			# 阶段 2（只增不改）：最终等级与玩家上场上限，供结算页展示。
 			"player_level": player_level,
 			"final_unit_cap": player_unit_cap(),
+			# T28（只增不改）：终局玩家阵容，供 SaveManager 写 A9 图鉴收集记录。
+			"characters": _final_roster_entries(),
 		})
 		return
 	var eco: Dictionary = DataRegistry.balance.get("economy", {})
