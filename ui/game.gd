@@ -65,6 +65,7 @@ var _hp_fill_style: StyleBoxFlat = null   # T13b 血条填充色块（按血量�
 @onready var limit_label: Label = $Margin/VBox/HUD/LimitLabel
 @onready var hp_bar: ProgressBar = $Margin/VBox/HUD/HpBar
 @onready var hp_label: Label = $Margin/VBox/HUD/HpLabel
+@onready var level_label: Label = $Margin/VBox/LevelLabel
 @onready var synergy_label: Label = $Margin/VBox/SynergyLabel
 @onready var board_grid: GridContainer = $Margin/VBox/BoardGrid
 @onready var bench_row: HBoxContainer = $Margin/VBox/BenchRow
@@ -75,6 +76,7 @@ var _hp_fill_style: StyleBoxFlat = null   # T13b 血条填充色块（按血量�
 @onready var lock_button: Button = $Margin/VBox/Controls/LockButton
 @onready var sell_button: Button = $Margin/VBox/Controls/SellButton
 @onready var battle_button: Button = $Margin/VBox/Controls/BattleButton
+@onready var xp_button: Button = $Margin/VBox/Controls/XpButton
 @onready var opponent_preview: VBoxContainer = $Margin/VBox/OpponentPreview
 @onready var opponent_grid: GridContainer = $Margin/VBox/OpponentPreview/Grid
 @onready var opponent_synergy_label: Label = $Margin/VBox/OpponentPreview/Head/SynergyLabel
@@ -109,6 +111,8 @@ func _connect_contract_signals() -> void:
 	controller.match_finished.connect(_on_match_finished)
 	# T13b additive 信号（非既有契约信号，不改既有接线）。
 	controller.player_hp_changed.connect(_on_player_hp_changed)
+	# 阶段 2：等级 / 经验变化通知（additive 信号）。
+	controller.population_changed.connect(_on_population_changed)
 
 
 func _on_round_started(_round: int) -> void:
@@ -192,6 +196,11 @@ func _on_player_hp_changed(hp: int, loss: int, _round: int) -> void:
 		_flash("本回合 -%d 血 ｜ 剩余 %d" % [loss, hp])
 
 
+## 阶段 2：等级 / 经验变化 → 刷新等级行与按钮禁用态。
+func _on_population_changed(_level: int, _xp: int, _unit_cap: int) -> void:
+	_refresh_hud()
+
+
 # --- 界面构建 ---
 
 func _connect_controls() -> void:
@@ -199,6 +208,7 @@ func _connect_controls() -> void:
 	lock_button.pressed.connect(_on_lock_pressed)
 	sell_button.pressed.connect(_on_sell_pressed)
 	battle_button.pressed.connect(_on_battle_pressed)
+	xp_button.pressed.connect(_on_buy_xp_pressed)
 
 
 func _build_board() -> void:
@@ -448,12 +458,26 @@ func _refresh_hud() -> void:
 	gold_label.text = "金币 %d" % controller.gold
 	round_label.text = "回合 %d/%d" % [controller.round_num, controller.total_rounds()]
 	limit_label.text = "上场 %d/%d" % [controller.board.unit_count(), controller.board.max_units]
+	_refresh_level_label()
 	_refresh_hp_display()
 	_refresh_synergy_label()
 	_refresh_controls()
 	# 选中态可能因购买/合成而失效
 	if selected_bench_index >= controller.bench.units.size():
 		selected_bench_index = -1
+
+
+## 阶段 2：等级 / 经验 / 上阵上限显示（独立一行，不挤 HUD 横排）。
+## 经验分母 = 满级所需累计 XP（population.xp_to_next 末位），分子 = 当前累计 XP（满级后封顶显示）。
+func _refresh_level_label() -> void:
+	var cfg: Dictionary = controller.population_config()
+	var level := int(controller.player_level)
+	var xp := int(controller.player_xp)
+	var thresholds: Array = cfg.get("xp_to_next", [])
+	var total_xp := int(thresholds[thresholds.size() - 1]) if thresholds.size() > 0 else 0
+	level_label.text = "等级 %d · 经验 %d/%d · 上阵上限 %d" % [
+		level, mini(xp, total_xp), total_xp, controller.player_unit_cap(),
+	]
 
 
 ## T13b 玩家血量显示：血条 + 文字；血量档位用色块区分（绿 / 黄 / 红）。
@@ -493,6 +517,7 @@ func _refresh_controls() -> void:
 		lock_button.disabled = true
 		sell_button.disabled = true
 		battle_button.disabled = true
+		xp_button.disabled = true
 		return
 	var preparing: bool = controller.fsm.current == MatchStateMachine.State.SHOP \
 		or controller.fsm.current == MatchStateMachine.State.PREP
@@ -503,6 +528,11 @@ func _refresh_controls() -> void:
 	sell_button.disabled = selected_bench_index < 0 and selected_cell.x < 0
 	battle_button.disabled = not preparing
 	battle_button.text = "开战" if controller.fsm.current == MatchStateMachine.State.PREP else "布阵"
+	# 阶段 2：买经验按钮（非准备阶段 / 金币不足 / 已满级 → 禁用）。
+	var pop: Dictionary = controller.population_config()
+	var xp_cost := int(pop.get("xp_buy_cost", 0))
+	xp_button.text = "买经验 %d金" % xp_cost
+	xp_button.disabled = not preparing or controller.gold < xp_cost or int(controller.player_level) >= int(pop.get("max_level", 1))
 
 func _refresh_board() -> void:
 	for cell in cell_buttons:
@@ -734,6 +764,21 @@ func _on_battle_pressed() -> void:
 	_refresh_controls()
 
 
+## 阶段 2：买经验（准备阶段专用）——金币不足 / 已满级时给出提示，状态不变。
+func _on_buy_xp_pressed() -> void:
+	var cfg: Dictionary = controller.population_config()
+	if int(controller.player_level) >= int(cfg.get("max_level", 1)):
+		_flash("已达最高等级")
+		return
+	if controller.gold < int(cfg.get("xp_buy_cost", 0)):
+		_flash("金币不足")
+		return
+	if controller.buy_experience():
+		_refresh_all()
+	else:
+		_flash("买经验失败")
+
+
 func _flash(msg: String) -> void:
 	hint_label.text = msg
 	if _flash_timer == null:
@@ -791,6 +836,9 @@ func _present_final_summary(score: Dictionary) -> void:
 		"hp_loss": int(controller.last_hp_loss),
 		"eliminated": bool(score.get("eliminated", false)),
 		"rounds_played": int(score.get("rounds_played", controller.round_num)),
+		# 阶段 2：最终等级与上场上限（只增不改的载荷键，供结算页展示）。
+		"player_level": int(score.get("player_level", controller.player_level)),
+		"final_unit_cap": int(score.get("final_unit_cap", controller.player_unit_cap())),
 	})
 
 
@@ -856,6 +904,11 @@ func _run_self_check() -> void:
 	_check(failures, bench_buttons.size() == controller.bench.slots, "板凳位数 = %d" % bench_buttons.size())
 	_check(failures, shop_row.get_child_count() == controller.shop_offers.size(), "商店卡数 = %d" % shop_row.get_child_count())
 	await _check_layout(failures)
+	# 阶段 2：等级行与买经验按钮（UI 必须能显示当前等级 / 经验 / 上阵上限）。
+	_check(failures, level_label.text.contains("等级") and level_label.text.contains("上阵上限"),
+		"等级行显示等级与上阵上限（实际 %s）" % level_label.text)
+	_check(failures, xp_button.text.contains("买经验"),
+		"买经验按钮文案（实际 %s）" % xp_button.text)
 
 	for r in range(1, controller.total_rounds() + 1):
 		# 购棋：买得起就买（买满板凳位为止）。
@@ -915,6 +968,9 @@ func _run_self_check() -> void:
 	_check(failures, settlement != null, "终局总结面板弹出")
 	_check(failures, controller.total_score > 0, "总分为正（%d）" % controller.total_score)
 	_check(failures, controller.round_scores.size() == 10, "逐回合分解 10 条（实际 %d）" % controller.round_scores.size())
+	# 阶段 2：自然经验路径下 10 回合结束应到 3 级 / 上阵上限 5（等级派生）。
+	_check(failures, controller.player_level == 3, "终局玩家等级 = 3（实际 %d）" % controller.player_level)
+	_check(failures, controller.player_unit_cap() == 5, "终局上场上限 = 5（实际 %d）" % controller.player_unit_cap())
 	# 契约信号齐备 + deprecated 信号零消费（D2 收紧后本文件仍可运行）
 	var contract_ok := true
 	for sig in ["round_started", "shop_refreshed", "battle_started", "battle_finished", "match_finished"]:

@@ -28,6 +28,7 @@ extends Node
 ##   G21 配置一致性护栏（T21）基线斥候闪现覆盖实测（只统计、如实记录）/ 两侧 Boss 回合同步 / 进度档不重不漏 / 棋盘尺寸两处一致
 ##   G22 敌方布阵（T22）按射程分前后排（远程后排 / 近战前排 / 溢出补位 / 落点合法唯一 / 确定性 / 真实对局后排非空 + 闪现真释放）
 ##   G23 经济层（阶段 1 · T23）利息（每 10 金 +1 / cap / 存款封顶）/ 连胜连败计数与奖励表逐档 / 锁店开关生效 / 共享卡池买走扣减与卖出回池 / 同 seed 整局逐项一致 / last_income 逐项对账
+##   G24 人口/经验（阶段 2）population 配置面 / 自然经验路径玩家上限逐位复现 unit_cap_by_round（护栏）/ 买经验（扣金加 XP、溢出保留、不耗 rng）/ 满级封顶 / 确定性 / 上场只数 ≤ 等级上限
 ##
 ## 动态化纪律：生产类一律经 ResourceLoader.exists() + load() + Script.call() 取用，
 ## autoload 一律经 root.get_node_or_null() 取用——本文件不出现任何生产类名/自动加载标识符，
@@ -68,7 +69,7 @@ var _pass_count := 0
 var _group := "G0"
 var _group_checks: Dictionary = {}      # 断言组 → 本组实际执行的断言条数（防运行时错误静默中断）
 var _group_done: Dictionary = {}        # 断言组 → 是否执行到组尾（防运行时错误把整组静默中断）
-const ALL_GROUPS := ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9", "G10", "G11", "G12", "G13", "G14", "G15", "G16", "G17", "G18", "G19", "G20", "G21", "G22", "G23"]
+const ALL_GROUPS := ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9", "G10", "G11", "G12", "G13", "G14", "G15", "G16", "G17", "G18", "G19", "G20", "G21", "G22", "G23", "G24"]
 
 
 # ---------------------------------------------------------------- 断言工具
@@ -273,6 +274,9 @@ func _ready() -> void:
 	# G23 经济层（阶段 1 · T23）：利息 / 连胜连败 / 锁店 / 共享卡池；组内临时改 balance 配置后原样还原。
 	_g23_economy()
 	_group_done["G23"] = true
+	# G24 人口 / 经验（阶段 2）：等级 = 上阵上限 + 买经验；含「自然经验路径逐位复现 unit_cap_by_round」护栏。
+	_g24_population()
+	_group_done["G24"] = true
 	_self_check()
 	print("--- 汇总 ---")
 	print("通过 %d / 失败 %d / 跳过 %d" % [_pass_count, _failures.size(), _skips.size()])
@@ -317,6 +321,9 @@ func _g1_data() -> void:
 		["shop", "slots"], ["shop", "lock_enabled"], ["shop", "odds_by_progress"],
 		["board", "rows"], ["board", "cols"], ["board", "max_units_start"], ["board", "max_units_cap"],
 		["match_structure", "total_rounds"], ["match_structure", "boss_round"], ["match_structure", "unit_cap_by_round"],
+		["population", "enabled"], ["population", "start_level"], ["population", "max_level"],
+		["population", "xp_per_round"], ["population", "xp_buy_cost"], ["population", "xp_buy_amount"],
+		["population", "xp_to_next"], ["population", "unit_cap_by_level"],
 		["star_growth_default", "star2"], ["star_growth_default", "star3"],
 		["element_matrix", "generating"], ["element_matrix", "overcoming"],
 		["element_matrix", "generating_bonus"], ["element_matrix", "generating_max_stacks"],
@@ -6001,3 +6008,258 @@ func _g23_economy() -> void:
 	_check("G23-6 last_income.interest / gold_trim 逐回合可复算%s" % detail, interest_ok)
 	_check("G23-6 last_income.streak_type / streak_count / streak_bonus 逐回合可复算%s" % detail, streak_ok)
 	_check("G23-6 金币账本自洽：gold_post = gold_pre + base + win_bonus + interest + streak_bonus - 存款封顶没收%s" % detail, ledger_ok)
+
+# ---------------------------------------------------------------- G24 人口 / 经验（阶段 2）
+#
+# G24-1 population 段 schema 齐全（键存在）
+# G24-2 护栏：自然经验路径下玩家棋盘上限逐位 == match_structure.unit_cap_by_round[r-1]
+# G24-3 买经验：扣金币 = xp_buy_cost / 加 XP = xp_buy_amount / 溢出 XP 保留
+# G24-4 unit_cap_by_level 单调不减且末值 ≤ 棋盘格数
+# G24-5 买经验不消耗 rng（同 seed 商店抽卡序列逐位一致）
+# G24-6 非准备阶段不可购买
+# G24-7 金币不足不可购买（状态不变）
+# G24-8 达 max_level 后不可再买（XP 不再累计）
+# G24-9 确定性：同 seed + 同购买动作序列 → 整局逐位一致
+# G24-10 端到端：上场只数 ≤ 等级派生上限（与 board.can_place 校验一致）
+
+
+## G24 专用：独立复算等级（不调用控制器实现，避免自证）。
+func _g24_level_for_xp(xp: int, thresholds: Array, pop: Dictionary) -> int:
+	var start_level := int(pop.get("start_level", 1))
+	var max_level := int(pop.get("max_level", start_level))
+	var passed := 0
+	for t in thresholds:
+		if xp >= int(t):
+			passed += 1
+	return clampi(start_level + passed, start_level, max_level)
+
+
+## G24 专用：整局驱动（可选在指定回合买经验），逐回合记录棋盘上限 / 等级 / XP。
+## buy_plan: {回合号(1-based): 本回合购买次数}；动作序列与 _run_match 一致（买得起就买 → row-major 上架 → 开战）。
+func _g24_drive(seed_value: int, buy_plan: Dictionary) -> Dictionary:
+	var ctrl_script := _script(PATH_CONTROLLER)
+	if ctrl_script == null:
+		return {}
+	var mc = ctrl_script.new()
+	mc.start_match(seed_value)
+	var caps: Array = []
+	var levels: Array = []
+	var xps: Array = []
+	var hashes: Array = []
+	var wins := 0
+	var over_cap := 0
+	var total_rounds := int(mc.total_rounds())
+	for r in range(1, total_rounds + 1):
+		# 回合起始快照（上一回合的结算已生效：自然 XP 已发、等级已重算、上限已刷新）。
+		caps.append(int(mc.board.max_units))
+		levels.append(int(mc.player_level))
+		xps.append(int(mc.player_xp))
+		for i in int(buy_plan.get(r, 0)):
+			mc.buy_experience()
+		var bought := true
+		while bought:
+			bought = false
+			for i in mc.shop_offers.size():
+				if mc.gold >= int(mc.shop_offers[i].get("cost", 1)):
+					if mc.buy_offer(i):
+						bought = true
+					break
+		while mc.bench.units.size() > 0:
+			var placed := false
+			for y in range(mc.board.rows):
+				for x in range(mc.board.cols):
+					if mc.board.can_place(Vector2i(x, y)):
+						placed = mc.place_from_bench(0, Vector2i(x, y))
+						break
+				if placed:
+					break
+			if not placed:
+				break
+		if mc.board.unit_count() > mc.board.max_units:
+			over_cap += 1
+		mc.enter_prep()
+		mc.start_battle()
+		hashes.append(str(mc.last_result.get("replay_hash", "")))
+		if bool(mc.last_score.get("win", false)):
+			wins += 1
+		mc.next_round()
+	return {
+		"caps": caps,
+		"levels": levels,
+		"xps": xps,
+		"hashes": hashes,
+		"wins": wins,
+		"total": int(mc.total_score),
+		"over_cap": over_cap,
+		"final_level": int(mc.player_level),
+		"final_xp": int(mc.player_xp),
+		"final_cap": int(mc.board.max_units),
+	}
+
+
+## G24 总入口（阶段 2 人口 / 经验）。
+func _g24_population() -> void:
+	_group = "G24"
+	if not _require([PATH_CONTROLLER], ["DataRegistry"]):
+		return
+	var reg := _autoload("DataRegistry")
+	var balance: Dictionary = reg.get("balance")
+	var pop: Dictionary = balance.get("population", {})
+	var thresholds: Array = pop.get("xp_to_next", [])
+	var caps_by_level: Array = pop.get("unit_cap_by_level", [])
+	var ctrl_script := _script(PATH_CONTROLLER)
+	if ctrl_script == null:
+		return
+	var states := _fsm_states()
+
+	# ---------------- G24-1 配置面 ----------------
+	var pop_paths := [
+		["population", "enabled"], ["population", "start_level"], ["population", "max_level"],
+		["population", "xp_per_round"], ["population", "xp_buy_cost"], ["population", "xp_buy_amount"],
+		["population", "xp_to_next"], ["population", "unit_cap_by_level"],
+	]
+	var missing_pop: Array[String] = []
+	for p in pop_paths:
+		if not _has_path(balance, p):
+			missing_pop.append(".".join(p))
+	_check("G24-1 population 段键齐全（%d 项）%s" % [
+		pop_paths.size(),
+		("｜缺失 " + ", ".join(missing_pop)) if missing_pop.size() > 0 else "",
+	], missing_pop.is_empty())
+	_check_eq("G24-1 unit_cap_by_level 长度 == max_level", caps_by_level.size(), int(pop.get("max_level", 0)))
+	_check_eq("G24-1 xp_to_next 长度 == max_level - 1", thresholds.size(), int(pop.get("max_level", 1)) - 1)
+
+	# ---------------- G24-2 护栏：自然经验路径逐位复现 unit_cap_by_round ----------------
+	var run_caps := _g24_drive(MATCH_SEED, {})
+	var caps: Array = run_caps.get("caps", [])
+	var by_round: Array = balance.get("match_structure", {}).get("unit_cap_by_round", [])
+	_check_eq("G24-2 整局覆盖 10 回合", caps.size(), 10)
+	var cap_ok := true
+	var cap_detail := ""
+	for i in mini(caps.size(), by_round.size()):
+		if int(caps[i]) != int(by_round[i]):
+			cap_ok = false
+			cap_detail += " R%d %d≠%d" % [i + 1, int(caps[i]), int(by_round[i])]
+	_check("G24-2 自然经验路径玩家上限逐位 == unit_cap_by_round[r-1]%s" % cap_detail, cap_ok)
+	var levels_caps: Array = run_caps.get("levels", [])
+	var lvl_ok := true
+	for i in levels_caps.size():
+		if int(caps[i]) != int(caps_by_level[int(levels_caps[i]) - 1]):
+			lvl_ok = false
+	_check("G24-2 逐回合上限 == 等级派生上限（unit_cap_by_level）", lvl_ok)
+	# G24-2b 平行驱动等价护栏：G24 专用驱动（空购买计划）的整局 replay_hash 必须与基线驱动 _run_match 逐位一致。
+	# 作用：证明两条驱动的动作序列等价，防止日后 _run_match 改动后两条驱动各走各的、导致上方护栏失真。
+	var ref_run := _run_match(MATCH_SEED)
+	_check("G24-2b 平行驱动与基线驱动 _run_match 的逐回合 replay_hash 一致（防驱动漂移）",
+		(run_caps.get("hashes", []) as Array) == (ref_run.get("hashes", []) as Array))
+
+	# ---------------- G24-3 买经验：扣金币 / 加 XP / 溢出保留 ----------------
+	var cost := int(pop.get("xp_buy_cost", 0))
+	var amount := int(pop.get("xp_buy_amount", 0))
+	var mc3 = ctrl_script.new()
+	mc3.start_match(MATCH_SEED)
+	mc3.gold = 50
+	var xp0 := int(mc3.player_xp)
+	var gold0 := int(mc3.gold)
+	_check("G24-3 准备阶段买经验成功", bool(mc3.buy_experience()))
+	_check_eq("G24-3 买经验扣金币 = xp_buy_cost", int(mc3.gold), gold0 - cost)
+	_check_eq("G24-3 买经验加 XP = xp_buy_amount", int(mc3.player_xp), xp0 + amount)
+	_check_eq("G24-3 买经验后等级 = 阈值独立复算", int(mc3.player_level), _g24_level_for_xp(xp0 + amount, thresholds, pop))
+	var guard3 := 0
+	while int(mc3.player_level) < int(pop.get("max_level", 1)) and guard3 < 10:
+		mc3.buy_experience()
+		guard3 += 1
+	var xp_over := int(mc3.player_xp)
+	var last_threshold := int(thresholds[thresholds.size() - 1]) if thresholds.size() > 0 else 0
+	_check_eq("G24-3 连续购买后达到 max_level", int(mc3.player_level), int(pop.get("max_level", 1)))
+	_check("G24-3 溢出 XP 保留（累计 %d > 末阈值 %d）" % [xp_over, last_threshold], xp_over > last_threshold)
+	_check_eq("G24-3 等级提升后棋盘上限同步为 unit_cap_by_level", int(mc3.board.max_units), int(caps_by_level[int(mc3.player_level) - 1]))
+
+	# ---------------- G24-4 配置护栏 ----------------
+	var mono := true
+	for i in range(1, caps_by_level.size()):
+		if int(caps_by_level[i]) < int(caps_by_level[i - 1]):
+			mono = false
+	var bcfg: Dictionary = balance.get("board", {})
+	var cells := int(bcfg.get("rows", 2)) * int(bcfg.get("cols", 5))
+	_check("G24-4 unit_cap_by_level 单调不减", mono)
+	_check("G24-4 unit_cap_by_level 末值 %d ≤ 棋盘格数 %d" % [
+		int(caps_by_level[caps_by_level.size() - 1]), cells,
+	], int(caps_by_level[caps_by_level.size() - 1]) <= cells)
+	_check_eq("G24-4b board.max_units_cap（棋盘级硬顶，活配置）== unit_cap_by_level 末值",
+		int(bcfg.get("max_units_cap", 0)), int(caps_by_level[caps_by_level.size() - 1]))
+	_check("G24-4b 有效上限 ≤ board.max_units_cap（等级上限不越硬顶）",
+		int(caps_by_level[caps_by_level.size() - 1]) <= int(bcfg.get("max_units_cap", 0)))
+
+	# ---------------- G24-5 买经验不消耗 rng ----------------
+	var mc_a = ctrl_script.new()
+	var mc_b = ctrl_script.new()
+	mc_a.start_match(MATCH_SEED)
+	mc_b.start_match(MATCH_SEED)
+	_check("G24-5 买经验成功（对照组）", bool(mc_b.buy_experience()))
+	_check_eq("G24-5 买经验后 rng 状态未变", int(mc_b.rng.state), int(mc_a.rng.state))
+	var seq_ok := true
+	for i in 3:
+		mc_a.refresh_shop(true)
+		mc_b.refresh_shop(true)
+		if JSON.stringify(mc_a.shop_offers) != JSON.stringify(mc_b.shop_offers):
+			seq_ok = false
+	_check("G24-5 买经验后同 seed 商店抽卡序列逐位一致", seq_ok)
+
+	# ---------------- G24-6 非准备阶段不可购买 ----------------
+	var mc6 = ctrl_script.new()
+	mc6.start_match(MATCH_SEED)
+	mc6.gold = 50
+	mc6.enter_prep()
+	mc6.start_battle()
+	_check_eq("G24-6 战斗结束后处于非准备阶段", int(mc6.fsm.current), int(states.get("SETTLE", 3)))
+	_check("G24-6 非准备阶段买经验返回 false", not bool(mc6.buy_experience()))
+	_check_eq("G24-6 非准备阶段买经验 XP 不变", int(mc6.player_xp), 0)
+
+	# ---------------- G24-7 金币不足 ----------------
+	var mc7 = ctrl_script.new()
+	mc7.start_match(MATCH_SEED)
+	mc7.gold = 0
+	var xp7 := int(mc7.player_xp)
+	var lvl7 := int(mc7.player_level)
+	var cap7 := int(mc7.board.max_units)
+	_check("G24-7 金币不足买经验返回 false", not bool(mc7.buy_experience()))
+	_check_eq("G24-7 金币不足金币不变", int(mc7.gold), 0)
+	_check_eq("G24-7 金币不足 XP 不变", int(mc7.player_xp), xp7)
+	_check_eq("G24-7 金币不足等级不变", int(mc7.player_level), lvl7)
+	_check_eq("G24-7 金币不足上限不变", int(mc7.board.max_units), cap7)
+
+	# ---------------- G24-8 满级封顶 ----------------
+	var mc8 = ctrl_script.new()
+	mc8.start_match(MATCH_SEED)
+	mc8.gold = 50
+	var guard8 := 0
+	while int(mc8.player_level) < int(pop.get("max_level", 1)) and guard8 < 10:
+		mc8.buy_experience()
+		guard8 += 1
+	var xp8 := int(mc8.player_xp)
+	var gold8 := int(mc8.gold)
+	_check_eq("G24-8 已达 max_level", int(mc8.player_level), int(pop.get("max_level", 1)))
+	_check("G24-8 满级后买经验返回 false", not bool(mc8.buy_experience()))
+	_check_eq("G24-8 满级后 XP 不再累计", int(mc8.player_xp), xp8)
+	_check_eq("G24-8 满级后金币不变", int(mc8.gold), gold8)
+
+	# ---------------- G24-9 确定性 ----------------
+	var plan := {1: 1, 3: 2, 5: 1}
+	var run_a := _g24_drive(MATCH_SEED, plan)
+	var run_b := _g24_drive(MATCH_SEED, plan)
+	_check("G24-9 同 seed + 同购买序列：逐回合 replay_hash 一致", (run_a.get("hashes", []) as Array) == (run_b.get("hashes", []) as Array))
+	_check_eq("G24-9 同 seed + 同购买序列：总分一致", int(run_a.get("total", 0)), int(run_b.get("total", 0)))
+	_check_eq("G24-9 同 seed + 同购买序列：胜场一致", int(run_a.get("wins", 0)), int(run_b.get("wins", 0)))
+	_check_eq("G24-9 同 seed + 同购买序列：最终等级一致", int(run_a.get("final_level", 0)), int(run_b.get("final_level", 0)))
+
+	# ---------------- G24-10 端到端复核 ----------------
+	var run10 := _g24_drive(MATCH_SEED, {2: 1, 4: 1, 6: 2})
+	_check_eq("G24-10 全程上场只数 ≤ 棋盘上限（越界回合数 = 0）", int(run10.get("over_cap", -1)), 0)
+	var levels10: Array = run10.get("levels", [])
+	var caps10: Array = run10.get("caps", [])
+	var cap_ok10 := true
+	for i in levels10.size():
+		if int(caps10[i]) != int(caps_by_level[int(levels10[i]) - 1]):
+			cap_ok10 = false
+	_check("G24-10 逐回合棋盘上限 == 等级派生上限", cap_ok10)

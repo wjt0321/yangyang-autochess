@@ -132,6 +132,11 @@ layout_mode = 2
 label_settings = SubResource("LS_hud")
 text = "血量 100"
 
+[node name="LevelLabel" type="Label" parent="Margin/VBox"]
+layout_mode = 2
+label_settings = SubResource("LS_dim")
+text = "等级 1 · 经验 0/10 · 上阵上限 3"
+
 [node name="SynergyLabel" type="Label" parent="Margin/VBox"]
 layout_mode = 2
 label_settings = SubResource("LS_title")
@@ -206,7 +211,7 @@ layout_mode = 2
 size_flags_horizontal = 4
 theme_override_constants/h_separation = 12
 theme_override_constants/v_separation = 12
-columns = 2
+columns = 3
 
 [node name="RefreshButton" type="Button" parent="Margin/VBox/Controls"]
 custom_minimum_size = Vector2(176, 56)
@@ -243,6 +248,15 @@ theme_override_styles/hover = SubResource("SB_btn_hover")
 theme_override_styles/pressed = SubResource("SB_btn_hover")
 theme_override_styles/disabled = SubResource("SB_btn_disabled")
 text = "布阵"
+
+[node name="XpButton" type="Button" parent="Margin/VBox/Controls"]
+custom_minimum_size = Vector2(176, 56)
+layout_mode = 2
+theme_override_styles/normal = SubResource("SB_btn")
+theme_override_styles/hover = SubResource("SB_btn_hover")
+theme_override_styles/pressed = SubResource("SB_btn_hover")
+theme_override_styles/disabled = SubResource("SB_btn_disabled")
+text = "买经验 2金"
 
 [node name="FooterLabel" type="Label" parent="Margin/VBox"]
 layout_mode = 2
