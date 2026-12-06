@@ -78,6 +78,8 @@ static func simulate(snapshot: Dictionary, seed: int) -> Dictionary:
 		var stats: Dictionary = unit.get("stats", {})
 		unit["attack_remaining"] = maxf(0.05, float(stats.get("atk_interval", 1.0)))
 		unit["move_remaining"] = 0.0
+		# 部署格 = 玩家摆位（任何开战位移之前的逻辑 cell）；只读快照，供 require_row 判定用。
+		unit["deploy_cell"] = unit.get("cell", Vector2i.ZERO)
 
 	# T10：开战瞬间的 mechanic / event（牧者回合开始治疗、冲锋突进、斥候跳后排）。
 	Mechanics.apply_battle_start(units, all_mechanics, camp_elements, board, log)
@@ -402,7 +404,12 @@ static func _roll_dodge(target: Dictionary, rows: int, tick: int, elapsed: float
 	if passive.get("condition", "") != "always" or passive.get("effect", "") != "dodge_when_backline":
 		return false
 	var params: Dictionary = passive.get("params", {})
-	if params.get("require_row", "") == "back" and not Targets.is_back_row(target.cell, rows):
+	# 【A5 阶段 3】require_row 读**部署时的逻辑 cell**（玩家摆位），不读当前位置：
+	# 8 行战场下后排离敌方前排 4 格 > 射程 3，射手开战就前压一格，位置恒离开后排，
+	# 读当前位置会让被动 100% 失效（实测 93 个实例被攻击 463 次、dodge_check 触发 0 次）。
+	# 2×5 时后排离敌方前排只有 2 格、射手原地不动，两种读法不可区分。
+	var deploy_cell: Vector2i = target.get("deploy_cell", target.get("cell", Vector2i.ZERO))
+	if params.get("require_row", "") == "back" and not Targets.is_back_row(deploy_cell, rows):
 		return false
 	var chance := clampf(float(params.get("dodge_chance", 0.0)), 0.0, 1.0)
 	if chance <= 0.0:

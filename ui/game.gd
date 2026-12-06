@@ -950,17 +950,22 @@ func _run_self_check() -> void:
 					break
 		var owned := controller.board.unit_count() + controller.bench.units.size()
 		_check(failures, owned >= 1, "R%d 在手棋子 %d 只" % [r, owned])
-		# 布阵：点选板凳羊 → 点棋盘格（走真实 UI 路径）
+		# 布阵：点选板凳羊 → 点棋盘格（走真实 UI 路径）。
+		# 按射程分前后排（与 tests/smoke.gd 的 _place_bench_by_range 同口径）：远程放后排、近战放前排。
+		# 「全塞第一排」在 4×7 下比 2×5 更吃亏，会让自检 bot 提前淘汰、跑不满 10 回合的 UI 全流程。
 		var placed := 0
 		var guard_place := 0
 		while controller.bench.units.size() > 0 and placed < controller.board.max_units and guard_place < 10:
 			guard_place += 1
-			var target := _first_free_cell()
+			var pick := _bench_max_range_index()
+			if pick < 0:
+				break
+			var target := _first_free_cell_ranged(_bench_range(pick) >= 2.0)
 			if target.x < 0:
 				break
 			selected_bench_index = -1
-			_tap_bench(0)
-			if selected_bench_index != 0:
+			_tap_bench(pick)
+			if selected_bench_index != pick:
 				break
 			_tap_cell(target)
 			if controller.board.get_unit(target) != null:
@@ -1083,9 +1088,32 @@ func _replay_mismatches(states: Array, table: Array) -> Array[String]:
 	return out
 
 
-## 第一个可布阵的空格（row-major）。
-func _first_free_cell() -> Vector2i:
-	for y in controller.board.rows:
+## 板凳上 range 最大的单位下标（同 range 取数组序最前）；空板凳返回 -1。
+func _bench_max_range_index() -> int:
+	var pick := -1
+	var pick_range := -1.0
+	for i in controller.bench.units.size():
+		var r := float(controller.bench.units[i].get_stat("range"))
+		if r > pick_range:
+			pick_range = r
+			pick = i
+	return pick
+
+
+func _bench_range(index: int) -> float:
+	return float(controller.bench.units[index].get_stat("range"))
+
+
+## 第一个可布阵的空格；远程优先后排、近战优先前排，占满则溢出到另一排。
+func _first_free_cell_ranged(ranged: bool) -> Vector2i:
+	var y_order: Array = []
+	if ranged:
+		y_order = [controller.board.rows - 1, 0]
+	else:
+		y_order = [0, controller.board.rows - 1]
+	for y in y_order:
+		if y < 0 or y >= controller.board.rows:
+			continue
 		for x in controller.board.cols:
 			if controller.board.can_place(Vector2i(x, y)):
 				return Vector2i(x, y)
