@@ -8,9 +8,9 @@
 
 | 项 | 实测值 |
 |---|---|
-| 无头验收 `tests/smoke.tscn` | **917 通过 / 0 失败 / 0 跳过**（断言组 G1–G29，**新组从 G30 起跳**） |
+| 无头验收 `tests/smoke.tscn` | **954 通过 / 0 失败 / 0 跳过**（断言组 G1–G30，**新组从 G31 起跳**） |
 | UI 自检 `ui/game.tscn -- --t5-smoke` | **ALL GREEN**（10 回合全流程 + 五条契约信号 + 0 个 deprecated 信号连接） |
-| 5 seed 确定性基线 | `4887 / 9540 / 9763 / 9395 / 8670`，全部跑满 10 回合 |
+| 5 seed 确定性基线 | `4887 / 9346 / 9904 / 10337 / 8670`，全部跑满 10 回合 |
 | 任务看板 | **71 / 71 全勾**（B4-4「清理已合并工作树」已于 2026-12-06 执行完） |
 | 美术 | A1/A2/A3/A4/A9 已齐（10 只 HD 立绘 / 卡面 / 精灵）；**A5 动态帧、A6 特效、A7 音效、A8 图标未做** |
 
@@ -50,7 +50,7 @@
 GODOT="D:/mydev/games/Godot_v4.5.1-stable_win64_console.exe"
 
 $GODOT --headless --path . --import                      # 重新导入（合并新脚本/资产后必跑）
-$GODOT --headless --path . tests/smoke.tscn               # 全量断言（917）
+$GODOT --headless --path . tests/smoke.tscn               # 全量断言（954）
 $GODOT --headless --path . tests/smoke.tscn -- --baseline # 5 seed 确定性基线 + 50 个 replay_hash
 $GODOT --headless --path . tests/smoke.tscn -- --g10      # 难度探针（吃鸡率 / 前 4 率 / 名次均值）
 $GODOT --headless --path . ui/game.tscn -- --t5-smoke     # UI 自检
