@@ -360,8 +360,8 @@ static func _apply_charge(effect: Dictionary, units: Array, camp_elements: Dicti
 	cells = clampi(cells, 0, max_cells)
 	if cells <= 0:
 		return
-	var rows := maxi(1, int(board.get("rows", 2)))
-	var cols := maxi(1, int(board.get("cols", 5)))
+	var rows := maxi(1, int(board.get("rows", 4)))
+	var cols := maxi(1, int(board.get("cols", 7)))
 	# 裁决 T10-④：冲锋带**冲撞伤害**（GDD 4A.6「冲向敌方造成冲撞伤害」）。
 	# 伤害 = 攻击力 × charge.damage_ratio（balance.combat_mechanics.charge）；
 	# 缺字段或 ratio <= 0 时退化为纯位移（不发明数值）。
@@ -373,11 +373,11 @@ static func _apply_charge(effect: Dictionary, units: Array, camp_elements: Dicti
 		for other: Dictionary in units:
 			if int(other.get("side", 0)) != int(unit.get("side", 0)):
 				enemies.append(other)
-		var target: Variant = Targets.nearest_enemy(unit, enemies)
+		var target: Variant = Targets.nearest_enemy(unit, enemies, INF, false, rows)
 		if target == null:
 			continue
 		# T13a A1-2：位移在**战场坐标**下算（两军对垒），落点必须仍在本方棋盘内且未被占用。
-		var occupied := Targets.occupied_cells(units)
+		var occupied := Targets.occupied_cells(units, rows)
 		var from_cell: Vector2i = unit.get("cell", Vector2i.ZERO)
 		var cell := from_cell
 		var unit_side := Targets.board_side_of(unit)
@@ -411,8 +411,8 @@ static func _apply_charge(effect: Dictionary, units: Array, camp_elements: Dicti
 
 
 static func _apply_jump(effect: Dictionary, units: Array, camp_elements: Dictionary, board: Dictionary, log: Array) -> void:
-	var rows := maxi(1, int(board.get("rows", 2)))
-	var cols := maxi(1, int(board.get("cols", 5)))
+	var rows := maxi(1, int(board.get("rows", 4)))
+	var cols := maxi(1, int(board.get("cols", 7)))
 	# 裁决 T10-⑤：跳**敌方后排**（GDD「位移绕后突袭」）。
 	# 敌方逻辑 y = rows-1 是敌方后排（战场最远行）；保留原列。
 	# 原口径「value = 目标行号（跳己方后排）」已废止 —— 实测敌方斥候 5 seed 只释放 3 次。
@@ -427,8 +427,8 @@ static func _apply_jump(effect: Dictionary, units: Array, camp_elements: Diction
 		var to_cell := Vector2i(cell.x, enemy_back_row)
 		if to_cell.x < 0 or to_cell.x >= cols or to_cell.y < 0 or to_cell.y >= rows:
 			continue
-		var occupied := Targets.occupied_cells(units)
-		var to_battle := Targets.battle_cell(1 - side, to_cell)
+		var occupied := Targets.occupied_cells(units, rows)
+		var to_battle := Targets.battle_cell(1 - side, to_cell, rows)
 		if occupied.has(to_battle):
 			continue
 		if to_cell == cell and side == 1:

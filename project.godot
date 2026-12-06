@@ -24,10 +24,10 @@ SaveManager="*res://core/save/save_manager.gd"
 ; 依据 docs/review/2026-12-04-方向裁决-自走棋骨架与高清美术.md §6.2 与 assets/style_anchor/anchor_decision.md
 ;   （2026-12-04 高清插画风主锚裁决：现有 52×52 像素精灵作废，改 256×256 插画精灵）
 ; aspect="keep" 保留：换设备/改视口时宽高比不变（letterbox），禁分数缩放导致构图跳动
-window/size/viewport_width=720
-window/size/viewport_height=1280
-window/size/window_width_override=720
-window/size/window_height_override=1280
+window/size/viewport_width=1080
+window/size/viewport_height=1920
+window/size/window_width_override=1080
+window/size/window_height_override=1920
 window/stretch/mode="canvas_items"
 window/stretch/aspect="keep"
 window/handheld/orientation=1

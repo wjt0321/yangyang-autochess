@@ -30,8 +30,11 @@ const COLOR_TEXT := Color("#D6E8FF")
 const COLOR_DIM := Color("#7FA89E")
 const COLOR_GOLD := Color("#FFD166")
 
-const FIELD_COLS := 5
-const FIELD_ROWS := 4
+## A5 阶段 3：战场 = 每方 4 行 × 7 列 → 合计 8 行 × 7 列。
+## 1080×1920 视口下横向 7×128+6×12 = 968 ≤ 1080、纵向 8×184+7×20+FIELD_TOP = 1728 ≤ 1920，
+## 格子与立绘尺寸（CELL_W/CELL_H/ART_SIZE）**全部不缩**（裁决 S3-3）。
+const FIELD_COLS := 7
+const FIELD_ROWS := 8
 const CELL_W := 128.0
 const CELL_H := 184.0
 const GAP_X := 12.0
@@ -137,6 +140,8 @@ const KNOWN_EVENT_TYPES := [
 ]
 
 var _snapshot: Dictionary = {}
+## 每方逻辑行数（战场映射用；由 setup() 从 snapshot.board.rows 写入）。
+var _board_rows: int = 4
 var _result: Dictionary = {}
 var _log: Array = []
 var _units: Array = []
@@ -219,7 +224,8 @@ func get_stage_size() -> Vector2:
 	return _root.size
 
 
-## 战场布局：4 行 × 5 列。row0=敌方后排 / row1=敌方前排 / row2=我方前排 / row3=我方后排。
+## 战场布局：2×rows 行 × cols 列。上半 rows 行归敌方（row0=敌方后排 … row rows-1=敌方前排），
+## 下半 rows 行归我方（row rows=我方前排 … row 2×rows-1=我方后排）。
 func _layout() -> void:
 	if _root == null or _root.size.x <= 0.0:
 		return
@@ -235,7 +241,7 @@ func _layout() -> void:
 
 ## 逻辑 cell → 战场坐标（纯函数，委托 TargetSelector，禁在 UI 侧复刻映射规则）。
 func battle_pos_for(side: int, cell: Vector2i) -> Vector2:
-	var b := TargetSelector.battle_cell(side, cell)
+	var b := TargetSelector.battle_cell(side, cell, _board_rows)
 	return Vector2(b.x * (CELL_W + GAP_X), b.y * (CELL_H + GAP_Y))
 
 
@@ -247,6 +253,7 @@ func handles_event_type(event_type: String) -> bool:
 ## 装填一场战斗（snapshot 来自 battle_started，result 来自 battle_finished）。
 func setup(snapshot: Dictionary, result: Dictionary) -> void:
 	_snapshot = snapshot
+	_board_rows = maxi(1, int(snapshot.get("board", {}).get("rows", 4)))
 	_result = result
 	_log = result.get("log", [])
 	_index = 0
@@ -457,13 +464,13 @@ func _build_grid() -> void:
 			cell.position = Vector2(col * (CELL_W + GAP_X), row * (CELL_H + GAP_Y))
 			cell.size = Vector2(CELL_W, CELL_H)
 			cell.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			cell.add_theme_stylebox_override("panel", enemy_sb if row <= 1 else ours_sb)
+			cell.add_theme_stylebox_override("panel", enemy_sb if row < FIELD_ROWS / 2 else ours_sb)
 			_grid_layer.add_child(cell)
 	var divider := ColorRect.new()
 	divider.name = "Divider"
 	divider.color = Color(COLOR_GOLD, 0.35)
 	divider.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	divider.position = Vector2(0.0, 2.0 * (CELL_H + GAP_Y) - GAP_Y * 0.5 - 2.0)
+	divider.position = Vector2(0.0, (FIELD_ROWS / 2.0) * (CELL_H + GAP_Y) - GAP_Y * 0.5 - 2.0)
 	divider.size = Vector2(FIELD_COLS * CELL_W + (FIELD_COLS - 1) * GAP_X, 4.0)
 	_grid_layer.add_child(divider)
 

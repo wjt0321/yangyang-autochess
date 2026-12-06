@@ -1,14 +1,14 @@
 class_name BoardModel
 extends RefCounted
-## 棋盘模型：2 行 × N 格（GDD 4.2），前排承伤/后排输出。
+## 棋盘模型：每方 rows 行 × cols 列（A5 阶段 3 起每方 4 行 × 7 列；GDD 4.2），前排承伤/后排输出。
 ## 格占用与上场上限校验在此层；遍历一律 row-major，禁 Dictionary 迭代序依赖。
 
-var rows: int = 2
-var cols: int = 3
+var rows: int = 4
+var cols: int = 7
 var max_units: int = 3
 var cells: Dictionary = {}   # Vector2i -> UnitInstance
 
-func _init(p_rows: int = 2, p_cols: int = 5, p_max: int = 3) -> void:
+func _init(p_rows: int = 4, p_cols: int = 7, p_max: int = 3) -> void:
 	rows = p_rows
 	cols = p_cols
 	max_units = p_max
