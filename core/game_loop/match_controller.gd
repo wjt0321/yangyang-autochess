@@ -39,6 +39,8 @@ var element_mods: Dictionary = {}     # T3 五行修正，随 snapshot 传给战
 var last_result: Dictionary = {}
 var last_income: Dictionary = {}      # {base, win_bonus, interest, streak_bonus, streak_type, streak_count, gold_trim}
 var last_score: Dictionary = {}       # 当回合分数分解（ScoreCalculator）
+# 阶段 4c：本回合打野掉落 {gold, xp, granted}；非打野回合为空字典。
+var last_loot: Dictionary = {}
 var round_scores: Array[Dictionary] = []
 var total_score: int = 0
 var last_battle_won: bool = false
@@ -52,6 +54,19 @@ var eliminated: bool = false
 # 阶段 2 人口/经验：等级 = 玩家可上场只数上限；经验为累计制（跨阈值保留溢出）。
 var player_level: int = 1
 var player_xp: int = 0
+# --- 阶段 4a：八人淘汰赛对手池 + 配对 + 派生 rng ---
+# pool = 8 个玩家实体（id 0 = 人类）；pairings = 本轮配对 [[a_id, b_id], ...]；
+# current_opponent_id = 人类本轮对手（-1 = 无对手：打野回合 / 人类已出局）。
+var pool: PlayerPool = PlayerPool.new()
+var pairings: Array = []
+var current_opponent_id: int = -1
+# 阶段 4c：人类本轮那一场打的是不是野怪（整回合 PVE，或 PvP 回合里人类落单去打野）。
+# 与 is_pve_round() 的区别：is_pve_round() 说的是「整回合所有玩家都打野」，
+# human_vs_neutral 说的是「人类自己这一场的对手是野怪」—— 后者决定布阵 / 战斗种子 / 掉落。
+var human_vs_neutral: bool = false
+# 本轮另外几场静默模拟的结果（不含人类自己那一场）：
+# [{a_id, b_id, winner_id, a_loss, b_loss, replay_hash}]，供 UI / 测试 / 复核使用。
+var other_match_results: Array[Dictionary] = []
 
 func _init() -> void:
 	var eco: Dictionary = DataRegistry.balance.get("economy", {})
@@ -72,6 +87,8 @@ func start_match(seed_value: int = -1) -> void:
 	else:
 		rng.randomize()
 	match_seed = int(rng.seed)
+	# 阶段 4a：共享 rng 实例不再用于商店 / 阵容 / 战斗种子（三者改为 RngDerive 派生）；
+	# 保留 shop.rng 赋值只为兼容直接读它的旧代码路径。
 	shop.rng = rng
 	shop.reset_pool()
 	fsm.reset()
@@ -94,6 +111,7 @@ func start_match(seed_value: int = -1) -> void:
 	last_result = {}
 	last_income = {}
 	last_score = {}
+	last_loot = {}
 	total_score = 0
 	last_battle_won = false
 	# 阶段 1：连胜 / 连败计数每局重置。
@@ -103,9 +121,71 @@ func start_match(seed_value: int = -1) -> void:
 	player_hp = int(DataRegistry.balance.get("player_hp", {}).get("initial", 100))
 	last_hp_loss = 0
 	eliminated = false
+	# 阶段 4a：建 8 人池（id 0 = 人类）+ 清空配对状态。
+	_setup_pool()
+	pairings = []
+	current_opponent_id = -1
+	human_vs_neutral = false
+	other_match_results.clear()
 	refresh_shop(true)
 	_prepare_opponent()
 	round_started.emit(round_num)
+
+
+# --- 阶段 4a：玩家池 / 配对 / 派生 rng ---
+
+## 玩家池配置段（balance.players）。
+func players_config() -> Dictionary:
+	return DataRegistry.balance.get("players", {})
+
+
+## 配对配置段（balance.pairing）。
+func pairing_config() -> Dictionary:
+	return DataRegistry.balance.get("pairing", {})
+
+
+## 配对是否启用（balance.pairing.enabled）。关闭时退回「每回合重抽一次性脚本队」旧行为。
+func pairing_enabled() -> bool:
+	return bool(pairing_config().get("enabled", false))
+
+
+## 建池：玩家数取 balance.players.count（默认 8）；AI 血量取 ai_hp_initial，
+## 为 0 时沿用 balance.player_hp.initial（与人类同口径）。
+func _setup_pool() -> void:
+	var cfg := players_config()
+	var count := int(cfg.get("count", 8))
+	var ai_hp := int(cfg.get("ai_hp_initial", 0))
+	if ai_hp <= 0:
+		ai_hp = int(DataRegistry.balance.get("player_hp", {}).get("initial", 100))
+	pool.setup(count, ai_hp)
+	# 人类玩家血量与池内 id 0 同步（单一数据源）。
+	if pool.count() > 0:
+		pool.players[PlayerPool.HUMAN_ID]["hp"] = player_hp
+
+
+## 本回合是否为打野回合（阶段 4c 落地；balance.neutral.enabled = false 时恒 false）。
+## 口径已裁决：第 1/2/3 回合与 10 起每 5 的倍数回合为 PVE。
+## 配置来源 balance.neutral：rounds（显式列表）+ every_from_round / every_interval（周期）。
+func is_pve_round() -> bool:
+	if not NeutralBuilder.enabled():
+		return false
+	var cfg: Dictionary = NeutralBuilder.config()
+	var rounds: Array = cfg.get("rounds", [])
+	# JSON 数字是 float，逐项 int() 比较（`has()` 对 int/float 不成立，实测会漏判）。
+	for raw in rounds:
+		if int(raw) == round_num:
+			return true
+	var every := int(cfg.get("every_from_round", 0))
+	if every > 0 and round_num >= every:
+		var interval := maxi(1, int(cfg.get("every_interval", 5)))
+		if (round_num - every) % interval == 0:
+			return true
+	return false
+
+## 人类本轮那一场的对手是不是野怪（阶段 4c）。
+## true 的两种来源：整回合 PVE（is_pve_round），或 PvP 回合里奇数落单（裁决 S4-3「奇数时打野」）。
+func is_neutral_match() -> bool:
+	return human_vs_neutral
 
 func total_rounds() -> int:
 	return int(DataRegistry.balance.get("match_structure", {}).get("total_rounds", 10))
@@ -285,6 +365,9 @@ func refresh_shop(free: bool = false) -> void:
 		if gold < cost:
 			return
 		_add_gold(-cost)
+	# 阶段 4a（A1-2）：商店改派生 rng —— derive(match_seed, "shop", player_id, round)。
+	# 每次刷新独立派生，不受 AI 侧消费与配对变化影响。
+	shop.rng = RngDerive.for_shop(match_seed, PlayerPool.HUMAN_ID, round_num)
 	shop_offers = shop.roll_offers(round_num)
 	shop_refreshed.emit(shop_offers)
 
@@ -413,7 +496,9 @@ func start_battle() -> void:
 	# T13a A1-6：敌方棋盘已在回合开始生成（_prepare_opponent），此处复用，不再重新抽。
 	var snapshot := _make_snapshot()
 	battle_started.emit(snapshot)
-	var battle_seed := int(rng.randi())
+	# 阶段 4a（A1-4）：战斗种子改派生 —— derive(match_seed, "battle", round, min(a,b), max(a,b))。
+	# pair_key 排序 → 与配对顺序无关；同一对在同一轮永远同一场。
+	var battle_seed := _battle_seed_for(PlayerPool.HUMAN_ID, current_opponent_id)
 	var result := _simulate(snapshot, battle_seed)
 	result["round"] = round_num
 	result["is_boss_round"] = is_boss_round()
@@ -436,6 +521,164 @@ func _simulate(snapshot: Dictionary, battle_seed: int) -> Dictionary:
 		return sim.simulate(snapshot, battle_seed)
 	return {"winner": 1, "hp_remaining": [], "log": [], "replay_hash": "", "placeholder": true}
 
+
+## 战斗种子（阶段 4a · A1-4）：derive(match_seed, "battle", round, min(a,b), max(a,b))。
+## 对手 id 为 -1（配对关闭 / 打野回合）时退化为单方键，仍是确定性的。
+## 阶段 4c：打野回合改用独立的 "neutral" 键空间 —— 不会与任何玩家配对撞种子。
+func _battle_seed_for(a_id: int, b_id: int) -> int:
+	if is_neutral_match():
+		return RngDerive.for_neutral_battle(match_seed, round_num, a_id)
+	if b_id < 0:
+		return RngDerive.derive(match_seed, ["battle", round_num, a_id])
+	return RngDerive.for_battle(match_seed, round_num, a_id, b_id)
+
+
+# --- 阶段 4a（A1-9）：另外 3 场静默模拟 ---
+
+## 跑本轮「除人类以外」的所有对局：静默跑 CombatSimulator.simulate，
+## 只取胜负与扣血，不产可视化回放。玩家只打自己那一场（start_battle）。
+## 结果写入 other_match_results；AI 血量在池里扣（apply_hp_loss）。
+## 打野回合（is_pve_round）不配对玩家 → 改为每个存活 AI 各自打同一波野怪（见 _simulate_ai_neutral_matches）。
+func _simulate_other_matches() -> void:
+	other_match_results.clear()
+	if not pairing_enabled():
+		return
+	if not bool(pairing_config().get("simulate_other_matches", true)):
+		return
+	if is_pve_round():
+		_simulate_ai_neutral_matches()
+		return
+	for pair in pairings:
+		var arr: Array = pair
+		var a_id := int(arr[0])
+		var b_id := int(arr[1])
+		if a_id == PlayerPool.HUMAN_ID or b_id == PlayerPool.HUMAN_ID:
+			continue
+		var board_a := build_roster_board(a_id)
+		var board_b := build_roster_board(b_id)
+		var snap := _make_ai_snapshot(board_a, board_b)
+		var seed_value := RngDerive.for_battle(match_seed, round_num, a_id, b_id)
+		var res := _simulate(snap, seed_value)
+		var winner_side := int(res.get("winner", 1))
+		var winner_id := a_id if winner_side == 0 else b_id
+		var loser_id := b_id if winner_side == 0 else a_id
+		var loss := _ai_hp_loss_for(snap, res)
+		var loser_out := pool.apply_hp_loss(loser_id, loss, round_num)
+		other_match_results.append({
+			"a_id": a_id,
+			"b_id": b_id,
+			"winner_id": winner_id,
+			"loser_id": loser_id,
+			"loser_loss": loss,
+			"loser_eliminated": loser_out,
+			"replay_hash": str(res.get("replay_hash", "")),
+			"seed": seed_value,
+		})
+	# 奇数存活时落单的那位（裁决 S4-3「奇数时打野」）：人类落单已在 start_battle 里打过野怪，
+	# 这里只补 AI 落单者 —— 否则该 AI 本轮既不扣血也不赢，淘汰节奏会被凭空吞掉一轮。
+	var odd := pool.odd_one_out(pairings)
+	if odd >= 0 and odd != PlayerPool.HUMAN_ID:
+		_simulate_ai_neutral_for(odd, build_neutral_board())
+
+
+## 打野回合的 AI 侧（阶段 4c）：每个存活 AI 各自打**同一波野怪**（与人类那一场同源），
+## 输了按 R2 口径扣血。AI 无经济状态，野怪掉落对 AI 直接丢弃（不记入任何账本）。
+##
+## 为什么不是「AI 打野回合什么都不做」：口径参考 Dota Auto Chess（全员打野）；若 AI 在打野回合
+## 完全不动，10 回合里有 4 回合（1/2/3/10）淘汰进度为零，八人淘汰节奏会被稀释。
+## 打野回合**不配对玩家**（pairings 为空），不改变「谁打谁」——只把对手换成野怪。
+func _simulate_ai_neutral_matches() -> void:
+	var neutral_board := build_neutral_board()
+	for p in pool.players:
+		var pd: Dictionary = p
+		var pid := int(pd.get("id", 0))
+		if pid == PlayerPool.HUMAN_ID:
+			continue
+		if not bool(pd.get("alive", true)):
+			continue
+		_simulate_ai_neutral_for(pid, neutral_board)
+
+
+## 单个 AI 打一波野怪（静默）：AI 在 side 0、野怪在 side 1；AI 输了按 R2 口径扣血。
+## 打野回合全员走这里；PvP 回合里奇数落单的那位 AI 也走这里（裁决 S4-3）。
+func _simulate_ai_neutral_for(pid: int, neutral_board: BoardModel) -> void:
+	var board_a := build_roster_board(pid)
+	var snap := _make_ai_snapshot(board_a, neutral_board)
+	var seed_value := RngDerive.for_neutral_battle(match_seed, round_num, pid)
+	var res := _simulate(snap, seed_value)
+	var ai_won := int(res.get("winner", 1)) == 0
+	var loss := 0 if ai_won else _ai_hp_loss_for(snap, res)
+	var out := pool.apply_hp_loss(pid, loss, round_num)
+	other_match_results.append({
+		"a_id": pid,
+		"b_id": -1,
+		"is_neutral": true,
+		"winner_id": pid if ai_won else -1,
+		"loser_id": -1 if ai_won else pid,
+		"loser_loss": loss,
+		"loser_eliminated": out,
+		"replay_hash": str(res.get("replay_hash", "")),
+		"seed": seed_value,
+	})
+
+
+## AI 对局快照（双方都是脚本队）：units_a = a 方、units_b = b 方，各自解析羁绊。
+func _make_ai_snapshot(board_a: BoardModel, board_b: BoardModel) -> Dictionary:
+	var units_a: Array[Dictionary] = []
+	for u in board_a.all_units():
+		units_a.append(u.to_snapshot())
+	var units_b: Array[Dictionary] = []
+	for u in board_b.all_units():
+		units_b.append(u.to_snapshot())
+	var syn_a := SynergyResolver.resolve_snapshot(board_a.all_units(), DataRegistry.synergies, DataRegistry.balance)
+	var syn_b := SynergyResolver.resolve_snapshot(board_b.all_units(), DataRegistry.synergies, DataRegistry.balance)
+	var mods: Dictionary = (syn_a.get("element_mods", {}) as Dictionary).duplicate(true)
+	mods.merge(syn_b.get("element_mods", {}), true)
+	return {
+		"version": 1,
+		"round": round_num,
+		"is_boss_round": is_boss_round(),
+		# 阶段 4a：显式标记为 AI 对局（人类那一场带 is_human_match = true）。
+		"is_human_match": false,
+		"board": {"rows": board_a.rows, "cols": board_a.cols},
+		"units_a": units_a,
+		"units_b": units_b,
+		"synergies": syn_a.get("active", []),
+		"synergies_b": syn_b.get("active", []),
+		"element_mods": mods,
+		"camp_elements": DataRegistry.synergies.get("element_synergy", {}).get("camp_elements", {}),
+	}
+
+
+## AI 败方扣血：与人类同口径（R2 公式），按「败方视角的存活敌方」计。
+## 复用 _player_hp_loss 的系数，但不依赖本控制器的人类棋盘状态。
+func _ai_hp_loss_for(snapshot: Dictionary, result: Dictionary) -> int:
+	var cfg := _player_hp_config()
+	var per_alive := int(cfg.get("loss_per_enemy_alive", 2))
+	var per_star := int(cfg.get("loss_per_enemy_star", 1))
+	var total := round_num * int(cfg.get("loss_base_per_round", 1))
+	var winner_side := int(result.get("winner", 1))
+	# 败方是 winner_side 的对面；其「存活敌方」= **胜方**存活单位。
+	# 单位列表必须取胜方那一侧（units_b 当 winner_side == 1，否则 units_a）——
+	# 存活标记本来就来自胜方的终态行，单位星级必须同源，否则会把败方的星级算到胜方头上
+	# （AI 对 AI 时双方只数相同、只是星级可能不同；AI 对野怪时连只数都不同）。
+	var units: Array = snapshot.get("units_b" if winner_side == 1 else "units_a", [])
+	var alive_flags: Array[bool] = []
+	for row in result.get("units", []):
+		var rd: Dictionary = row
+		if int(rd.get("side", -1)) != winner_side:
+			continue
+		alive_flags.append(bool(rd.get("is_alive", false)))
+	for i in mini(units.size(), alive_flags.size()):
+		if alive_flags[i]:
+			var ud: Dictionary = units[i]
+			var star := int(ud.get("star", 1))
+			total += per_alive + per_star * star
+	var loss := maxi(int(cfg.get("min_loss", 1)), total)
+	if is_boss_round():
+		loss = int(roundf(float(loss) * float(cfg.get("boss_multiplier", 1.0))))
+	return loss
+
 ## 总纲契约单一形态（D2 收紧）：resolve_snapshot(units) -> {active, element_mods}。
 ## T13a A1-4：双方各自解析——我方 active_synergies，敌方 enemy_synergies；
 ## element_mods 已按 side 分键（"0" / "1"），合并两侧即可。
@@ -452,7 +695,27 @@ func _resolve_synergies() -> void:
 ## T13a A1-6：对手预生成——回合开始（round_started 之前）就把敌方棋盘抽好并解析羁绊，
 ## 玩家开战前即可看到对手阵容；start_battle() 复用已生成的棋盘，不再重新抽。
 ## RNG 消耗顺序因此改变（确定性基线随之变化，见 A1-9）。
+##
+## 阶段 4a（A1-8）：先配对再生成对手 —— 人类本轮对手由配对结果决定，
+## 对手阵容 = f(match_seed, opponent_id, round)（A2 纯函数）。
+## 配对关闭（balance.pairing.enabled = false）时退回旧行为：current_opponent_id = -1，
+## 阵容按 HUMAN_ID 派生（等价于「每回合重抽一个一次性脚本队」）。
 func _prepare_opponent() -> void:
+	human_vs_neutral = false
+	if is_pve_round():
+		# 阶段 4c（裁决 S4-3）：打野回合**不配对任何玩家** —— 人类与所有 AI 各自打同一波野怪。
+		pairings = []
+		current_opponent_id = -1
+		human_vs_neutral = true
+	elif pairing_enabled():
+		pairings = pool.pair_for_round(round_num, false)
+		current_opponent_id = pool.human_opponent(pairings)
+		if current_opponent_id < 0:
+			# 奇数存活且人类落单（裁决 S4-3「奇数时打野」）：人类这一场改打野怪。
+			human_vs_neutral = true
+	else:
+		pairings = []
+		current_opponent_id = -1
 	_build_enemy_board()
 	var resolved := SynergyResolver.resolve_snapshot(enemy_board.all_units(), DataRegistry.synergies, DataRegistry.balance)
 	enemy_synergies.assign(resolved.get("active", []))
@@ -479,19 +742,68 @@ func _make_opponent_snapshot() -> Dictionary:
 ##   (4) 落点恒在本方 rows × cols 内且互不重复；棋盘占满后不再落位（该单位留在场外）。
 ## range 取自单位自身数据（UnitInstance.get_stat("range")），与战斗层 _effective_reach / nearest_enemy
 ## 读的是同一来源：战斗 snapshot 的 "range" 字段即由它生成（星级成长倍率同步生效）。
+##
+## 阶段 4a（A1-3 / A1-7）：对手阵容改派生 rng —— derive(match_seed, "roster", player_id, round)。
+## 同一对手在同一轮永远是同一队（A2 纯函数，无跨回合状态）。
+##
+## 阶段 4c：打野回合改走 NeutralBuilder —— 野怪队 = f(match_seed, round)（**键里不含 player_id**，
+## 全场所有玩家打同一波）；棋盘人数上限放宽到 max(敌方阵容规模, 野怪只数)，保证野怪全部落位。
 func _build_enemy_board() -> void:
 	var b: Dictionary = DataRegistry.balance.get("board", {})
 	var cap := unit_cap_for_round(round_num)
 	var rows := int(b.get("rows", 2))
 	var cols := int(b.get("cols", 5))
+	var units: Array[UnitInstance] = []
+	if is_neutral_match():
+		cap = maxi(cap, NeutralBuilder.count_for(round_num))
+		units = NeutralBuilder.build(round_num, RngDerive.for_neutral(match_seed, round_num))
+	else:
+		var owner_id := current_opponent_id if current_opponent_id >= 0 else PlayerPool.HUMAN_ID
+		var roster_rng := RngDerive.for_roster(match_seed, owner_id, round_num)
+		units = OpponentBuilder.build(round_num, cap, roster_rng)
 	enemy_board = BoardModel.new(rows, cols, cap)
-	var units := OpponentBuilder.build(round_num, cap, rng)
 	var cells := _plan_enemy_cells(units, rows, cols)
 	for i in units.size():
 		var cell: Vector2i = cells[i]
 		if not enemy_board.can_place(cell):
 			continue
 		enemy_board.place(units[i], cell)
+
+
+## 为指定玩家生成一队（供另外 3 场静默模拟用）：返回已落位的 BoardModel。
+## 阵容与 _build_enemy_board 同源（同一 derive 键 → 同一队），只是 owner_id 不同。
+func build_roster_board(player_id: int) -> BoardModel:
+	var b: Dictionary = DataRegistry.balance.get("board", {})
+	var cap := unit_cap_for_round(round_num)
+	var rows := int(b.get("rows", 2))
+	var cols := int(b.get("cols", 5))
+	var bm := BoardModel.new(rows, cols, cap)
+	var roster_rng := RngDerive.for_roster(match_seed, player_id, round_num)
+	var units := OpponentBuilder.build(round_num, cap, roster_rng)
+	var cells := _plan_enemy_cells(units, rows, cols)
+	for i in units.size():
+		var cell: Vector2i = cells[i]
+		if not bm.can_place(cell):
+			continue
+		bm.place(units[i], cell)
+	return bm
+
+
+## 打野回合的野怪队（供 AI 静默打野用）：与人类那一场同源（同一 derive 键 → 同一波）。
+func build_neutral_board() -> BoardModel:
+	var b: Dictionary = DataRegistry.balance.get("board", {})
+	var cap := maxi(unit_cap_for_round(round_num), NeutralBuilder.count_for(round_num))
+	var rows := int(b.get("rows", 2))
+	var cols := int(b.get("cols", 5))
+	var bm := BoardModel.new(rows, cols, cap)
+	var units := NeutralBuilder.build(round_num, RngDerive.for_neutral(match_seed, round_num))
+	var cells := _plan_enemy_cells(units, rows, cols)
+	for i in units.size():
+		var cell: Vector2i = cells[i]
+		if not bm.can_place(cell):
+			continue
+		bm.place(units[i], cell)
+	return bm
 
 
 ## 敌方落位计划（纯函数）：输入敌方单位数组，输出与之一一对应的目标逻辑格——
@@ -561,6 +873,11 @@ func _make_snapshot() -> Dictionary:
 		"version": 1,
 		"round": round_num,
 		"is_boss_round": is_boss_round(),
+		# 阶段 4a：标记「这是人类玩家那一场」—— 另外 3 场静默模拟不带此键。
+		# 测试 stub 用它区分「消耗模板序列的人类对局」与「AI 对局」（见 tests/smoke.gd G18StubSimulator）。
+		"is_human_match": true,
+		# 阶段 4c：人类这一场的对手是不是野怪（整回合 PVE，或 PvP 回合里奇数落单）。
+		"is_neutral_match": is_neutral_match(),
 		"board": {"rows": board.rows, "cols": board.cols},
 		"units_a": units_a,
 		"units_b": units_b,
@@ -586,6 +903,29 @@ func _settle(result: Dictionary) -> void:
 	total_score += int(last_score.get("total", 0))
 	# T13b：战斗结果已定，按 R2 口径扣玩家血量（血尽即淘汰）。
 	_apply_player_hp_loss(result)
+	# 阶段 4c（裁决 S4-4）：打野掉落 —— 只金币（+ 可选经验），不含装备；只在打赢时发放。
+	last_loot = _apply_neutral_loot()
+
+
+## 打野掉落（阶段 4c · 裁决 S4-4）：只给金币（+ 可选经验），**不含装备**。
+## 打野回合打赢才发；输了不给；非打野回合恒返回空字典且不动任何账本。
+## 发放时点 = 战斗结算（_settle），早于 next_round 的收入结算 → 掉落金币计入当期利息基数。
+## 返回 {gold, xp, granted}；非打野回合返回 {}。
+func _apply_neutral_loot() -> Dictionary:
+	if not is_neutral_match():
+		return {}
+	var loot := NeutralBuilder.loot_for(round_num)
+	if not last_battle_won:
+		return {"gold": 0, "xp": 0, "granted": false}
+	var gold_gain := int(loot.get("gold", 0))
+	var xp_gain := int(loot.get("xp", 0))
+	if gold_gain > 0:
+		_add_gold(gold_gain)
+	if xp_gain > 0:
+		player_xp += xp_gain
+		player_level = player_level_for_xp(player_xp)
+		board.set_max_units(player_unit_cap())
+	return {"gold": gold_gain, "xp": xp_gain, "granted": true}
 
 ## --- 玩家血量与淘汰（T13b · R1/R2）---
 
@@ -649,27 +989,93 @@ func _final_roster_entries() -> Array[Dictionary]:
 	return out
 
 
+## 终局载荷（只增不改）：既有 9 键 + T28 的 characters 键语义与类型全不动；
+## 阶段 4a 追加 players / other_matches；阶段 4b 追加 rank / placement / eliminated_players。
+##
+## 名次口径（裁决 S4-6）：玩家淘汰即结算 → 名次 = 当时存活人数 + 1；
+## 跑满全部回合且未淘汰 → 视为存活到终局，名次按池内最终存活情况定。
+func _match_finished_payload() -> Dictionary:
+	return {
+		"total": total_score,
+		"rounds": round_scores.duplicate(true),
+		"seed": match_seed,
+		"final_win": last_battle_won,
+		# T13b R5：只增不改——既有键 total / rounds / seed / final_win 语义与类型不变。
+		"eliminated": eliminated,
+		"player_hp": player_hp,
+		"rounds_played": round_scores.size(),
+		# 阶段 2（只增不改）：最终等级与玩家上场上限，供结算页展示。
+		"player_level": player_level,
+		"final_unit_cap": player_unit_cap(),
+		# T28（只增不改）：终局玩家阵容，供 SaveManager 写 A9 图鉴收集记录。
+		"characters": _final_roster_entries(),
+		# 阶段 4a（只增不改）：八人池快照 + 本轮其他对局结果。
+		"players": pool.players.duplicate(true),
+		"other_matches": other_match_results.duplicate(true),
+		# 阶段 4b（只增不改，裁决 S4-6）：名次 / 存活人数 / 已淘汰名单。
+		"rank": _final_rank(),
+		"placement": _final_rank(),
+		"alive_count": pool.alive_count(),
+		"eliminated_players": _eliminated_player_ids(),
+	}
+
+
+## 终局名次（裁决 S4-6）：
+## - 玩家已淘汰 → pool.rank_of(0)（= 当时存活人数 + 1，由 PlayerPool 按出局回合推算）；
+## - 玩家跑满回合未淘汰 → 1（视为本局存活到终局；八人局完整淘汰链由 4c/后续补全）。
+func _final_rank() -> int:
+	if pool.count() == 0:
+		return 1
+	if eliminated:
+		var r := pool.rank_of(PlayerPool.HUMAN_ID)
+		return r if r > 0 else pool.alive_count() + 1
+	return 1
+
+
+## 已淘汰玩家 id 列表（按 id 升序，固定顺序）。
+func _eliminated_player_ids() -> Array[int]:
+	var out: Array[int] = []
+	for p in pool.players:
+		var pd: Dictionary = p
+		if not bool(pd.get("alive", true)):
+			out.append(int(pd.get("id", 0)))
+	return out
+
+
+## 把人类玩家当前血量 / 淘汰状态同步进八人池（单一数据源）。
+## 纯记账：不消耗随机数、不改棋盘 → 不影响 replay_hash 与 5 seed 基线。
+## 必须在任何终局载荷（rank / alive_count / eliminated_players）之前调用。
+func _sync_human_into_pool() -> void:
+	if pool.count() == 0:
+		return
+	var me: Dictionary = pool.players[PlayerPool.HUMAN_ID]
+	me["hp"] = player_hp
+	if eliminated:
+		me["alive"] = false
+		me["eliminated_round"] = round_num
+
+
 func next_round() -> void:
 	if fsm.current != MatchStateMachine.State.SETTLE:
 		return
 	# T13b R4：淘汰复用 FINISHED 态（不新增状态机状态）；淘汰路径不发收入、不进下一回合、不发 round_started。
 	if eliminated or round_num >= total_rounds():
+		# 阶段 4b：终局前先把人类状态同步进池（单一数据源）——
+		# 否则 rank_of(0) 仍认为人类存活 → 名次会回退成 alive_count()+1（8 人局误报第 9 名）。
+		_sync_human_into_pool()
 		fsm.transition(MatchStateMachine.State.FINISHED)
-		match_finished.emit({
-			"total": total_score,
-			"rounds": round_scores.duplicate(true),
-			"seed": match_seed,
-			"final_win": last_battle_won,
-			# T13b R5：只增不改——既有键 total / rounds / seed / final_win 语义与类型不变。
-			"eliminated": eliminated,
-			"player_hp": player_hp,
-			"rounds_played": round_scores.size(),
-			# 阶段 2（只增不改）：最终等级与玩家上场上限，供结算页展示。
-			"player_level": player_level,
-			"final_unit_cap": player_unit_cap(),
-			# T28（只增不改）：终局玩家阵容，供 SaveManager 写 A9 图鉴收集记录。
-			"characters": _final_roster_entries(),
-		})
+		match_finished.emit(_match_finished_payload())
+		return
+	# 阶段 4a（裁决 S4-9）：SETTLE → PAIRING —— 配对 + 另外 3 场静默模拟 + 淘汰判定。
+	# 人类自己那一场已在 start_battle / _settle 里结算完。
+	fsm.transition(MatchStateMachine.State.PAIRING)
+	# 人类血量同步进池（单一数据源），再跑其他对局。
+	_sync_human_into_pool()
+	_simulate_other_matches()
+	# 人类在 PAIRING 里被判定出局（自己那场已淘汰）→ 直接终局。
+	if eliminated:
+		fsm.transition(MatchStateMachine.State.FINISHED)
+		match_finished.emit(_match_finished_payload())
 		return
 	var eco: Dictionary = DataRegistry.balance.get("economy", {})
 	var base := int(eco.get("base_income_per_round", 5))

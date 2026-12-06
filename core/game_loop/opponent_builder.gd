@@ -34,11 +34,16 @@ static func build(round_num: int, unit_cap: int, rng: RandomNumberGenerator) -> 
 	return result
 
 ## 当回合生效的对手成长配置：Boss 覆盖优先 → 进度档（P1–P5）→ 兜底中性配置。
+##
+## Boss 口径（阶段 4c · A3-6 统一）：与 `MatchController.is_boss_round()` 一致用**严格等号**。
+## 改前是 `round_num >= boss_round` —— 只要 `total_rounds` 拉到 20 而 `opponent.boss.round`
+## 仍是 10，第 11 回合起会把普通回合全当 Boss。三处配置（total_rounds / boss_round /
+## opponent.boss.round）今天恰好都填 10，是**配置巧合、不是代码保证**。
 static func _round_config(round_num: int) -> Dictionary:
 	var opp: Dictionary = DataRegistry.balance.get("opponent", {})
 	var boss: Dictionary = opp.get("boss", {})
 	var boss_round := int(boss.get("round", int(DataRegistry.balance.get("match_structure", {}).get("boss_round", 10))))
-	if round_num >= boss_round:
+	if round_num == boss_round:
 		return _normalize(boss)
 	for stage in opp.get("stages_by_progress", []):
 		var st: Dictionary = stage

@@ -24,24 +24,35 @@ static func logical_cell(side: int, battle: Vector2i) -> Vector2i:
 	return Vector2i(battle.x, battle.y - 2)
 
 
+## 单位**当前所在棋盘侧**（裁决 T10-⑤：斥候可跨到敌方后排）。
+## `side` 是**阵营**（决定敌我），`board_side` 是**站在谁的棋盘上**（决定坐标换算）。
+## 未跨棋盘的单位没有 `board_side` 键 → 回退 `side`（既有行为逐位不变）。
+static func board_side_of(unit: Dictionary) -> int:
+	if unit.has("board_side"):
+		return int(unit.get("board_side", 0))
+	return int(unit.get("side", 0))
+
+
 ## 纯格距（曼哈顿），只接收已换算的坐标。
 static func grid_distance(a: Vector2i, b: Vector2i) -> int:
 	return absi(a.x - b.x) + absi(a.y - b.y)
 
 
 ## 战场坐标占用表（存活单位；敌我用战场坐标区分，同一战场格即冲突）。
+## 坐标换算用**所在侧**（board_side_of）：跨到敌方棋盘的单位按其实际所在侧换算。
 static func occupied_cells(units: Array) -> Array:
 	var out: Array = []
 	for unit: Dictionary in units:
 		if not bool(unit.get("is_alive", false)):
 			continue
-		out.append(battle_cell(int(unit.get("side", 0)), unit.get("cell", Vector2i.ZERO)))
+		out.append(battle_cell(board_side_of(unit), unit.get("cell", Vector2i.ZERO)))
 	return out
 
 
 ## 朝目标走一格（战场坐标）：优先缩短行距（朝对方），目标格被占或越界则试缩短列距；
 ## 都不行则返回原格（原地不动）。
-## 落点合法性 = 在本方 rows × cols 棋盘内，且战场坐标未被占用。
+## 落点合法性 = 在**所在侧** rows × cols 棋盘内，且战场坐标未被占用。
+## `side` 参数是**所在侧**（board_side）：跨到敌方棋盘的单位按其实际所在侧算边界。
 static func step_towards(side: int, cell: Vector2i, target_side: int, target_cell: Vector2i,
 		rows: int, cols: int, occupied: Array) -> Vector2i:
 	var my_battle := battle_cell(side, cell)
@@ -75,13 +86,13 @@ static func _cell_free(cell: Vector2i, side: int, rows: int, cols: int, occupied
 ## - 嘲讽者已死 / 嘲讽已到期 → 回落普通最近敌人。
 ## 嘲讽只影响**普攻目标选择与移动方向**，技能目标仍按 target_rule 走（技能不传 respect_taunt）。
 static func nearest_enemy(attacker: Dictionary, enemies: Array, max_range: float = INF, respect_taunt: bool = false) -> Variant:
-	var origin := battle_cell(int(attacker.get("side", 0)), attacker.get("cell", Vector2i.ZERO))
+	var origin := battle_cell(board_side_of(attacker), attacker.get("cell", Vector2i.ZERO))
 	if respect_taunt:
 		var taunter: Variant = _taunt_candidate(attacker, enemies)
 		if taunter != null:
 			var tdict: Dictionary = taunter
 			var tcell: Vector2i = tdict.get("cell", Vector2i.ZERO)
-			var tside := int(tdict.get("side", 0))
+			var tside := board_side_of(tdict)
 			if float(grid_distance(origin, battle_cell(tside, tcell))) > max_range:
 				return null
 			return taunter
@@ -90,7 +101,7 @@ static func nearest_enemy(attacker: Dictionary, enemies: Array, max_range: float
 	for enemy: Dictionary in enemies:
 		if not bool(enemy.get("is_alive", false)):
 			continue
-		var ecell := battle_cell(int(enemy.get("side", 0)), enemy.get("cell", Vector2i.ZERO))
+		var ecell := battle_cell(board_side_of(enemy), enemy.get("cell", Vector2i.ZERO))
 		var distance := grid_distance(origin, ecell)
 		if float(distance) > max_range:
 			continue

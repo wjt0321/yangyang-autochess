@@ -26,8 +26,11 @@ func login() -> void:
 	login_finished.emit({ "nickname": "牧羊人", "id": "local_guest", "placeholder": true })
 
 ## 成绩提交（总纲契约）：
-##   score  = { "score": int, "level": int, "comp": Dictionary }（成绩 + 阵容快照）
+##   score  = { "score": int, "level": int, "comp": Dictionary, "rank": int }
+##           （成绩 + 阵容快照 + 终局名次；`rank` 为阶段 4b 只增键，1 = 第一名，0 = 未记录）
 ##   replay = 回放数据（阵容快照 + 种子 + 回放哈希，GDD 5.4 验分用）
+## 兼容性：`rank` 是**只增不改**的新键；`level` 仍写回合数、语义未变，
+##           既有平台实现读不到 `rank` 也不受影响。
 ## 结果异步走 score_submitted 信号。
 func submit_score(score: Dictionary, replay: Dictionary) -> void:
 	# 基类占位：具体平台实现应覆写本方法。

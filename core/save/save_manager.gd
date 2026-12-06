@@ -2,13 +2,15 @@ extends Node
 ## SaveManager（AutoLoad）：本地 JSON 存档 —— 最高分 / A9 图鉴收集记录 / 设置。
 ##
 ## 存档路径：user://save.json
-## schema：
+## schema（**v2**，阶段 4b · 裁决 S4-8）：
 ## {
-##   "version": 1,
+##   "version": 2,
 ##   "best_score": 0,
+##   "best_rank": 0,          # 历史最佳名次（1 = 吃鸡；0 = 尚无名次记录）
 ##   "characters": { "<角色ID>": { "max_star": 0, "best_score": 0, "unlocked": false } },
 ##   "settings": { "volume": 0.8 }
 ## }
+## v1 → v2 迁移：migrate_data() 补 `best_rank`（缺省 0），既有字段一律不动。
 ##
 ## 纪律：
 ## - core 层不引用平台 SDK（本地文件 IO 属 core 允许）。
@@ -16,7 +18,7 @@ extends Node
 ## - 结算写档只读消费 T2 的 match_finished 信号，不改 T2 文件（见 bind_match_controller）。
 
 const SAVE_PATH := "user://save.json"
-const CURRENT_VERSION := 1
+const CURRENT_VERSION := 2
 const DEFAULT_VOLUME := 0.8
 const SCAN_INTERVAL := 0.5
 
@@ -77,6 +79,13 @@ static func migrate_data(raw: Dictionary) -> Dictionary:
 		version = 1
 	out["version"] = version
 	out["best_score"] = int(out.get("best_score", 0))
+	# 阶段 4b（裁决 S4-8）：v1 → v2 补 best_rank（缺省 0 = 尚无名次记录）。
+	# 既有字段一律不动 → 老存档迁移不丢数据。
+	if version < 2:
+		out["best_rank"] = int(out.get("best_rank", 0))
+		version = 2
+		out["version"] = version
+	out["best_rank"] = int(out.get("best_rank", 0))
 
 	var chars: Dictionary = out.get("characters", {})
 	for id in chars.keys():
@@ -95,6 +104,7 @@ static func _default_data() -> Dictionary:
 	return {
 		"version": CURRENT_VERSION,
 		"best_score": 0,
+		"best_rank": 0,
 		"characters": {},
 		"settings": { "volume": DEFAULT_VOLUME },
 	}
@@ -162,6 +172,12 @@ func record_match_result(payload: Dictionary) -> void:
 	var score := _extract_score(payload)
 	if score > int(data.get("best_score", 0)):
 		data["best_score"] = score
+	# 阶段 4b（裁决 S4-8）：记历史最佳名次（**名次越小越好** → 取 min；0 = 无记录）。
+	var rank := int(payload.get("rank", 0))
+	if rank > 0:
+		var prev := int(data.get("best_rank", 0))
+		if prev <= 0 or rank < prev:
+			data["best_rank"] = rank
 	for entry in _extract_character_entries(payload):
 		var id := str(entry.get("id", ""))
 		if id == "":
