@@ -44,8 +44,14 @@ const LONG_PRESS_SEC := 0.45
 const SMOKE_ARG := "--t5-smoke"
 
 var controller: MatchController
-var selected_bench_index: int = -1
-var selected_cell: Vector2i = Vector2i(-1, -1)
+## 持有（选中）状态：一次只持有一个单位，用于布阵 / 换位 / 卖出。
+## HELD_BENCH = 持有板凳单位（点棋盘格放置）；HELD_CELL = 持有棋盘单位（点另一格换位）。
+const HELD_NONE := 0
+const HELD_BENCH := 1
+const HELD_CELL := 2
+var held_kind: int = HELD_NONE
+var held_bench_index: int = -1
+var held_cell: Vector2i = Vector2i(-1, -1)
 var cell_buttons: Dictionary = {}      # Vector2i -> Button
 var bench_buttons: Array[Button] = []
 var last_result: Dictionary = {}       # 最近一次 battle_finished.result
@@ -58,6 +64,8 @@ var _replay_active: bool = false       # 回放期间禁用商店 / 板凳 / 布
 var _replay_states: Array = []         # 最近一次回放结束时的单位状态（对账用）
 var _stage_size: Vector2 = Vector2.ZERO
 var settlement: Control = null
+var help_panel: Control = null      # 说明面板（玩法 / 羁绊 / 角色一览）
+var game_menu: Control = null       # 对局内菜单（返回主菜单 / 退出）
 var _signal_counts: Dictionary = {"round_started": 0, "shop_refreshed": 0, "battle_started": 0, "battle_finished": 0, "match_finished": 0, "opponent_ready": 0}
 var _flash_timer: Timer = null
 var _hp_fill_style: StyleBoxFlat = null   # T13b 血条填充色块（按血量档位换色）
@@ -68,7 +76,9 @@ var _hp_fill_style: StyleBoxFlat = null   # T13b 血条填充色块（按血量�
 @onready var hp_bar: ProgressBar = $Margin/VBox/HUD/HpBar
 @onready var hp_label: Label = $Margin/VBox/HUD/HpLabel
 @onready var level_label: Label = $Margin/VBox/LevelLabel
-@onready var synergy_label: Label = $Margin/VBox/SynergyLabel
+@onready var synergy_label: Label = $Margin/VBox/SynergyRow/SynergyLabel
+@onready var synergy_info_button: Button = $Margin/VBox/SynergyRow/SynergyInfoButton
+@onready var bench_title_label: Label = $Margin/VBox/BenchTitle
 @onready var shop_title_label: Label = $Margin/VBox/ShopTitle
 @onready var board_grid: GridContainer = $Margin/VBox/BoardGrid
 @onready var bench_row: HBoxContainer = $Margin/VBox/BenchRow
@@ -78,7 +88,9 @@ var _hp_fill_style: StyleBoxFlat = null   # T13b 血条填充色块（按血量�
 @onready var refresh_button: Button = $Margin/VBox/Controls/RefreshButton
 @onready var lock_button: Button = $Margin/VBox/Controls/LockButton
 @onready var sell_button: Button = $Margin/VBox/Controls/SellButton
-@onready var battle_button: Button = $Margin/VBox/Controls/BattleButton
+@onready var start_button: Button = $Margin/VBox/StartButton
+@onready var info_button: Button = $Margin/VBox/HUD/InfoButton
+@onready var menu_button: Button = $Margin/VBox/HUD/MenuButton
 @onready var xp_button: Button = $Margin/VBox/Controls/XpButton
 @onready var opponent_preview: VBoxContainer = $Margin/VBox/OpponentPreview
 @onready var opponent_grid: GridContainer = $Margin/VBox/OpponentPreview/Grid
@@ -93,6 +105,7 @@ func _ready() -> void:
 	_build_opponent_preview()
 	_init_hp_bar()
 	_create_battle_stage()
+	_create_overlays()
 	_connect_controls()
 	if SMOKE_ARG in OS.get_cmdline_user_args():
 		# 无头自检：回放立即播完（演出节奏不参与断言），但仍走完整事件流。
@@ -210,8 +223,11 @@ func _connect_controls() -> void:
 	refresh_button.pressed.connect(_on_refresh_pressed)
 	lock_button.pressed.connect(_on_lock_pressed)
 	sell_button.pressed.connect(_on_sell_pressed)
-	battle_button.pressed.connect(_on_battle_pressed)
+	start_button.pressed.connect(_on_start_pressed)
 	xp_button.pressed.connect(_on_buy_xp_pressed)
+	info_button.pressed.connect(_on_info_pressed)
+	menu_button.pressed.connect(_on_menu_pressed)
+	synergy_info_button.pressed.connect(_on_synergy_info_pressed)
 
 
 func _build_board() -> void:
@@ -282,6 +298,20 @@ func _init_hp_bar() -> void:
 	_hp_fill_style = StyleBoxFlat.new()
 	_hp_fill_style.bg_color = COLOR_HP_OK
 	hp_bar.add_theme_stylebox_override("fill", _hp_fill_style)
+
+
+## 创建说明面板与对局内菜单（独立 Control 覆盖层，不参与 VBox 布局预算）。
+func _create_overlays() -> void:
+	help_panel = load("res://ui/help_panel.gd").new()
+	add_child(help_panel)
+	help_panel.closed.connect(func() -> void: help_panel.visible = false)
+	game_menu = load("res://ui/game_menu.gd").new()
+	add_child(game_menu)
+	game_menu.closed.connect(func() -> void: game_menu.visible = false)
+	game_menu.to_main_menu.connect(_on_to_main_menu)
+	game_menu.quit_game.connect(_on_quit_game)
+	# 菜单后建 → 绘制在上层，保证盖住说明面板（两者同时打开时菜单优先）。
+	game_menu.move_to_front()
 
 
 ## T13a A2-1：创建战斗回放舞台（独立 CanvasLayer 覆盖，不参与 VBox 布局预算）。
@@ -468,9 +498,11 @@ func _refresh_hud() -> void:
 	_refresh_hp_display()
 	_refresh_synergy_label()
 	_refresh_controls()
-	# 选中态可能因购买/合成而失效
-	if selected_bench_index >= controller.bench.units.size():
-		selected_bench_index = -1
+	# 持有态可能因购买 / 合成 / 卖出而失效
+	if held_kind == HELD_BENCH and held_bench_index >= controller.bench.units.size():
+		_clear_held()
+	elif held_kind == HELD_CELL and controller.board.get_unit(held_cell) == null:
+		_clear_held()
 
 
 ## 阶段 2：等级 / 经验 / 上阵上限显示（独立一行，不挤 HUD 横排）。
@@ -520,6 +552,7 @@ func _player_hp_max() -> int:
 
 
 ## 羁绊展示走总纲契约形态 SynergyResolver.resolve(units) -> {active, element_mods}。
+## 只显示已激活羁绊；档位与效果说明走「说明」面板（help_panel.gd，数据同源 synapses.json）。
 ## 只传上场棋子数组（板凳不计入），不依赖已废弃的 BoardModel 兼容形态。
 func _refresh_synergy_label() -> void:
 	var resolved: Variant = SynergyResolver.resolve(controller.board.all_units())
@@ -528,8 +561,26 @@ func _refresh_synergy_label() -> void:
 		active = resolved.get("active", [])
 	var names: Array[String] = []
 	for s in active:
-		names.append("%s×%d" % [str(s.get("name", "")), int(s.get("count", 0))])
+		names.append("%s×%d%s" % [
+			str(s.get("name", "")), int(s.get("count", 0)),
+			_next_tier_hint(str(s.get("id", "")), int(s.get("count", 0)))])
 	synergy_label.text = "羁绊 " + ("、".join(names) if names.size() > 0 else "无")
+
+
+## 下一档门槛提示（"（还差1只到4档）"）；已满档则不再提示。
+func _next_tier_hint(syn_id: String, count: int) -> String:
+	var table: Dictionary = DataRegistry.synergies
+	for group_key in ["camp_synergies", "profession_synergies"]:
+		for s in table.get(group_key, []):
+			var syn: Dictionary = s
+			if str(syn.get("id", "")) != syn_id:
+				continue
+			var tiers: Array = syn.get("tiers", [])
+			for t in tiers:
+				var threshold := int(t)
+				if count < threshold:
+					return "（还差%d只到%d档）" % [threshold - count, threshold]
+	return ""
 
 
 func _refresh_controls() -> void:
@@ -538,7 +589,7 @@ func _refresh_controls() -> void:
 		refresh_button.disabled = true
 		lock_button.disabled = true
 		sell_button.disabled = true
-		battle_button.disabled = true
+		start_button.disabled = true
 		xp_button.disabled = true
 		return
 	var preparing: bool = controller.fsm.current == MatchStateMachine.State.SHOP \
@@ -547,9 +598,9 @@ func _refresh_controls() -> void:
 	refresh_button.disabled = not preparing or controller.gold < refresh_cost
 	lock_button.disabled = not preparing
 	lock_button.text = "已锁店" if controller.shop_locked else "锁店"
-	sell_button.disabled = selected_bench_index < 0 and selected_cell.x < 0
-	battle_button.disabled = not preparing
-	battle_button.text = "开战" if controller.fsm.current == MatchStateMachine.State.PREP else "布阵"
+	sell_button.disabled = held_kind == HELD_NONE
+	start_button.disabled = not preparing
+	start_button.text = "开始战斗"
 	# 阶段 2：买经验按钮（非准备阶段 / 金币不足 / 已满级 → 禁用）。
 	var pop: Dictionary = controller.population_config()
 	var xp_cost := int(pop.get("xp_buy_cost", 0))
@@ -575,10 +626,11 @@ func _refresh_board() -> void:
 			art.modulate = AssetResolver.tint_for(asset_id)
 			name_lbl.text = str(unit.data.get("name", ""))
 			_set_pips(stars, unit.star, AssetResolver.tint_for(asset_id))
-		_apply_slot_styles(btn, selected_cell == cell)
+		_apply_slot_styles(btn, held_kind == HELD_CELL and held_cell == cell)
 
 
 func _refresh_bench() -> void:
+	bench_title_label.text = "板凳 %d/%d" % [controller.bench.units.size(), controller.bench.slots]
 	for i in bench_buttons.size():
 		var btn: Button = bench_buttons[i]
 		var art: TextureRect = btn.get_node("Art")
@@ -597,7 +649,7 @@ func _refresh_bench() -> void:
 			art.visible = false
 			name_lbl.text = ""
 			_set_pips(stars, 0, COLOR_PIP_OFF)
-		_apply_slot_styles(btn, selected_bench_index == i)
+		_apply_slot_styles(btn, held_kind == HELD_BENCH and held_bench_index == i)
 
 
 func _set_pips(stars: HBoxContainer, count: int, tint: Color) -> void:
@@ -617,8 +669,22 @@ func _rebuild_shop(cards: Array) -> void:
 	for i in cards.size():
 		var card := ShopCardScene.instantiate()
 		shop_row.add_child(card)
-		card.setup(cards[i], i)
+		card.setup(cards[i], i, _owned_count_of(str((cards[i] as Dictionary).get("id", ""))))
 		card.card_clicked.connect(_on_card_clicked)
+
+
+## 玩家已持有的同名角色份数（棋盘 + 板凳合计），用于商店卡提示。
+func _owned_count_of(char_id: String) -> int:
+	if char_id.is_empty():
+		return 0
+	var n := 0
+	for u in controller.board.all_units():
+		if str(u.get_id()) == char_id:
+			n += 1
+	for u in controller.bench.units:
+		if str(u.get_id()) == char_id:
+			n += 1
+	return n
 
 
 ## 棋盘精灵资产编号（配置只写素材 ID，禁硬编码路径）。
@@ -678,27 +744,52 @@ func _dispatch_long(btn: Button) -> void:
 		_long_press_bench(int(btn.get_meta("bench_index", -1)))
 
 
-## 点击棋盘格：已选板凳羊 → 布阵；未选且格内有羊 → 选中该羊（可卖出）。
+## 点击棋盘格：
+##   持有板凳羊 → 放到该格（格内有羊 → 两者换位）。
+##   持有场上羊 → 与该格换位（该格为空 → 移过去）。
+##   什么都没持有 → 拿起该格的羊（再点另一格即换位）。
 func _tap_cell(cell: Vector2i) -> void:
 	if not controller.board.is_valid_cell(cell):
 		return
-	if selected_bench_index >= 0:
+	if held_kind == HELD_BENCH:
 		_place_bench_unit(cell)
+		return
+	if held_kind == HELD_CELL:
+		_move_held_cell(cell)
 		return
 	var unit := controller.board.get_unit(cell)
 	if unit != null:
-		selected_cell = cell
-		selected_bench_index = -1
+		held_kind = HELD_CELL
+		held_cell = cell
 	_refresh_all()
 
 
-## 点击板凳位：选中 / 再点取消选中。
+## 点击板凳位：拿起 / 再点取消；若手上持有场上羊 → 两者换位。
 func _tap_bench(index: int) -> void:
 	if index < 0 or index >= controller.bench.units.size():
 		return
-	selected_bench_index = -1 if selected_bench_index == index else index
-	selected_cell = Vector2i(-1, -1)
+	if held_kind == HELD_CELL:
+		# 场上单位与板凳单位换位（板凳位数不变 → 板凳满时也能换）。
+		if controller.swap_board_and_bench(held_cell, index):
+			_flash("已与场上单位换位")
+			_clear_held()
+		else:
+			_flash("换位失败")
+		_refresh_all()
+		return
+	if held_kind == HELD_BENCH and held_bench_index == index:
+		_clear_held()
+	else:
+		held_kind = HELD_BENCH
+		held_bench_index = index
 	_refresh_all()
+
+
+## 清除持有状态。
+func _clear_held() -> void:
+	held_kind = HELD_NONE
+	held_bench_index = -1
+	held_cell = Vector2i(-1, -1)
 
 
 ## 长按棋盘格：撤回上阵（棋子回板凳）。
@@ -706,43 +797,62 @@ func _long_press_cell(cell: Vector2i) -> void:
 	if not controller.board.is_valid_cell(cell):
 		return
 	if controller.board.get_unit(cell) == null:
-		selected_cell = Vector2i(-1, -1)
+		if held_kind == HELD_CELL and held_cell == cell:
+			_clear_held()
 		_refresh_all()
 		return
 	if controller.board_to_bench(cell):
 		_flash("已撤回上阵")
 	else:
 		_flash("板凳已满，无法撤回")
-	selected_cell = Vector2i(-1, -1)
+	if held_kind == HELD_CELL and held_cell == cell:
+		_clear_held()
 	_refresh_all()
 
 
-## 长按板凳位：取消选中。
+## 长按板凳位：取消持有。
 func _long_press_bench(index: int) -> void:
 	if index < 0:
 		return
-	selected_bench_index = -1
-	selected_cell = Vector2i(-1, -1)
+	if held_kind == HELD_BENCH and held_bench_index == index:
+		_clear_held()
 	_refresh_all()
 
 
-## 把选中的板凳羊放到指定格；目标格有羊时先换位（原羊回板凳）。
+## 把持有的板凳羊放到指定格；目标格有羊时两者换位（板凳↔棋盘，人数守恒）。
 func _place_bench_unit(cell: Vector2i) -> void:
-	if selected_bench_index < 0 or selected_bench_index >= controller.bench.units.size():
+	if held_bench_index < 0 or held_bench_index >= controller.bench.units.size():
 		return
 	if controller.board.get_unit(cell) != null:
-		if controller.bench.is_full():
-			_flash("板凳已满，无法换位")
+		# 目标格有羊 → 板凳与棋盘换位（原占位者回板凳，板凳位数不变）。
+		if controller.swap_board_and_bench(cell, held_bench_index):
+			_flash("已与场上单位换位")
+			_clear_held()
+			_refresh_all()
 			return
-		# 换位：原 occupant 追加到板凳末尾，选中索引不受影响
-		if not controller.board_to_bench(cell):
-			return
-	if controller.place_from_bench(selected_bench_index, cell):
-		selected_bench_index = -1
-		selected_cell = Vector2i(-1, -1)
+		_flash("换位失败")
+		return
+	if controller.place_from_bench(held_bench_index, cell):
+		_clear_held()
 		_refresh_all()
 	else:
 		_flash("上场人数已满")
+
+
+## 把持有的场上羊移到目标格（目标格有羊 → 两者互换）。
+func _move_held_cell(cell: Vector2i) -> void:
+	if held_kind != HELD_CELL:
+		return
+	if held_cell == cell:
+		_clear_held()
+		_refresh_all()
+		return
+	if controller.swap_board_units(held_cell, cell):
+		held_cell = cell
+		_flash("已换位")
+	else:
+		_flash("换位失败")
+	_refresh_all()
 
 
 # --- 按钮回调 ---
@@ -753,7 +863,9 @@ func _on_card_clicked(index: int) -> void:
 	if controller.buy_offer(index):
 		_refresh_all()
 	else:
-		_flash("金币不足")
+		# 失败原因由控制器给出（金币不足 / 板凳已满 / 不能三合一…），
+		# 不再一律报「金币不足」（主人 2026-12-06 诉求 5）。
+		_flash(controller.last_buy_error if not controller.last_buy_error.is_empty() else "买不了这张卡")
 
 
 func _on_refresh_pressed() -> void:
@@ -767,23 +879,60 @@ func _on_lock_pressed() -> void:
 
 
 func _on_sell_pressed() -> void:
-	if selected_bench_index >= 0:
-		controller.sell_bench(selected_bench_index)
-		selected_bench_index = -1
-	elif selected_cell.x >= 0:
-		controller.sell_board_unit(selected_cell)
-		selected_cell = Vector2i(-1, -1)
+	if held_kind == HELD_BENCH:
+		controller.sell_bench(held_bench_index)
+		_clear_held()
+	elif held_kind == HELD_CELL:
+		controller.sell_board_unit(held_cell)
+		_clear_held()
 	_refresh_all()
 
 
-## 主按钮：SHOP 态进布阵（PREP），PREP 态开战（BATTLE）——一次点击只走一步，
-## 与状态机守卫一致（SHOP→PREP→BATTLE），非法迁移会被状态机拒绝。
-func _on_battle_pressed() -> void:
+## 主按钮（独立醒目大按钮）：一次点击 = 布阵 + 开战。
+## 内部仍走状态机合法路径 SHOP→PREP→BATTLE（状态机守卫不被绕过）。
+func _on_start_pressed() -> void:
+	if _replay_active:
+		return
 	if controller.fsm.current == MatchStateMachine.State.SHOP:
-		controller.enter_prep()
-	elif controller.fsm.current == MatchStateMachine.State.PREP:
+		if not controller.enter_prep():
+			return
+	if controller.fsm.current == MatchStateMachine.State.PREP:
 		controller.start_battle()
 	_refresh_controls()
+
+
+## 说明面板：玩法 / 羁绊 / 角色一览。
+func _on_info_pressed() -> void:
+	if help_panel != null:
+		# 打开说明时收起菜单（说明面板内容更全，且层级在菜单之下）。
+		if game_menu != null:
+			game_menu.visible = false
+		help_panel.open("overview", controller)
+
+
+## 羁绊说明：点击羁绊行旁的「?」查看全部羁绊档位与效果。
+func _on_synergy_info_pressed() -> void:
+	if help_panel != null:
+		help_panel.open("synergy", controller)
+
+
+## 对局内菜单：继续 / 返回主菜单 / 退出游戏。
+func _on_menu_pressed() -> void:
+	if game_menu != null:
+		# 打开菜单时收起说明面板，避免两个遮罩叠加（菜单应盖在说明之上）。
+		if help_panel != null:
+			help_panel.visible = false
+		game_menu.open()
+
+
+func _on_to_main_menu() -> void:
+	game_menu.visible = false
+	get_tree().change_scene_to_file("res://ui/main_menu.tscn")
+
+
+func _on_quit_game() -> void:
+	game_menu.visible = false
+	get_tree().quit()
 
 
 ## 阶段 2：买经验（准备阶段专用）——金币不足 / 已满级时给出提示，状态不变。
@@ -813,7 +962,7 @@ func _flash(msg: String) -> void:
 
 
 func _default_hint() -> String:
-	return "点板凳羊 → 点格布阵 ｜ 长按格撤回 ｜ 选好后点卖出"
+	return "点板凳羊 → 点格布阵 ｜ 点场上羊 → 点另一格换位 ｜ 长按格撤回 ｜ 选好后点卖出"
 
 
 # --- 结算展示 ---
@@ -963,9 +1112,9 @@ func _run_self_check() -> void:
 			var target := _first_free_cell_ranged(_bench_range(pick) >= 2.0)
 			if target.x < 0:
 				break
-			selected_bench_index = -1
+			_clear_held()
 			_tap_bench(pick)
-			if selected_bench_index != pick:
+			if held_kind != HELD_BENCH or held_bench_index != pick:
 				break
 			_tap_cell(target)
 			if controller.board.get_unit(target) != null:

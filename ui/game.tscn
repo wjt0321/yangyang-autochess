@@ -1,4 +1,4 @@
-[gd_scene load_steps=11 format=3]
+[gd_scene load_steps=13 format=3]
 
 [ext_resource type="Script" path="res://ui/game.gd" id="1_game"]
 
@@ -66,6 +66,30 @@ corner_radius_top_right = 8
 corner_radius_bottom_right = 8
 corner_radius_bottom_left = 8
 
+[sub_resource type="StyleBoxFlat" id="SB_start"]
+bg_color = Color(0.039216, 0.239216, 0.172549, 1)
+border_width_left = 3
+border_width_top = 3
+border_width_right = 3
+border_width_bottom = 3
+border_color = Color(0, 0.878431, 0.541176, 1)
+corner_radius_top_left = 14
+corner_radius_top_right = 14
+corner_radius_bottom_right = 14
+corner_radius_bottom_left = 14
+
+[sub_resource type="StyleBoxFlat" id="SB_start_hover"]
+bg_color = Color(0.054902, 0.360784, 0.254902, 1)
+border_width_left = 3
+border_width_top = 3
+border_width_right = 3
+border_width_bottom = 3
+border_color = Color(0.478431, 1, 0.768627, 1)
+corner_radius_top_left = 14
+corner_radius_top_right = 14
+corner_radius_bottom_right = 14
+corner_radius_bottom_left = 14
+
 [node name="Game" type="Control"]
 layout_mode = 3
 anchors_preset = 15
@@ -132,16 +156,53 @@ layout_mode = 2
 label_settings = SubResource("LS_hud")
 text = "血量 100"
 
+[node name="Spacer" type="Control" parent="Margin/VBox/HUD"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="InfoButton" type="Button" parent="Margin/VBox/HUD"]
+custom_minimum_size = Vector2(96, 56)
+layout_mode = 2
+theme_override_styles/normal = SubResource("SB_btn")
+theme_override_styles/hover = SubResource("SB_btn_hover")
+theme_override_styles/pressed = SubResource("SB_btn_hover")
+theme_override_styles/disabled = SubResource("SB_btn_disabled")
+text = "说明"
+
+[node name="MenuButton" type="Button" parent="Margin/VBox/HUD"]
+custom_minimum_size = Vector2(96, 56)
+layout_mode = 2
+theme_override_styles/normal = SubResource("SB_btn")
+theme_override_styles/hover = SubResource("SB_btn_hover")
+theme_override_styles/pressed = SubResource("SB_btn_hover")
+theme_override_styles/disabled = SubResource("SB_btn_disabled")
+text = "菜单"
+
 [node name="LevelLabel" type="Label" parent="Margin/VBox"]
 layout_mode = 2
 label_settings = SubResource("LS_dim")
 text = "等级 1 · 经验 0/10 · 上阵上限 3"
 
-[node name="SynergyLabel" type="Label" parent="Margin/VBox"]
+[node name="SynergyRow" type="HBoxContainer" parent="Margin/VBox"]
 layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="SynergyLabel" type="Label" parent="Margin/VBox/SynergyRow"]
+layout_mode = 2
+size_flags_horizontal = 3
 label_settings = SubResource("LS_title")
 text = "羁绊 无"
 autowrap_mode = 3
+
+[node name="SynergyInfoButton" type="Button" parent="Margin/VBox/SynergyRow"]
+custom_minimum_size = Vector2(72, 56)
+layout_mode = 2
+size_flags_vertical = 4
+theme_override_styles/normal = SubResource("SB_btn")
+theme_override_styles/hover = SubResource("SB_btn_hover")
+theme_override_styles/pressed = SubResource("SB_btn_hover")
+theme_override_styles/disabled = SubResource("SB_btn_disabled")
+text = "说明"
 
 [node name="OpponentPreview" type="VBoxContainer" parent="Margin/VBox"]
 layout_mode = 2
@@ -194,7 +255,7 @@ theme_override_constants/separation = 8
 [node name="HintLabel" type="Label" parent="Margin/VBox"]
 layout_mode = 2
 label_settings = SubResource("LS_dim")
-text = "点板凳羊 → 点格布阵 ｜ 长按格撤回 ｜ 选好后点卖出"
+text = "点板凳羊 → 点格布阵 ｜ 点场上羊 → 点另一格换位 ｜ 长按格撤回 ｜ 选好后点卖出"
 
 [node name="ShopTitle" type="Label" parent="Margin/VBox"]
 layout_mode = 2
@@ -211,7 +272,7 @@ layout_mode = 2
 size_flags_horizontal = 4
 theme_override_constants/h_separation = 12
 theme_override_constants/v_separation = 12
-columns = 3
+columns = 4
 
 [node name="RefreshButton" type="Button" parent="Margin/VBox/Controls"]
 custom_minimum_size = Vector2(176, 56)
@@ -240,15 +301,6 @@ theme_override_styles/pressed = SubResource("SB_btn_hover")
 theme_override_styles/disabled = SubResource("SB_btn_disabled")
 text = "卖出"
 
-[node name="BattleButton" type="Button" parent="Margin/VBox/Controls"]
-custom_minimum_size = Vector2(176, 56)
-layout_mode = 2
-theme_override_styles/normal = SubResource("SB_btn_primary")
-theme_override_styles/hover = SubResource("SB_btn_hover")
-theme_override_styles/pressed = SubResource("SB_btn_hover")
-theme_override_styles/disabled = SubResource("SB_btn_disabled")
-text = "布阵"
-
 [node name="XpButton" type="Button" parent="Margin/VBox/Controls"]
 custom_minimum_size = Vector2(176, 56)
 layout_mode = 2
@@ -257,6 +309,16 @@ theme_override_styles/hover = SubResource("SB_btn_hover")
 theme_override_styles/pressed = SubResource("SB_btn_hover")
 theme_override_styles/disabled = SubResource("SB_btn_disabled")
 text = "买经验 2金"
+
+[node name="StartButton" type="Button" parent="Margin/VBox"]
+custom_minimum_size = Vector2(0, 104)
+layout_mode = 2
+theme_override_font_sizes/font_size = 34
+theme_override_styles/normal = SubResource("SB_start")
+theme_override_styles/hover = SubResource("SB_start_hover")
+theme_override_styles/pressed = SubResource("SB_start_hover")
+theme_override_styles/disabled = SubResource("SB_btn_disabled")
+text = "开始战斗"
 
 [node name="FooterLabel" type="Label" parent="Margin/VBox"]
 layout_mode = 2
