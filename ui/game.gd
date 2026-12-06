@@ -38,7 +38,7 @@ const COLOR_ENEMY_DIM := Color("#FF8A9E")
 const COLOR_HP_OK := Color("#00E08A")       # 血量充裕
 const COLOR_HP_WARN := Color("#FFC24D")     # 血量偏低
 const COLOR_HP_LOW := Color("#FF4D6D")      # 血量危险
-const PREVIEW_CELL := 40          # 战前对手迷你棋盘的单格尺寸（2 行 × 5 列）
+const PREVIEW_CELL := 40          # 战前对手迷你棋盘的单格尺寸（每方 rows × cols，A5 起 4 行 × 7 列）
 
 const LONG_PRESS_SEC := 0.45
 const SMOKE_ARG := "--t5-smoke"
@@ -51,7 +51,9 @@ var bench_buttons: Array[Button] = []
 var last_result: Dictionary = {}       # 最近一次 battle_finished.result
 var last_snapshot: Dictionary = {}     # 最近一次 battle_started.snapshot
 var battle_stage: Node = null         # T13a A2-1：战斗回放舞台（BattleStage 场景实例）
-var _opponent_cells: Array[Panel] = [] # 战前预览迷你棋盘的 10 个格子
+var _opponent_cells: Array[Panel] = [] # 战前预览迷你棋盘的 rows × cols 个格子
+var _preview_rows: int = 4           # 预览迷你棋盘行数（= 每方逻辑行数）
+var _preview_cols: int = 7           # 预览迷你棋盘列数（= 每方逻辑列数）
 var _replay_active: bool = false       # 回放期间禁用商店 / 板凳 / 布阵 / 开战
 var _replay_states: Array = []         # 最近一次回放结束时的单位状态（对账用）
 var _stage_size: Vector2 = Vector2.ZERO
@@ -234,7 +236,7 @@ func _build_bench() -> void:
 		_attach_press(btn)
 
 
-## T13a A2-2：战前对手预览——敌方 2×5 迷你棋盘（准备阶段显示在棋盘上方）。
+## T13a A2-2：战前对手预览——敌方 rows×cols 迷你棋盘（准备阶段显示在棋盘上方）。
 ## 迷你棋盘只是 VBox 里的一个普通容器，占位尺寸计入布局预算（实测值见 _check_layout 打印）。
 func _build_opponent_preview() -> void:
 	for child in opponent_grid.get_children():
@@ -252,7 +254,9 @@ func _build_opponent_preview() -> void:
 	sb.corner_radius_top_right = 6
 	sb.corner_radius_bottom_right = 6
 	sb.corner_radius_bottom_left = 6
-	for i in 10:
+	_preview_rows = maxi(1, controller.board.rows)
+	_preview_cols = maxi(1, controller.board.cols)
+	for i in _preview_rows * _preview_cols:
 		var cell := Panel.new()
 		cell.name = "PreviewCell%d" % i
 		cell.custom_minimum_size = Vector2(PREVIEW_CELL, PREVIEW_CELL)
@@ -307,8 +311,8 @@ func _fill_opponent_preview(units_b: Array, synergies_b: Array) -> void:
 			continue
 		var x := int(cell_data[0])
 		var y := int(cell_data[1])
-		var display_row := 1 - y
-		var index := display_row * 5 + x
+		var display_row := _preview_rows - 1 - y
+		var index := display_row * _preview_cols + x
 		if index < 0 or index >= _opponent_cells.size():
 			continue
 		var cell: Panel = _opponent_cells[index]
@@ -1101,11 +1105,13 @@ func _check_layout(failures: Array[String]) -> void:
 		preview_min.x, preview_min.y,
 		_stage_size.x, _stage_size.y,
 	])
-	_check(failures, min_size.x <= 720.0, "纵向布局宽度 %.1f ≤ 720" % min_size.x)
-	_check(failures, min_size.y <= 1280.0, "纵向布局高度 %.1f ≤ 1280" % min_size.y)
-	_check(failures, board_grid.size.x <= 688.0, "棋盘宽度 %.1f ≤ 688" % board_grid.size.x)
-	_check(failures, bench_row.size.x <= 688.0, "板凳宽度 %.1f ≤ 688" % bench_row.size.x)
-	_check(failures, shop_row.size.x <= 688.0, "商店宽度 %.1f ≤ 688" % shop_row.size.x)
+	# A5 阶段 3（C2 / S3-3 / S3-4）：逻辑视口与窗口 override 一起抬到 1080×1920，
+	# 横向预算随之从 688（=720−左右 margin 各 16）放宽到 1048（=1080−32）。
+	_check(failures, min_size.x <= 1080.0, "纵向布局宽度 %.1f ≤ 1080" % min_size.x)
+	_check(failures, min_size.y <= 1920.0, "纵向布局高度 %.1f ≤ 1920" % min_size.y)
+	_check(failures, board_grid.size.x <= 1048.0, "棋盘宽度 %.1f ≤ 1048" % board_grid.size.x)
+	_check(failures, bench_row.size.x <= 1048.0, "板凳宽度 %.1f ≤ 1048" % bench_row.size.x)
+	_check(failures, shop_row.size.x <= 1048.0, "商店宽度 %.1f ≤ 1048" % shop_row.size.x)
 
 
 func _check(failures: Array[String], cond: bool, msg: String) -> void:

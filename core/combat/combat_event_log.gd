@@ -13,8 +13,8 @@ extends RefCounted
 ## - 位移事件一律带 `from_cell` / `to_cell`（逻辑 cell，不做战场映射）。
 ## - 字段名不得与基础键 tick / time / type 冲突（写入会覆盖基础键），冲突时跳过并告警。
 ##
-## 坐标约定：`cell` 字段一律是**逻辑 cell**（双方各 2×5 棋盘内的 [x, y]）；
-## 战场坐标换算见 TargetSelector.battle_cell（4 行 × 5 列）。
+## 坐标约定：`cell` 字段一律是**逻辑 cell**（双方各 rows × cols 棋盘内的 [x, y]，A5 阶段 3 起每方 4×7）；
+## 战场坐标换算见 TargetSelector.battle_cell（战场 2×rows 行 × cols 列）。
 
 const EPSILON := 0.000001
 const BASE_KEYS := ["tick", "time", "type"]

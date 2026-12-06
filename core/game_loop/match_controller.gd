@@ -73,12 +73,12 @@ func _init() -> void:
 	gold = int(eco.get("start_gold", 5))
 	player_hp = int(DataRegistry.balance.get("player_hp", {}).get("initial", 100))
 	var b: Dictionary = DataRegistry.balance.get("board", {})
-	var rows := int(b.get("rows", 2))
-	var cols := int(b.get("cols", 5))
+	var rows := int(b.get("rows", 4))
+	var cols := int(b.get("cols", 7))
 	var cap := int(b.get("max_units_start", 3))
 	board = BoardModel.new(rows, cols, cap)
 	enemy_board = BoardModel.new(rows, cols, cap)
-	bench = BenchModel.new(int(b.get("bench_slots", 6)))
+	bench = BenchModel.new(int(b.get("bench_slots", 8)))
 	shop = ShopModel.new()
 
 func start_match(seed_value: int = -1) -> void:
@@ -100,9 +100,9 @@ func start_match(seed_value: int = -1) -> void:
 	player_xp = 0
 	var b: Dictionary = DataRegistry.balance.get("board", {})
 	# 玩家棋盘上限改由等级派生（人口段关闭时回退回合查表 = 旧行为）。
-	board = BoardModel.new(int(b.get("rows", 2)), int(b.get("cols", 5)), player_unit_cap())
-	enemy_board = BoardModel.new(int(b.get("rows", 2)), int(b.get("cols", 5)), unit_cap_for_round(1))
-	bench = BenchModel.new(int(b.get("bench_slots", 6)))
+	board = BoardModel.new(int(b.get("rows", 4)), int(b.get("cols", 7)), player_unit_cap())
+	enemy_board = BoardModel.new(int(b.get("rows", 4)), int(b.get("cols", 7)), unit_cap_for_round(1))
+	bench = BenchModel.new(int(b.get("bench_slots", 8)))
 	shop_offers.clear()
 	shop_locked = false
 	active_synergies.clear()
@@ -231,7 +231,7 @@ func unit_cap_for_level(level: int) -> int:
 	var lv := clampi(level, 1, int(cfg.get("max_level", 1)))
 	var cap := int(caps[clampi(lv - 1, 0, caps.size() - 1)])
 	var b: Dictionary = DataRegistry.balance.get("board", {})
-	var cells := int(b.get("rows", 2)) * int(b.get("cols", 5))
+	var cells := int(b.get("rows", 4)) * int(b.get("cols", 7))
 	# board.max_units_cap = 棋盘级人数硬顶（活配置；0 = 不额外封顶）。
 	var hard_cap := int(b.get("max_units_cap", 0))
 	if hard_cap > 0:
@@ -733,13 +733,16 @@ func _make_opponent_snapshot() -> Dictionary:
 	}
 
 
-## 敌方布阵（T22）：按射程分前后排——远程（range >= 2）站后排（逻辑 y=1），近战（range < 2）站前排（逻辑 y=0）。
+## 敌方布阵（T22 两档 → A5 阶段 3 三档，裁决 S3-6）：
+##   近战 range < 2 → 前排（逻辑 y = 0）；中程 2 ≤ range < 3 → 中排（y ∈ [1, rows-2]）；
+##   远程 range ≥ 3 → 后排（y = rows - 1）。
 ## 落位规则（确定性、零随机、零 rng 消耗）：
 ##   (1) 取单位顺序：按 (range 降序, 原数组序)——同 range 保持 OpponentBuilder.build() 返回的数组序；
 ##      实现用「逐位取最大值 + 同值取原序最前」，不依赖 sort 的稳定性，也不依赖 Dictionary 迭代序。
-##   (2) 落位：远程优先后排、近战优先前排；本排占满（cols 个）就落到另一排（溢出补位）。
-##   (3) 列序：每排从 x=0 起递增占位（保持「前排 y=0 从左到右」的既有习惯）。
+##   (2) 落位：按上面的三档各归各档；本档占满就按「中排 → 后排 → 前排」溢出补位。
+##   (3) 列序：每排从 x=0 起递增占位（保持「前排 y=0 从左到右」的既有习惯）；中排先铺 y=1 再铺 y=2。
 ##   (4) 落点恒在本方 rows × cols 内且互不重复；棋盘占满后不再落位（该单位留在场外）。
+##   (5) 降级口径：rows ≤ 2 时中排不存在 → 中程回落后排（与阶段 3 前的两档口径一致）；rows == 1 时全落前排。
 ## range 取自单位自身数据（UnitInstance.get_stat("range")），与战斗层 _effective_reach / nearest_enemy
 ## 读的是同一来源：战斗 snapshot 的 "range" 字段即由它生成（星级成长倍率同步生效）。
 ##
@@ -751,8 +754,8 @@ func _make_opponent_snapshot() -> Dictionary:
 func _build_enemy_board() -> void:
 	var b: Dictionary = DataRegistry.balance.get("board", {})
 	var cap := unit_cap_for_round(round_num)
-	var rows := int(b.get("rows", 2))
-	var cols := int(b.get("cols", 5))
+	var rows := int(b.get("rows", 4))
+	var cols := int(b.get("cols", 7))
 	var units: Array[UnitInstance] = []
 	if is_neutral_match():
 		cap = maxi(cap, NeutralBuilder.count_for(round_num))
@@ -775,8 +778,8 @@ func _build_enemy_board() -> void:
 func build_roster_board(player_id: int) -> BoardModel:
 	var b: Dictionary = DataRegistry.balance.get("board", {})
 	var cap := unit_cap_for_round(round_num)
-	var rows := int(b.get("rows", 2))
-	var cols := int(b.get("cols", 5))
+	var rows := int(b.get("rows", 4))
+	var cols := int(b.get("cols", 7))
 	var bm := BoardModel.new(rows, cols, cap)
 	var roster_rng := RngDerive.for_roster(match_seed, player_id, round_num)
 	var units := OpponentBuilder.build(round_num, cap, roster_rng)
@@ -793,8 +796,8 @@ func build_roster_board(player_id: int) -> BoardModel:
 func build_neutral_board() -> BoardModel:
 	var b: Dictionary = DataRegistry.balance.get("board", {})
 	var cap := maxi(unit_cap_for_round(round_num), NeutralBuilder.count_for(round_num))
-	var rows := int(b.get("rows", 2))
-	var cols := int(b.get("cols", 5))
+	var rows := int(b.get("rows", 4))
+	var cols := int(b.get("cols", 7))
 	var bm := BoardModel.new(rows, cols, cap)
 	var units := NeutralBuilder.build(round_num, RngDerive.for_neutral(match_seed, round_num))
 	var cells := _plan_enemy_cells(units, rows, cols)
@@ -831,23 +834,46 @@ func _plan_enemy_cells(units: Array, rows: int, cols: int) -> Array:
 	var out: Array = []
 	for i in units.size():
 		out.append(Vector2i(-1, -1))
+	# 三档各自的游标：前排 y=0 / 中排 y∈[1, rows-2] / 后排 y=rows-1。
+	# 中排按「先 y=1 再 y=2」逐行铺，每行从 x=0 起。
 	var front_x := 0
 	var back_x := 0
+	var mid_row := 1
+	var mid_col := 0
+	var mid_last := rows - 2
+	var has_mid := mid_last >= 1
+	var has_back := rows >= 2
+	var back_row := rows - 1
 	for idx in order:
-		var ranged := _unit_range(units[idx]) >= 2.0
+		var reach := _unit_range(units[idx])
 		var cell := Vector2i(-1, -1)
-		if ranged and rows >= 2 and back_x < cols:
-			cell = Vector2i(back_x, 1)
-			back_x += 1
-		elif not ranged and front_x < cols:
-			cell = Vector2i(front_x, 0)
-			front_x += 1
-		elif rows >= 2 and back_x < cols:
-			cell = Vector2i(back_x, 1)
-			back_x += 1
+		if reach >= 3.0:
+			if has_back and back_x < cols:
+				cell = Vector2i(back_x, back_row)
+				back_x += 1
+		elif reach >= 2.0 and has_mid:
+			cell = Vector2i(mid_col, mid_row)
+			mid_col += 1
+			if mid_col >= cols:
+				mid_col = 0
+				mid_row += 1
 		elif front_x < cols:
 			cell = Vector2i(front_x, 0)
 			front_x += 1
+		# 溢出补位：本档已满 → 中排 → 后排 → 前排（保持零随机、落点互不重复）。
+		if cell == Vector2i(-1, -1):
+			if has_mid and mid_row <= mid_last:
+				cell = Vector2i(mid_col, mid_row)
+				mid_col += 1
+				if mid_col >= cols:
+					mid_col = 0
+					mid_row += 1
+			elif has_back and back_x < cols:
+				cell = Vector2i(back_x, back_row)
+				back_x += 1
+			elif front_x < cols:
+				cell = Vector2i(front_x, 0)
+				front_x += 1
 		out[idx] = cell
 	return out
 

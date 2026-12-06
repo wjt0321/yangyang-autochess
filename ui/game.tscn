@@ -167,7 +167,7 @@ layout_mode = 2
 size_flags_horizontal = 4
 theme_override_constants/h_separation = 4
 theme_override_constants/v_separation = 4
-columns = 5
+columns = 7
 
 [node name="BoardTitle" type="Label" parent="Margin/VBox"]
 layout_mode = 2
@@ -179,7 +179,7 @@ layout_mode = 2
 size_flags_horizontal = 4
 theme_override_constants/h_separation = 8
 theme_override_constants/v_separation = 8
-columns = 5
+columns = 7
 
 [node name="BenchTitle" type="Label" parent="Margin/VBox"]
 layout_mode = 2

@@ -122,7 +122,7 @@ static func simulate(snapshot: Dictionary, seed: int) -> Dictionary:
 			var enemies: Array = teams[1 - int(unit.side)]
 			# T13a A1-3：够不到任何敌人时向最近敌人移动 1 格（近战不再整场零输出挂机）。
 			_tick_move(unit, enemies, units, board, tick, elapsed, log)
-			_tick_attack(unit, enemies, tick, elapsed, log, rng, modifiers, element_mods, all_mechanics, camp_elements)
+			_tick_attack(unit, enemies, board, tick, elapsed, log, rng, modifiers, element_mods, all_mechanics, camp_elements)
 			if _has_living(enemies):
 				# T13d A1：技能需要「全体单位」（群体目标）与战场尺寸（位移落点），一并传入。
 				_tick_skill(unit, enemies, units, board, tick, elapsed, log, rng, modifiers, element_mods, all_mechanics, camp_elements)
@@ -271,18 +271,18 @@ static func _tick_move(unit: Dictionary, enemies: Array, units: Array, board: Di
 		return
 	# 够得着就不动（射程口径含技能位移格数，与 _tick_skill 一致）。
 	# T13d A1：尊重嘲讽——嘲讽者在射程外时也算「够不着」，照常向嘲讽者靠近。
-	if Targets.nearest_enemy(unit, enemies, _effective_reach(unit), true) != null:
+	var rows := maxi(1, int(board.get("rows", 4)))
+	var cols := maxi(1, int(board.get("cols", 7)))
+	if Targets.nearest_enemy(unit, enemies, _effective_reach(unit), true, rows) != null:
 		unit["move_remaining"] = 0.0
 		return
-	var target: Variant = Targets.nearest_enemy(unit, enemies, INF, true)
+	var target: Variant = Targets.nearest_enemy(unit, enemies, INF, true, rows)
 	if target == null:
 		unit["move_remaining"] = 0.0
 		return
 	# 所在侧（board_side）：跨到敌方棋盘的单位按其实际所在侧算移动边界。
 	var side := Targets.board_side_of(unit)
-	var rows := maxi(1, int(board.get("rows", 2)))
-	var cols := maxi(1, int(board.get("cols", 5)))
-	var occupied := Targets.occupied_cells(units)
+	var occupied := Targets.occupied_cells(units, rows)
 	var from_cell: Vector2i = unit.get("cell", Vector2i.ZERO)
 	var to_cell := from_cell
 	var target_side := Targets.board_side_of(target)
@@ -322,21 +322,22 @@ static func _effective_reach(unit: Dictionary) -> float:
 	return reach
 
 
-static func _tick_attack(unit: Dictionary, enemies: Array, tick: int, elapsed: float, log: Array, rng: RandomNumberGenerator, modifiers: Dictionary, element_mods: Dictionary, mechanic_effects: Array, camp_elements: Dictionary) -> void:
+static func _tick_attack(unit: Dictionary, enemies: Array, board: Dictionary, tick: int, elapsed: float, log: Array, rng: RandomNumberGenerator, modifiers: Dictionary, element_mods: Dictionary, mechanic_effects: Array, camp_elements: Dictionary) -> void:
 	var speed := (1.0 + float(unit.attack_speed_value) * int(unit.attack_speed_stacks)) * float(modifiers.attack_speed)
 	unit["attack_remaining"] = float(unit.attack_remaining) - tick_seconds() * speed
 	if float(unit.attack_remaining) > EPSILON:
 		return
 	var stats: Dictionary = unit.stats
 	var interval := maxf(0.05, float(stats.get("atk_interval", 1.0)))
+	var rows := maxi(1, int(board.get("rows", 4)))
 	while float(unit.attack_remaining) <= EPSILON:
 		# T13d A1：普攻目标选择尊重嘲讽（技能目标不受影响）。
-		var target: Variant = Targets.nearest_enemy(unit, enemies, float(stats.get("range", 1.0)), true)
+		var target: Variant = Targets.nearest_enemy(unit, enemies, float(stats.get("range", 1.0)), true, rows)
 		if target == null:
 			unit["attack_remaining"] = 0.0
 			return
 		unit["attack_remaining"] = float(unit.attack_remaining) + interval
-		if _roll_dodge(target, tick, elapsed, log, rng):
+		if _roll_dodge(target, rows, tick, elapsed, log, rng):
 			continue
 		# T1b 乘区顺序固定：基础攻击 × 加时伤害 × (1+相生) × (1+相克) → 护甲减免（破甲计入有效护甲）。
 		# T10：攻击增益（击杀强化）计入攻击力项；灼烧附加在命中后结算。
@@ -394,12 +395,14 @@ static func _tick_regen(unit: Dictionary, tick: int, elapsed: float, log: Array,
 	_record(log, tick, elapsed, "regen", fields)
 
 
-static func _roll_dodge(target: Dictionary, tick: int, elapsed: float, log: Array, rng: RandomNumberGenerator) -> bool:
+## A5 阶段 3：`require_row == "back"` 由「逻辑 y == 1」改走 `Targets.is_back_row`（y == rows-1）。
+## ⚠️ 本判定在 `rng.randf()` **之前** return → 改判定会改变 rng 消耗次数（属契约变更，随基线重出一并处理）。
+static func _roll_dodge(target: Dictionary, rows: int, tick: int, elapsed: float, log: Array, rng: RandomNumberGenerator) -> bool:
 	var passive: Dictionary = target.get("skill_passive", {})
 	if passive.get("condition", "") != "always" or passive.get("effect", "") != "dodge_when_backline":
 		return false
 	var params: Dictionary = passive.get("params", {})
-	if params.get("require_row", "") == "back" and int(target.cell.y) != 1:
+	if params.get("require_row", "") == "back" and not Targets.is_back_row(target.cell, rows):
 		return false
 	var chance := clampf(float(params.get("dodge_chance", 0.0)), 0.0, 1.0)
 	if chance <= 0.0:
@@ -709,6 +712,7 @@ static func _tick_skill(unit: Dictionary, enemies: Array, units: Array, board: D
 	var skill_range := float(stats.get("range", 1.0))
 	if effect == "dash_damage":
 		skill_range += maxf(0.0, float(params.get("dash_cells", 0.0)))
+	var rows := maxi(1, int(board.get("rows", 4)))
 	var targets := _skill_targets(unit, enemies, units, rule, params, board, skill_range)
 	if targets.is_empty():
 		# 没有合法目标（不在射程内 / 规则无候选）→ 不消耗冷却，下一 tick 再试（沿用改动前行为）。
@@ -722,9 +726,9 @@ static func _tick_skill(unit: Dictionary, enemies: Array, units: Array, board: D
 		"blink_strike":
 			_skill_blink(unit, targets[0], units, board, params, tick, elapsed, log, modifiers, element_mods, mechanic_effects, camp_elements)
 		"piercing_shot":
-			_skill_pierce(unit, targets[0], enemies, params, tick, elapsed, log, modifiers, element_mods, mechanic_effects, camp_elements)
+			_skill_pierce(unit, targets[0], enemies, board, params, tick, elapsed, log, modifiers, element_mods, mechanic_effects, camp_elements)
 		"multi_shot":
-			_skill_multi_shot(unit, targets[0], params, tick, elapsed, log, rng, modifiers, element_mods, mechanic_effects, camp_elements)
+			_skill_multi_shot(unit, targets[0], params, rows, tick, elapsed, log, rng, modifiers, element_mods, mechanic_effects, camp_elements)
 		"single_burst_armor_break":
 			_skill_burst_break(unit, targets[0], params, tick, elapsed, log, modifiers, element_mods, mechanic_effects, camp_elements)
 		"aoe_magic_burn":
@@ -755,13 +759,14 @@ static func _tick_skill(unit: Dictionary, enemies: Array, units: Array, board: D
 ## - ally_lowest_hp：友方 current_hp 最低者（含自身）。
 ## - self_around_enemies：以自身为中心、战场曼哈顿 ≤1 的存活敌方。
 static func _skill_targets(unit: Dictionary, enemies: Array, units: Array, rule: String, params: Dictionary, board: Dictionary, skill_range: float) -> Array:
+	var rows := maxi(1, int(board.get("rows", 4)))
 	match rule:
 		RULE_BACKLINE_LOW_HP:
-			return _backline_lowest_hp(enemies)
+			return _backline_lowest_hp(enemies, rows)
 		RULE_HIGHEST_ATK:
-			return _highest_atk_in_range(unit, enemies, skill_range)
+			return _highest_atk_in_range(unit, enemies, skill_range, rows)
 		RULE_CLUSTER:
-			return _cluster_targets(enemies, params)
+			return _cluster_targets(enemies, params, rows)
 		RULE_ALL_ALLIES:
 			return _living_side(units, int(unit.get("side", 0)))
 		RULE_ALL_BOTH:
@@ -772,21 +777,22 @@ static func _skill_targets(unit: Dictionary, enemies: Array, units: Array, rule:
 		RULE_ALLY_LOW_HP:
 			return _ally_lowest_hp(units, int(unit.get("side", 0)))
 		RULE_SELF_AROUND:
-			return _around_enemies(unit, enemies)
+			return _around_enemies(unit, enemies, rows)
 		_:
 			# nearest_enemy 与未知规则都走最近敌人（未知规则保守回落）。
-			var t: Variant = Targets.nearest_enemy(unit, enemies, skill_range)
+			var t: Variant = Targets.nearest_enemy(unit, enemies, skill_range, false, rows)
 			return [] if t == null else [t]
 
 
-## 敌方后排（逻辑 y=1）里当前血量最低者；并列取数组序第一个。
-static func _backline_lowest_hp(enemies: Array) -> Array:
+## 敌方后排（逻辑 y == rows-1）里当前血量最低者；并列取数组序第一个。
+## A5 阶段 3：原「y == 1」只对 rows == 2 成立，改走 `Targets.is_back_row`。
+static func _backline_lowest_hp(enemies: Array, rows: int) -> Array:
 	var best: Dictionary = {}
 	for enemy: Dictionary in enemies:
 		if not bool(enemy.get("is_alive", false)):
 			continue
 		var cell: Vector2i = enemy.get("cell", Vector2i.ZERO)
-		if cell.y != 1:
+		if not Targets.is_back_row(cell, rows):
 			continue
 		if best.is_empty() or float(enemy.get("current_hp", 0.0)) < float(best.get("current_hp", 0.0)):
 			best = enemy
@@ -794,14 +800,14 @@ static func _backline_lowest_hp(enemies: Array) -> Array:
 
 
 ## 射程内攻击力最高的敌方；并列取数组序第一个。
-static func _highest_atk_in_range(unit: Dictionary, enemies: Array, skill_range: float) -> Array:
-	var origin := Targets.battle_cell(Targets.board_side_of(unit), unit.get("cell", Vector2i.ZERO))
+static func _highest_atk_in_range(unit: Dictionary, enemies: Array, skill_range: float, rows: int) -> Array:
+	var origin := Targets.battle_cell(Targets.board_side_of(unit), unit.get("cell", Vector2i.ZERO), rows)
 	var best: Dictionary = {}
 	var best_atk := -INF
 	for enemy: Dictionary in enemies:
 		if not bool(enemy.get("is_alive", false)):
 			continue
-		var ecell := Targets.battle_cell(Targets.board_side_of(enemy), enemy.get("cell", Vector2i.ZERO))
+		var ecell := Targets.battle_cell(Targets.board_side_of(enemy), enemy.get("cell", Vector2i.ZERO), rows)
 		if float(Targets.grid_distance(origin, ecell)) > skill_range:
 			continue
 		var estats: Dictionary = enemy.get("stats", {})
@@ -814,19 +820,19 @@ static func _highest_atk_in_range(unit: Dictionary, enemies: Array, skill_range:
 
 ## 敌方最密集格：以每个存活敌方为中心，半径 params.radius_cells 内敌方数最多者；
 ## 并列取数组序第一个；该中心格半径内的全部存活敌方为受影响目标。
-static func _cluster_targets(enemies: Array, params: Dictionary) -> Array:
+static func _cluster_targets(enemies: Array, params: Dictionary, rows: int) -> Array:
 	var radius := maxi(0, int(params.get("radius_cells", 0)))
 	var center: Dictionary = {}
 	var best_count := -1
 	for enemy: Dictionary in enemies:
 		if not bool(enemy.get("is_alive", false)):
 			continue
-		var ecell := Targets.battle_cell(Targets.board_side_of(enemy), enemy.get("cell", Vector2i.ZERO))
+		var ecell := Targets.battle_cell(Targets.board_side_of(enemy), enemy.get("cell", Vector2i.ZERO), rows)
 		var count := 0
 		for other: Dictionary in enemies:
 			if not bool(other.get("is_alive", false)):
 				continue
-			var ocell := Targets.battle_cell(Targets.board_side_of(other), other.get("cell", Vector2i.ZERO))
+			var ocell := Targets.battle_cell(Targets.board_side_of(other), other.get("cell", Vector2i.ZERO), rows)
 			if Targets.grid_distance(ecell, ocell) <= radius:
 				count += 1
 		if count > best_count:
@@ -834,12 +840,12 @@ static func _cluster_targets(enemies: Array, params: Dictionary) -> Array:
 			center = enemy
 	if center.is_empty():
 		return []
-	var ccell := Targets.battle_cell(Targets.board_side_of(center), center.get("cell", Vector2i.ZERO))
+	var ccell := Targets.battle_cell(Targets.board_side_of(center), center.get("cell", Vector2i.ZERO), rows)
 	var out: Array = []
 	for other: Dictionary in enemies:
 		if not bool(other.get("is_alive", false)):
 			continue
-		var ocell := Targets.battle_cell(Targets.board_side_of(other), other.get("cell", Vector2i.ZERO))
+		var ocell := Targets.battle_cell(Targets.board_side_of(other), other.get("cell", Vector2i.ZERO), rows)
 		if Targets.grid_distance(ccell, ocell) <= radius:
 			out.append(other)
 	return out
@@ -871,13 +877,13 @@ static func _ally_lowest_hp(units: Array, side: int) -> Array:
 
 
 ## 以自身为中心、战场曼哈顿距离 ≤1 的全部存活敌方。
-static func _around_enemies(unit: Dictionary, enemies: Array) -> Array:
-	var origin := Targets.battle_cell(Targets.board_side_of(unit), unit.get("cell", Vector2i.ZERO))
+static func _around_enemies(unit: Dictionary, enemies: Array, rows: int) -> Array:
+	var origin := Targets.battle_cell(Targets.board_side_of(unit), unit.get("cell", Vector2i.ZERO), rows)
 	var out: Array = []
 	for enemy: Dictionary in enemies:
 		if not bool(enemy.get("is_alive", false)):
 			continue
-		var ecell := Targets.battle_cell(Targets.board_side_of(enemy), enemy.get("cell", Vector2i.ZERO))
+		var ecell := Targets.battle_cell(Targets.board_side_of(enemy), enemy.get("cell", Vector2i.ZERO), rows)
 		if Targets.grid_distance(origin, ecell) <= 1:
 			out.append(enemy)
 	return out
@@ -944,9 +950,9 @@ static func _dash_towards(unit: Dictionary, target: Dictionary, cells: int, unit
 		tick: int, elapsed: float, log: Array) -> void:
 	if cells <= 0:
 		return
-	var rows := maxi(1, int(board.get("rows", 2)))
-	var cols := maxi(1, int(board.get("cols", 5)))
-	var occupied := Targets.occupied_cells(units)
+	var rows := maxi(1, int(board.get("rows", 4)))
+	var cols := maxi(1, int(board.get("cols", 7)))
+	var occupied := Targets.occupied_cells(units, rows)
 	var from_cell: Vector2i = unit.get("cell", Vector2i.ZERO)
 	var to_cell := from_cell
 	var side := Targets.board_side_of(unit)
@@ -992,18 +998,18 @@ static func _skill_blink(unit: Dictionary, target: Dictionary, units: Array, boa
 ## 已删除 T13d A1 的「与目标**逻辑格**曼哈顿距离 = 1」过滤——跨 side 比逻辑格距在语义上无意义。
 ## 返回空字典 = 无合法落点（调用方跳过位移、照常结算伤害）。
 static func _blink_landing(unit: Dictionary, target: Dictionary, units: Array, board: Dictionary) -> Dictionary:
-	var rows := maxi(1, int(board.get("rows", 2)))
-	var cols := maxi(1, int(board.get("cols", 5)))
+	var rows := maxi(1, int(board.get("rows", 4)))
+	var cols := maxi(1, int(board.get("cols", 7)))
 	# 落点所在侧（board_side）：已跨到敌方棋盘的单位继续在敌方棋盘内找落点。
 	var side := Targets.board_side_of(unit)
 	var tcell: Vector2i = target.get("cell", Vector2i.ZERO)
-	var tbattle := Targets.battle_cell(Targets.board_side_of(target), tcell)
-	var occupied := Targets.occupied_cells(units)
+	var tbattle := Targets.battle_cell(Targets.board_side_of(target), tcell, rows)
+	var occupied := Targets.occupied_cells(units, rows)
 	var candidates: Array = []
 	for x in cols:
 		for y in rows:
 			var lcell := Vector2i(x, y)
-			var lbattle := Targets.battle_cell(side, lcell)
+			var lbattle := Targets.battle_cell(side, lcell, rows)
 			if occupied.has(lbattle):
 				continue
 			candidates.append([Targets.grid_distance(lbattle, tbattle), x, y])
@@ -1023,14 +1029,15 @@ static func _blink_landing(unit: Dictionary, target: Dictionary, units: Array, b
 
 ## piercing_shot（射手）：主目标伤害后，沿「攻击者 → 主目标」的格向量方向逐格向后扫
 ## （最多 2 格），第一个存活的敌方单位作为次级目标（skill 事件带 pierce: true）。
-static func _skill_pierce(unit: Dictionary, target: Dictionary, enemies: Array, params: Dictionary,
+static func _skill_pierce(unit: Dictionary, target: Dictionary, enemies: Array, board: Dictionary, params: Dictionary,
 		tick: int, elapsed: float, log: Array, modifiers: Dictionary, element_mods: Dictionary,
 		mechanic_effects: Array, camp_elements: Dictionary) -> void:
+	var rows := maxi(1, int(board.get("rows", 4)))
 	var raw := _skill_raw_damage(unit, target, params, modifiers, element_mods)
 	var hit := _skill_apply_damage(unit, target, raw, false, log, tick, elapsed)
 	_record_skill_hit(unit, target, "piercing_shot", hit, log, tick, elapsed)
 	_record_death(target, unit, tick, elapsed, log, mechanic_effects, camp_elements, "skill")
-	var secondary: Variant = _pierce_secondary(unit, target, enemies)
+	var secondary: Variant = _pierce_secondary(unit, target, enemies, rows)
 	if secondary == null:
 		return
 	var sec: Dictionary = secondary
@@ -1042,9 +1049,9 @@ static func _skill_pierce(unit: Dictionary, target: Dictionary, enemies: Array, 
 
 ## 穿透次级目标：从主目标格起沿格向量方向逐格向后扫（最多 2 格），取第一个存活的敌方单位。
 ## 格向量为 0（攻击者与主目标同格）→ 无次级目标。
-static func _pierce_secondary(unit: Dictionary, target: Dictionary, enemies: Array) -> Variant:
-	var from_cell := Targets.battle_cell(Targets.board_side_of(unit), unit.get("cell", Vector2i.ZERO))
-	var to_cell := Targets.battle_cell(Targets.board_side_of(target), target.get("cell", Vector2i.ZERO))
+static func _pierce_secondary(unit: Dictionary, target: Dictionary, enemies: Array, rows: int) -> Variant:
+	var from_cell := Targets.battle_cell(Targets.board_side_of(unit), unit.get("cell", Vector2i.ZERO), rows)
+	var to_cell := Targets.battle_cell(Targets.board_side_of(target), target.get("cell", Vector2i.ZERO), rows)
 	var dx := to_cell.x - from_cell.x
 	var dy := to_cell.y - from_cell.y
 	if dx == 0 and dy == 0:
@@ -1056,7 +1063,7 @@ static func _pierce_secondary(unit: Dictionary, target: Dictionary, enemies: Arr
 		for enemy: Dictionary in enemies:
 			if not bool(enemy.get("is_alive", false)):
 				continue
-			var ecell := Targets.battle_cell(Targets.board_side_of(enemy), enemy.get("cell", Vector2i.ZERO))
+			var ecell := Targets.battle_cell(Targets.board_side_of(enemy), enemy.get("cell", Vector2i.ZERO), rows)
 			if ecell == probe:
 				return enemy
 	return null
@@ -1064,14 +1071,14 @@ static func _pierce_secondary(unit: Dictionary, target: Dictionary, enemies: Arr
 
 ## multi_shot（射手）：对同一目标按 shot 序连续结算 shots 次物理伤害，每次一条 skill 事件
 ## （带 shot 序号）。每次独立闪避判定（RNG 消耗按 shot 序固定）；目标中途死亡则后续不再结算。
-static func _skill_multi_shot(unit: Dictionary, target: Dictionary, params: Dictionary,
+static func _skill_multi_shot(unit: Dictionary, target: Dictionary, params: Dictionary, rows: int,
 		tick: int, elapsed: float, log: Array, rng: RandomNumberGenerator, modifiers: Dictionary,
 		element_mods: Dictionary, mechanic_effects: Array, camp_elements: Dictionary) -> void:
 	var shots := maxi(1, int(params.get("shots", 1)))
 	for shot in range(1, shots + 1):
 		if not bool(target.get("is_alive", false)):
 			break
-		if _roll_dodge(target, tick, elapsed, log, rng):
+		if _roll_dodge(target, rows, tick, elapsed, log, rng):
 			continue
 		var raw := _skill_raw_damage(unit, target, params, modifiers, element_mods, "damage_mult_per_shot")
 		var hit := _skill_apply_damage(unit, target, raw, false, log, tick, elapsed)

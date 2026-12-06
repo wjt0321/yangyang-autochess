@@ -32,6 +32,9 @@ extends Node
 ##   G26 阶段 4a 派生 rng 确定性 / 八人池 / 配对规则 / 每轮静默模拟 / 跨棋盘位移 / 冲撞伤害 / balance.combat 活配置
 ##   G27 阶段 4b 名次口径（不重号、同回合按 id 定序）/ 玩家淘汰即结算且不再推进 / 未淘汰 = 第 1 名 /
 ##                    结算页名次展示 / submit_score 只增 rank / 存档 schema v2 + best_rank 取 min
+##   G29 阶段 3（A5）棋盘 4×7 几何护栏：balance 几何 / 人口上限保持 6 / 前中后三档行语义 helper /
+##                    battle_cell↔logical_cell 逐格互逆 / 敌我格距 / 控制器按 balance 落位 / 板凳 8 格 /
+##                    逻辑视口与窗口 override 同抬 1080×1920 / ui/game.tscn 棋盘列数
 ##
 ## 动态化纪律：生产类一律经 ResourceLoader.exists() + load() + Script.call() 取用，
 ## autoload 一律经 root.get_node_or_null() 取用——本文件不出现任何生产类名/自动加载标识符，
@@ -87,7 +90,7 @@ var _pass_count := 0
 var _group := "G0"
 var _group_checks: Dictionary = {}      # 断言组 → 本组实际执行的断言条数（防运行时错误静默中断）
 var _group_done: Dictionary = {}        # 断言组 → 是否执行到组尾（防运行时错误把整组静默中断）
-const ALL_GROUPS := ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9", "G10", "G11", "G12", "G13", "G14", "G15", "G16", "G17", "G18", "G19", "G20", "G21", "G22", "G23", "G24", "G25", "G26", "G27", "G28"]
+const ALL_GROUPS := ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9", "G10", "G11", "G12", "G13", "G14", "G15", "G16", "G17", "G18", "G19", "G20", "G21", "G22", "G23", "G24", "G25", "G26", "G27", "G28", "G29"]
 
 
 # ---------------------------------------------------------------- 断言工具
@@ -316,6 +319,9 @@ func _ready() -> void:
 	# G28 阶段 4c：打野回合分流 / NeutralBuilder / 掉落 / Boss 口径统一。
 	_g28_stage4c()
 	_group_done["G28"] = true
+	# G29 阶段 3（A5）棋盘 4×7 几何护栏：纯只读，放在最后跑，不触碰任何配置。
+	_g29_board_4x7()
+	_group_done["G29"] = true
 	_self_check()
 	print("--- 汇总 ---")
 	print("通过 %d / 失败 %d / 跳过 %d" % [_pass_count, _failures.size(), _skips.size()])
@@ -582,7 +588,7 @@ func _probe_snapshot() -> Dictionary:
 		"version": 1,
 		"round": 1,
 		"is_boss_round": false,
-		"board": {"rows": 2, "cols": 5},
+		"board": {"rows": 4, "cols": 7},
 		"units_a": [
 			_probe_unit("p_a1", 0, "wood", 600.0, 48.0, 30.0, 1.5, [0, 0]),
 			_probe_unit("p_a2", 0, "fire", 550.0, 50.0, 15.0, 1.4, [1, 0]),
@@ -1048,7 +1054,7 @@ func _g9_unit(id: String, side: int, element: String, tags: Array, hp: float, at
 func _g9_snapshot(units_a: Array, units_b: Array, synergies: Array, camp_elements: Dictionary) -> Dictionary:
 	return {
 		"version": 1, "round": 1, "is_boss_round": false,
-		"board": {"rows": 2, "cols": 5},
+		"board": {"rows": 4, "cols": 7},
 		"units_a": units_a, "units_b": units_b,
 		"synergies": synergies,
 		"element_mods": {},
@@ -1239,7 +1245,8 @@ func _g9_mechanics() -> void:
 	if not jumps.is_empty():
 		var jp: Dictionary = jumps[0]
 		_check_eq("跳跃者为斥候单位", str(jp.get("actor", "")), "g9_sct")
-		_check_eq("落点行 = synergies.json mechanic value（后排行 1）", jp.get("to_cell", []), [2, 1])
+		_check_eq("落点行 = rows-1（后排行 3；synergies.json 的 value 字段是死值，实际按 board.rows 算）",
+			jp.get("to_cell", []), [2, 3])
 		_check_eq("跳跃起点 = 事件前所在格", jp.get("from_cell", []), [2, 0])
 	# 牧者 tier2（event / round_start → 开战瞬间）：全队挂持续治疗。
 	# 标签只取「牧者」（不带牧土），避免牧土 tier2 血量光环（+8%）干扰 max_hp 的精确断言。
@@ -1323,7 +1330,7 @@ func _g11_unit(id: String, side: int, element: String, tags: Array, hp: float, a
 func _g11_snapshot(units_a: Array, units_b: Array, synergies: Array, camp_elements: Dictionary, extra: Dictionary = {}) -> Dictionary:
 	var snap := {
 		"version": 1, "round": 1, "is_boss_round": false,
-		"board": {"rows": 2, "cols": 5},
+		"board": {"rows": 4, "cols": 7},
 		"units_a": units_a, "units_b": units_b,
 		"synergies": synergies,
 		"synergies_b": [],
@@ -1443,12 +1450,12 @@ func _g11_movement() -> void:
 	var sim := _script(PATH_SIM)
 	var targets := _script(PATH_TARGETS)
 	var camp := _g11_camp_elements()
-	# 我方近战摆在后排（战场 row3），敌方摆在后排（战场 row0）→ 格距 7 > range 1。
+	# 我方近战摆在逻辑 y=1（战场 row5），敌方摆在逻辑 y=1（战场 row2）→ 格距 7 > range 1。
 	var melee := _g11_unit("g11_melee", 0, "earth", [], 100000.0, 100.0, 0.0, 1.0, [0, 1], {"range": 1.0})
 	var dummy := _g11_unit("g11_dummy", 1, "earth", [], 100000.0, 0.0, 0.0, 1.0, [4, 1], {"range": 0.0})
 	var start_dist := int(targets.call("grid_distance",
-		targets.call("battle_cell", 0, Vector2i(0, 1)),
-		targets.call("battle_cell", 1, Vector2i(4, 1))))
+		targets.call("battle_cell", 0, Vector2i(0, 1), 4),
+		targets.call("battle_cell", 1, Vector2i(4, 1), 4)))
 	_check("G11-2 起始格距超出近战射程（%d > 1）" % start_dist, start_dist > 1)
 	var res: Dictionary = sim.call("simulate", _g11_snapshot([melee], [dummy], [], camp), MECH_SEED)
 	var attacks := 0
@@ -1473,24 +1480,25 @@ func _g11_battle_mapping() -> void:
 		return
 	var sim := _script(PATH_SIM)
 	var targets := _script(PATH_TARGETS)
-	_check_eq("G11-3 我方前排 (x,0) → 战场 row2", targets.call("battle_cell", 0, Vector2i(3, 0)), Vector2i(3, 2))
-	_check_eq("G11-3 我方后排 (x,1) → 战场 row3", targets.call("battle_cell", 0, Vector2i(3, 1)), Vector2i(3, 3))
-	_check_eq("G11-3 敌方前排 (x,0) → 战场 row1", targets.call("battle_cell", 1, Vector2i(3, 0)), Vector2i(3, 1))
-	_check_eq("G11-3 敌方后排 (x,1) → 战场 row0", targets.call("battle_cell", 1, Vector2i(3, 1)), Vector2i(3, 0))
-	var front_a: Vector2i = targets.call("battle_cell", 0, Vector2i(2, 0))
-	var front_b: Vector2i = targets.call("battle_cell", 1, Vector2i(2, 0))
-	var back_a: Vector2i = targets.call("battle_cell", 0, Vector2i(2, 1))
+	_check_eq("G11-3 我方前排 (x,0) → 战场 row4", targets.call("battle_cell", 0, Vector2i(3, 0), 4), Vector2i(3, 4))
+	_check_eq("G11-3 我方后排 (x,3) → 战场 row7", targets.call("battle_cell", 0, Vector2i(3, 3), 4), Vector2i(3, 7))
+	_check_eq("G11-3 敌方前排 (x,0) → 战场 row3", targets.call("battle_cell", 1, Vector2i(3, 0), 4), Vector2i(3, 3))
+	_check_eq("G11-3 敌方后排 (x,3) → 战场 row0", targets.call("battle_cell", 1, Vector2i(3, 3), 4), Vector2i(3, 0))
+	var front_a: Vector2i = targets.call("battle_cell", 0, Vector2i(2, 0), 4)
+	var front_b: Vector2i = targets.call("battle_cell", 1, Vector2i(2, 0), 4)
+	var back_a: Vector2i = targets.call("battle_cell", 0, Vector2i(2, 3), 4)
 	_check_eq("G11-3 我方前排 vs 敌方前排 格距 = 1", int(targets.call("grid_distance", front_a, front_b)), 1)
-	_check_eq("G11-3 我方后排 vs 敌方前排 格距 = 2", int(targets.call("grid_distance", back_a, front_b)), 2)
-	# 闪避被动继续读逻辑 cell（y=1 = 后排）——镜像后不翻转 y 语义。
+	_check_eq("G11-3 我方后排 vs 敌方前排 格距 = 4", int(targets.call("grid_distance", back_a, front_b)), 4)
+	# 闪避被动继续读逻辑 cell（y=rows-1 = 后排）——镜像后不翻转 y 语义。
 	var camp := _g11_camp_elements()
 	var passive := {"condition": "always", "effect": "dodge_when_backline",
 		"params": {"require_row": "back", "dodge_chance": 1.0}}
-	var shooter := _g11_unit("g11_sh", 0, "wood", [], 100000.0, 30.0, 0.0, 1.0, [0, 0], {"range": 2.0})
-	var back_dodger := _g11_unit("g11_dd_back", 1, "earth", [], 100000.0, 0.0, 0.0, 1.0, [0, 1],
-		{"range": 2.0, "skill_passive": passive})
+	var shooter := _g11_unit("g11_sh", 0, "wood", [], 100000.0, 30.0, 0.0, 1.0, [0, 0], {"range": 6.0})
+	# 闪避方射程给够（≥ 战场格距 4）→ 开战即够得着、不会先走出 move 事件而离开后排。
+	var back_dodger := _g11_unit("g11_dd_back", 1, "earth", [], 100000.0, 0.0, 0.0, 1.0, [0, 3],
+		{"range": 8.0, "skill_passive": passive})
 	var front_dodger := _g11_unit("g11_dd_front", 1, "earth", [], 100000.0, 0.0, 0.0, 1.0, [0, 0],
-		{"range": 2.0, "skill_passive": passive})
+		{"range": 8.0, "skill_passive": passive})
 	var back_res: Dictionary = sim.call("simulate", _g11_snapshot([shooter], [back_dodger], [], camp), MECH_SEED)
 	var front_res: Dictionary = sim.call("simulate", _g11_snapshot([shooter], [front_dodger], [], camp), MECH_SEED)
 	var back_dodged := false
@@ -1501,7 +1509,7 @@ func _g11_battle_mapping() -> void:
 	for e in _g11_events(front_res.get("log", []), "dodge_check"):
 		if bool((e as Dictionary).get("dodged", false)):
 			front_dodged = true
-	_check("G11-3 闪避仍读逻辑 cell（敌方后排 y=1 → 闪避）", back_dodged)
+	_check("G11-3 闪避仍读逻辑 cell（敌方后排 y=3 → 闪避）", back_dodged)
 	_check("G11-3 敌方前排 y=0 → 不闪避", not front_dodged)
 
 
@@ -1827,8 +1835,8 @@ func _g12_replay_layer() -> void:
 	_check("G12-5 屏幕列号随逻辑 x 增大", p_ours_x2.x > p_ours_front.x)
 	var targets := _script(PATH_TARGETS)
 	if targets != null:
-		_check("G12-5 我方逻辑 (0,0) → 战场 row2", int(targets.battle_cell(0, Vector2i(0, 0)).y) == 2)
-		_check("G12-5 敌方逻辑 (0,0) → 战场 row1", int(targets.battle_cell(1, Vector2i(0, 0)).y) == 1)
+		_check("G12-5 我方逻辑 (0,0) → 战场 row4", int(targets.battle_cell(0, Vector2i(0, 0), 4).y) == 4)
+		_check("G12-5 敌方逻辑 (0,0) → 战场 row3", int(targets.battle_cell(1, Vector2i(0, 0), 4).y) == 3)
 
 	stage.queue_free()
 # ---------------------------------------------------------------- G13 事件实例序号（T13a · A1b）
@@ -2166,7 +2174,7 @@ func _g14_dummy(id: String, side: int, cell: Array, hp: float = 100000.0, atk: f
 func _g14_snapshot(units_a: Array, units_b: Array) -> Dictionary:
 	return {
 		"version": 1, "round": 1, "is_boss_round": false,
-		"board": {"rows": 2, "cols": 5},
+		"board": {"rows": 4, "cols": 7},
 		"units_a": units_a, "units_b": units_b,
 		"synergies": [], "synergies_b": [],
 		"element_mods": {},
@@ -2209,10 +2217,10 @@ func _g14_scenarios(sim: GDScript) -> Array:
 		[_g14_char_unit("YZ-QL-CHG-001", 0, [0, 0], {"hp": 100000.0, "max_hp": 100000.0})],
 		[_g14_dummy("g14_e_chg", 1, [3, 0], 100000.0, 0.0, 0.0, 1.0)])
 	out.append({"key": "dash_damage", "snap": s1, "res": sim.call("simulate", s1, G14_SEED)})
-	# 2) 斥候 blink_strike：敌方后排两个（血量不同）→ 闪现 + 突袭后排最低血
+	# 2) 斥候 blink_strike：敌方**后排**（逻辑 y=rows-1=3）两个（血量不同）→ 闪现 + 突袭后排最低血
 	var s2 := _g14_snapshot(
 		[_g14_char_unit("YZ-QL-SCT-001", 0, [0, 0], {"hp": 100000.0, "max_hp": 100000.0})],
-		[_g14_dummy("g14_e_blink_hi", 1, [2, 1], 100000.0), _g14_dummy("g14_e_blink_lo", 1, [3, 1], 50000.0)])
+		[_g14_dummy("g14_e_blink_hi", 1, [2, 3], 100000.0), _g14_dummy("g14_e_blink_lo", 1, [3, 3], 50000.0)])
 	out.append({"key": "blink_strike", "snap": s2, "res": sim.call("simulate", s2, G14_SEED)})
 	# 3) 射手 piercing_shot：主目标正前方 + 后排同列 → 穿透次级目标
 	var s3 := _g14_snapshot(
@@ -2469,7 +2477,7 @@ func _g14_target_rules() -> void:
 	var sk2 := _g14_events(l2, "skill")
 	if not sk2.is_empty():
 		_check_eq("G14-2 enemy_backline_lowest_hp 选中后排最低血（非最近敌人）", str((sk2[0] as Dictionary).get("target", "")), "g14_e_blink_lo")
-		_check_eq("G14-2 目标确实在敌方后排（逻辑 y=1）", (sk2[0] as Dictionary).get("target_cell", []), [3, 1])
+		_check_eq("G14-2 目标确实在敌方后排（逻辑 y=rows-1=3）", (sk2[0] as Dictionary).get("target_cell", []), [3, 3])
 	# enemy_highest_atk：攻击力最高（≠ 最近敌人 e_atk_near）
 	var l11: Array = (by_key.get("rule_enemy_highest_atk", {}) as Dictionary).get("res", {}).get("log", [])
 	var sk11 := _g14_events(l11, "skill")
@@ -2654,15 +2662,15 @@ func _g14_new_statuses() -> void:
 		}
 		var foe_near := {"id": "g14_near", "side": 1, "index": 0, "cell": Vector2i(0, 0), "is_alive": true}
 		var foe_taunter := {"id": "g14_taunter", "side": 1, "index": 1, "cell": Vector2i(3, 0), "is_alive": true}
-		var picked: Variant = targets.call("nearest_enemy", taunted, [foe_near, foe_taunter], 10.0, true)
+		var picked: Variant = targets.call("nearest_enemy", taunted, [foe_near, foe_taunter], 10.0, true, 4)
 		_check_eq("G14-4 嘲讽约束普攻目标为嘲讽者", str((picked as Dictionary).get("id", "")), "g14_taunter")
-		var plain_pick: Variant = targets.call("nearest_enemy", taunted, [foe_near, foe_taunter], 10.0, false)
+		var plain_pick: Variant = targets.call("nearest_enemy", taunted, [foe_near, foe_taunter], 10.0, false, 4)
 		_check_eq("G14-4 不开嘲讽时仍取最近敌人", str((plain_pick as Dictionary).get("id", "")), "g14_near")
-		var far_pick: Variant = targets.call("nearest_enemy", taunted, [foe_near, foe_taunter], 1.0, true)
+		var far_pick: Variant = targets.call("nearest_enemy", taunted, [foe_near, foe_taunter], 1.0, true, 4)
 		_check("G14-4 嘲讽者超射程时不打别人", far_pick == null)
 		var dead_taunter := foe_taunter.duplicate(true)
 		dead_taunter["is_alive"] = false
-		var dead_pick: Variant = targets.call("nearest_enemy", taunted, [foe_near, dead_taunter], 10.0, true)
+		var dead_pick: Variant = targets.call("nearest_enemy", taunted, [foe_near, dead_taunter], 10.0, true, 4)
 		_check_eq("G14-4 嘲讽者死亡后嘲讽失效", str((dead_pick as Dictionary).get("id", "")), "g14_near")
 	var taunt_expired := false
 	for e in _g14_events(_g14_scenarios(sim)[8].get("res", {}).get("log", []), "status_expired"):
@@ -5027,15 +5035,15 @@ func _g20_board_units(blinker_cell: Vector2i, ally_cells: Array, target: Diction
 ## G20 专用：独立参照实现——本方棋盘内战场曼哈顿距目标最近的空格（并列取 x 小者，再取 y 小者）。
 ## 与生产实现无关（枚举序 x→y + 严格小于），用于交叉验证 _blink_landing 的落点判据。
 func _g20_expected_landing(targets: GDScript, units: Array, target: Dictionary, rows: int, cols: int) -> Vector2i:
-	var occupied: Array = targets.call("occupied_cells", units)
+	var occupied: Array = targets.call("occupied_cells", units, rows)
 	var tcell: Vector2i = target.get("cell", Vector2i.ZERO)
-	var tbattle: Vector2i = targets.call("battle_cell", int(target.get("side", 0)), tcell)
+	var tbattle: Vector2i = targets.call("battle_cell", int(target.get("side", 0)), tcell, rows)
 	var best := Vector2i(-1, -1)
 	var best_dist := 0x7fffffff
 	for x in cols:
 		for y in rows:
 			var c := Vector2i(x, y)
-			var cb: Vector2i = targets.call("battle_cell", 0, c)
+			var cb: Vector2i = targets.call("battle_cell", 0, c, rows)
 			if occupied.has(cb):
 				continue
 			var d := int(targets.call("grid_distance", cb, tbattle))
@@ -5054,8 +5062,8 @@ func _g20_landing_violations(targets: GDScript, landing: Dictionary, units: Arra
 	var cell: Vector2i = landing.get("cell", Vector2i(-1, -1))
 	if cell.x < 0 or cell.x >= cols or cell.y < 0 or cell.y >= rows:
 		out.append("越界 %s" % str(cell))
-	var occupied: Array = targets.call("occupied_cells", units)
-	var cb: Vector2i = targets.call("battle_cell", 0, cell)
+	var occupied: Array = targets.call("occupied_cells", units, rows)
+	var cb: Vector2i = targets.call("battle_cell", 0, cell, rows)
 	if occupied.has(cb):
 		out.append("落在被占格 %s" % str(cell))
 	var self_cell: Vector2i = blinker.get("cell", Vector2i.ZERO)
@@ -5071,31 +5079,31 @@ func _g20_blink_landing() -> void:
 		return
 	var sim := _script(PATH_SIM)
 	var targets := _script(PATH_TARGETS)
-	var board := {"rows": 2, "cols": 5}
-	var rows := 2
-	var cols := 5
+	var board := {"rows": 4, "cols": 7}
+	var rows := 4
+	var cols := 7
 
 	# --- G20-1 定向场景：旧判据会选错 ---
-	# 目标 = 敌方后排逻辑 (2,1) → 战场 (2,0)。
-	# 旧判据（与目标**逻辑格**曼哈顿 = 1）的候选只有 (1,1) / (3,1) / (2,0)；
-	# 其中 (2,0) 与 (3,1) 被友方占住 → 旧判据只能落到 (1,1)（战场距目标 4）。
-	# 新判据在全部空格中取战场最近 → (1,0)（战场距目标 3）。
-	var target1 := _g20_flat_unit("g20_e1", 1, Vector2i(2, 1))
-	var units1 := _g20_board_units(Vector2i(0, 1), [Vector2i(2, 0), Vector2i(3, 1)], target1)
+	# 目标 = 敌方后排逻辑 (2,3) → 战场 (2,0)。
+	# 旧判据（与目标**逻辑格**曼哈顿 = 1）的候选只有 (1,3) / (3,3) / (2,2)；
+	# 其中 (3,3) 与 (2,2) 被友方占住 → 旧判据只能落到 (1,3)（战场 (1,7) 距目标 8）。
+	# 新判据在全部空格中取战场最近 → (2,0)（战场 (2,4) 距目标 4）。
+	var target1 := _g20_flat_unit("g20_e1", 1, Vector2i(2, 3))
+	var units1 := _g20_board_units(Vector2i(0, 1), [Vector2i(3, 3), Vector2i(2, 2)], target1)
 	var landing1: Dictionary = sim.call("_blink_landing", units1[0], target1, units1, board)
-	_check_eq("G20-1 落点 = 本方棋盘内战场曼哈顿距目标最近的空格（旧判据会选 (1,1)）",
-		landing1.get("cell", Vector2i(-1, -1)), Vector2i(1, 0))
-	var occ1: Array = targets.call("occupied_cells", units1)
-	var tbattle1: Vector2i = targets.call("battle_cell", 1, Vector2i(2, 1))
-	var old_pick := Vector2i(1, 1)
-	var old_battle: Vector2i = targets.call("battle_cell", 0, old_pick)
+	_check_eq("G20-1 落点 = 本方棋盘内战场曼哈顿距目标最近的空格（旧判据会选 (1,3)）",
+		landing1.get("cell", Vector2i(-1, -1)), Vector2i(2, 0))
+	var occ1: Array = targets.call("occupied_cells", units1, rows)
+	var tbattle1: Vector2i = targets.call("battle_cell", 1, Vector2i(2, 3), rows)
+	var old_pick := Vector2i(1, 3)
+	var old_battle: Vector2i = targets.call("battle_cell", 0, old_pick, rows)
 	var old_dist := int(targets.call("grid_distance", old_battle, tbattle1))
-	var new_battle: Vector2i = targets.call("battle_cell", 0, Vector2i(1, 0))
+	var new_battle: Vector2i = targets.call("battle_cell", 0, Vector2i(2, 0), rows)
 	var new_dist := int(targets.call("grid_distance", new_battle, tbattle1))
-	_check("G20-1 旧判据候选格 (1,1) 空闲且与目标逻辑格距 = 1（旧判据确实会选它）",
-		not occ1.has(old_battle) and int(targets.call("grid_distance", old_pick, Vector2i(2, 1))) == 1)
-	_check("G20-1 旧判据的另外两个候选 (2,0) / (3,1) 均被占用",
-		occ1.has(targets.call("battle_cell", 0, Vector2i(2, 0))) and occ1.has(targets.call("battle_cell", 0, Vector2i(3, 1))))
+	_check("G20-1 旧判据候选格 (1,3) 空闲且与目标逻辑格距 = 1（旧判据确实会选它）",
+		not occ1.has(old_battle) and int(targets.call("grid_distance", old_pick, Vector2i(2, 3))) == 1)
+	_check("G20-1 旧判据的另外两个候选 (3,3) / (2,2) 均被占用",
+		occ1.has(targets.call("battle_cell", 0, Vector2i(3, 3), rows)) and occ1.has(targets.call("battle_cell", 0, Vector2i(2, 2), rows)))
 	_check("G20-1 新落点战场距目标（%d）严格小于旧判据落点（%d）" % [new_dist, old_dist], new_dist < old_dist)
 
 	# --- G20-2 并列取 x 小者 ---
@@ -5111,9 +5119,9 @@ func _g20_blink_landing() -> void:
 	var units2 := _g20_board_units(Vector2i(2, 1), ally2, target2)
 	var landing2: Dictionary = sim.call("_blink_landing", units2[0], target2, units2, board)
 	_check_eq("G20-2 并列（等距）取 x 小者 → (1,0)", landing2.get("cell", Vector2i(-1, -1)), Vector2i(1, 0))
-	var tbattle2: Vector2i = targets.call("battle_cell", 1, Vector2i(2, 1))
-	var dist_left := int(targets.call("grid_distance", targets.call("battle_cell", 0, Vector2i(1, 0)), tbattle2))
-	var dist_right := int(targets.call("grid_distance", targets.call("battle_cell", 0, Vector2i(3, 0)), tbattle2))
+	var tbattle2: Vector2i = targets.call("battle_cell", 1, Vector2i(2, 1), rows)
+	var dist_left := int(targets.call("grid_distance", targets.call("battle_cell", 0, Vector2i(1, 0), rows), tbattle2))
+	var dist_right := int(targets.call("grid_distance", targets.call("battle_cell", 0, Vector2i(3, 0), rows), tbattle2))
 	_check_eq("G20-2 两个空格战场距目标相等（左 %d / 右 %d）" % [dist_left, dist_right], dist_left, dist_right)
 
 	# --- G20-4 落点恒在本方棋盘内 + 不落被占格（含不落自己原格） ---
@@ -5171,7 +5179,7 @@ func _g20_blink_landing() -> void:
 				continue
 			own_full.append(_g11_unit("g20_fill_%d_%d" % [x, y], 0, "earth", [], 100000.0, 0.0, 0.0, 1.0,
 				[x, y], {"range": 1.0}))
-	var enemy_full := _g14_dummy("g20_e_nofree", 1, [2, 1], 500.0)
+	var enemy_full := _g14_dummy("g20_e_nofree", 1, [2, 3], 500.0)
 	var snap_full := _g14_snapshot(own_full, [enemy_full])
 	var res_full: Dictionary = sim.call("simulate", snap_full, G20_SEED)
 	var log_full: Array = res_full.get("log", [])
@@ -5201,12 +5209,12 @@ func _g20_blink_landing() -> void:
 	_check_eq("G20-3 无合法落点 → 斥候终态仍在原逻辑格 [2, 1]", scout_cell, [2, 1])
 
 	# --- G20-5 闪现事件仍是 move + blink: true，零新增事件 type / 零新增字段名 ---
-	# 斥候 range 放宽到 6 → 开战即够得着敌人、不会先走出 move 事件，闪现起点固定为 [0, 0]。
+	# 斥候 range 放宽到 6 → 开战即够得着敌人（战场格距 6）、不会先走出 move 事件，闪现起点固定为 [0, 0]。
 	var sct5 := _g14_char_unit("YZ-QL-SCT-001", 0, [0, 0],
 		{"hp": 100000.0, "max_hp": 100000.0, "range": 6.0}, 0.2)
 	var ally5 := _g11_unit("g20_ally5", 0, "earth", [], 100000.0, 0.0, 0.0, 1.0, [2, 0], {"range": 1.0})
-	var e_hi := _g14_dummy("g20_e_hi", 1, [2, 1], 100000.0)
-	var e_lo := _g14_dummy("g20_e_lo", 1, [3, 1], 50000.0)
+	var e_hi := _g14_dummy("g20_e_hi", 1, [2, 3], 100000.0)
+	var e_lo := _g14_dummy("g20_e_lo", 1, [3, 3], 50000.0)
 	var snap5 := _g14_snapshot([sct5, ally5], [e_hi, e_lo])
 	var res5: Dictionary = sim.call("simulate", snap5, G20_SEED)
 	var log5: Array = res5.get("log", [])
@@ -5274,9 +5282,10 @@ func _g20_blink_landing() -> void:
 			jump_found = true
 			break
 	_check("G20-7 回归：斥候 2 档 jump_to_backline 事件仍存在（g20_jump）", jump_found)
-	_check_eq("G20-7 回归：jump 落点行未变（to_cell == [2, 1]）", jump_cell, [2, 1])
+	_check_eq("G20-7 回归：jump 落点行 = rows-1（to_cell == [2, 3]）", jump_cell, [2, 3])
 	_check_eq("G20-7 回归：jump 起点未变（from_cell == [2, 0]）", jump_from, [2, 0])
-	var occ7: Array = [Vector2i(1, 2), Vector2i(2, 2), Vector2i(2, 3)]
+	# occupied 一律是**战场**坐标：rows=4 时我方逻辑 (1,0) → 战场 (1,4)，我方逻辑 (2,1) → 战场 (2,5)。
+	var occ7: Array = [Vector2i(1, 4), Vector2i(2, 5)]
 	_check("G20-7 回归：_cell_free 越界格 → false",
 		not bool(targets.call("_cell_free", Vector2i(0, -1), 0, rows, cols, occ7)))
 	_check("G20-7 回归：_cell_free 被占格 → false",
@@ -5286,11 +5295,11 @@ func _g20_blink_landing() -> void:
 	_check_eq("G20-7 回归：step_towards 优先缩短行距（后排 (2,1) → 前排 (2,0)）",
 		targets.call("step_towards", 0, Vector2i(2, 1), 1, Vector2i(2, 0), rows, cols, []), Vector2i(2, 0))
 	_check_eq("G20-7 回归：step_towards 行被挡则试缩短列距（(1,1) → (2,1)）",
-		targets.call("step_towards", 0, Vector2i(1, 1), 1, Vector2i(2, 0), rows, cols, [Vector2i(1, 2)]),
+		targets.call("step_towards", 0, Vector2i(1, 1), 1, Vector2i(2, 0), rows, cols, [Vector2i(1, 4)]),
 		Vector2i(2, 1))
 	_check_eq("G20-7 回归：step_towards 行列都被挡则原地不动（(1,1) 不动）",
 		targets.call("step_towards", 0, Vector2i(1, 1), 1, Vector2i(2, 0), rows, cols,
-			[Vector2i(1, 2), Vector2i(2, 3)]), Vector2i(1, 1))
+			[Vector2i(1, 4), Vector2i(2, 5)]), Vector2i(1, 1))
 
 # ---------------------------------------------------------------- G21 配置一致性护栏 + 基线斥候闪现覆盖实测（T21）
 #
@@ -5343,6 +5352,8 @@ func _g21_blink_coverage() -> Dictionary:
 			var units_b: Array = snap.get("units_b", [])
 			if snap_board.is_empty():
 				snap_board = snap.get("board", {})
+			var board_rows := int((snap.get("board", {}) as Dictionary).get("rows", 4))
+			var back_row := board_rows - 1
 			var has_blink := false
 			for u in units_a:
 				var ud: Dictionary = u
@@ -5355,13 +5366,20 @@ func _g21_blink_coverage() -> Dictionary:
 			for u in units_b:
 				var ud2: Dictionary = u
 				var cellv: Array = ud2.get("cell", [])
-				if cellv.size() >= 2 and int(cellv[1]) == 1:
+				if cellv.size() >= 2 and int(cellv[1]) == back_row:
 					s_enemy_backline += 1
-				# T22：远程（range >= 2）必须落逻辑 y=1、近战（range < 2）必须落逻辑 y=0。
+				# A5 三档（裁决 S3-6）：近战 range < 2 → y=0；中程 2 ≤ range < 3 → y ∈ [1, rows-2]；远程 range ≥ 3 → y=rows-1。
 				if cellv.size() >= 2:
 					var uy := int(cellv[1])
 					var urange := float(ud2.get("range", 1.0))
-					if (urange >= 2.0 and uy != 1) or (urange < 2.0 and uy != 0):
+					var wrong := false
+					if urange < 2.0:
+						wrong = uy != 0
+					elif urange < 3.0:
+						wrong = uy < 1 or uy > back_row - 1
+					else:
+						wrong = uy != back_row
+					if wrong:
 						s_backline_mismatch += 1
 			var res: Dictionary = b.get("result", {})
 			var log: Array = res.get("log", [])
@@ -5429,7 +5447,7 @@ func _g21_config_guards() -> void:
 	var report: Array = cov.get("report", [])
 	for r in report:
 		var rd: Dictionary = r
-		print("[INFO] G21-A 基线 seed %d | 战斗 %d 场 | 阵容含 blink_strike 的回合 %s | blink_strike 释放 %d 次 | blink:true move %d 条 | 敌方单位峰值 %d | 敌方后排(逻辑 y=1)占用 %d" % [
+		print("[INFO] G21-A 基线 seed %d | 战斗 %d 场 | 阵容含 blink_strike 的回合 %s | blink_strike 释放 %d 次 | blink:true move %d 条 | 敌方单位峰值 %d | 敌方后排(逻辑 y=rows-1)占用 %d" % [
 			int(rd.get("seed", 0)), int(rd.get("battles", 0)), str(rd.get("roster_rounds", [])),
 			int(rd.get("skill", 0)), int(rd.get("blink_move", 0)),
 			int(rd.get("enemy_max", 0)), int(rd.get("enemy_backline", 0))])
@@ -5447,9 +5465,9 @@ func _g21_config_guards() -> void:
 		hash_match = (h_collected == h_ref)
 	_check("G21-A2 G21 采集驱动（_g12_collect_battles）与基线驱动（_run_match）同 seed 逐回合 replay_hash 一致（seed %d）"
 		% int(BASELINE_SEEDS[0]), hash_match)
-	_check("G21-A3 基线对局里敌方按射程分前后排：远程（range >= 2）全部落逻辑 y=1、近战（range < 2）全部落逻辑 y=0 —— 违例数 %d（T22 后敌方后排不再恒空，闪现技能有目标）"
+	_check("G21-A3 基线对局里敌方按射程分三档：近战（range < 2）落逻辑 y=0、中程（2 ≤ range < 3）落中排、远程（range ≥ 3）落逻辑 y=rows-1 —— 违例数 %d（三档后敌方后排不再恒空，闪现技能有目标）"
 		% int(cov.get("backline_mismatch", 0)), int(cov.get("backline_mismatch", 0)) == 0)
-	_check("G21-A4 基线对局里敌方后排（逻辑 y=1）占用数 > 0（全部场次累计 %d）—— T22 后敌方后排非空"
+	_check("G21-A4 基线对局里敌方后排（逻辑 y=rows-1）占用数 > 0（全部场次累计 %d）—— 三档后敌方后排非空"
 		% int(cov.get("enemy_backline", 0)), int(cov.get("enemy_backline", 0)) > 0)
 	# 角色表侧：唯一带 blink_strike 的角色用 enemy_backline_lowest_hp 规则（依赖敌方后排）。
 	var blink_chars: Array = []
@@ -5545,6 +5563,9 @@ func _g21_config_guards() -> void:
 #       逻辑 y=1 恒空）→ 斥候（blink_strike / enemy_backline_lowest_hp）在真实对局里永不释放、
 #       敌方单位的闪避被动也永不触发。
 # T22 修复：敌方按射程分前后排——远程（range >= 2）站后排（逻辑 y=1），近战（range < 2）站前排（逻辑 y=0）。
+# A5 阶段 3（裁决 S3-6）：棋盘改每方 4 行后升为**三档**——
+#   近战 range < 2 → 前排 y=0；中程 2 ≤ range < 3 → 中排 y ∈ [1, rows-2]；远程 range ≥ 3 → 后排 y=rows-1。
+#   溢出补位顺序：中排 → 后排 → 前排（保持零随机）。
 #
 # G22-1 远程 / 近战分排正确（全远程 / 全近战 / 混合三种阵容 × unit_cap 3/4/5）
 # G22-2 落点恒在 rows × cols 内、互不重复，落位总数 = 生成的单位数
@@ -5577,8 +5598,8 @@ func _g22_enemy_formation(pool: Array, unit_cap: int, _seed_value: int) -> Array
 		return []
 	if pool.is_empty():
 		return []
-	var rows := int(reg.get("balance").get("board", {}).get("rows", 2))
-	var cols := int(reg.get("balance").get("board", {}).get("cols", 5))
+	var rows := int(reg.get("balance").get("board", {}).get("rows", 4))
+	var cols := int(reg.get("balance").get("board", {}).get("cols", 7))
 	var unit_script := _script(PATH_UNIT)
 	var mc = ctrl_script.new()
 	if unit_script == null:
@@ -5617,8 +5638,10 @@ func _g22_cells_valid(units: Array, rows: int, cols: int) -> bool:
 	return true
 
 
-## G22 专用：落位是否遵循「远程（range >= 2）→ 逻辑 y=1，近战（range < 2）→ 逻辑 y=0」。
-func _g22_rows_follow_range(units: Array) -> bool:
+## G22 专用：落位是否遵循三档（裁决 S3-6）——
+## 近战 range < 2 → 逻辑 y=0；中程 2 ≤ range < 3 → 中排 y ∈ [1, rows-2]；远程 range ≥ 3 → 逻辑 y=rows-1。
+func _g22_rows_follow_range(units: Array, rows: int) -> bool:
+	var back_row := rows - 1
 	for u in units:
 		var ud: Dictionary = u
 		var cellv: Array = ud.get("cell", [])
@@ -5626,10 +5649,15 @@ func _g22_rows_follow_range(units: Array) -> bool:
 			return false
 		var y := int(cellv[1])
 		var urange := float(ud.get("range", 1.0))
-		if urange >= 2.0 and y != 1:
-			return false
-		if urange < 2.0 and y != 0:
-			return false
+		if urange < 2.0:
+			if y != 0:
+				return false
+		elif urange < 3.0:
+			if y < 1 or y > back_row - 1:
+				return false
+		else:
+			if y != back_row:
+				return false
 	return true
 
 
@@ -5644,13 +5672,18 @@ func _g22_count_y(units: Array, y: int) -> int:
 	return n
 
 
-## G22 专用：统计射程类别的单位数（远程 = range >= 2 / 近战 = range < 2）。
-func _g22_count_kind(units: Array, ranged: bool) -> int:
+## G22 专用：统计射程档位的单位数（0 = 近战 range < 2 / 1 = 中程 2 ≤ range < 3 / 2 = 远程 range ≥ 3）。
+func _g22_count_tier(units: Array, tier: int) -> int:
 	var n := 0
 	for u in units:
 		var ud: Dictionary = u
-		var is_ranged := float(ud.get("range", 1.0)) >= 2.0
-		if is_ranged == ranged:
+		var urange := float(ud.get("range", 1.0))
+		var t := 0
+		if urange >= 3.0:
+			t = 2
+		elif urange >= 2.0:
+			t = 1
+		if t == tier:
 			n += 1
 	return n
 
@@ -5676,48 +5709,57 @@ func _g22_formation() -> void:
 	var board_cols := int(brd.get("cols", 0))
 	var seed_value := int(BASELINE_SEEDS[0])
 	var remote_char := _g22_test_char("YZ-TEST-RNG-001", 3.0)
+	var mid_char := _g22_test_char("YZ-TEST-MID-001", 2.0)
 	var melee_char := _g22_test_char("YZ-TEST-MEL-001", 1.0)
+	var back_row := board_rows - 1
 
-	# --- G22-1 / G22-2：全远程 / 全近战 / 混合三种阵容 × unit_cap 3/4/5 ---
+	# --- G22-1 / G22-2：全远程 / 全中程 / 全近战 / 混合 × unit_cap 3/4/5 ---
 	for cap in [3, 4, 5]:
 		var all_rng := _g22_enemy_formation([remote_char], int(cap), seed_value)
 		_check_eq("G22-1 全远程阵容（unit_cap %d）落位总数 = 生成单位数" % int(cap), all_rng.size(), int(cap))
-		_check("G22-1 全远程阵容（unit_cap %d）全部落逻辑 y=1（后排）" % int(cap),
-			_g22_count_y(all_rng, 1) == int(cap) and _g22_count_y(all_rng, 0) == 0)
+		_check("G22-1 全远程阵容（unit_cap %d）全部落逻辑 y=%d（后排）" % [int(cap), back_row],
+			_g22_count_y(all_rng, back_row) == int(cap) and _g22_count_y(all_rng, 0) == 0)
 		_check("G22-2 全远程阵容（unit_cap %d）落点互不重复且在 %d×%d 内" % [int(cap), board_cols, board_rows],
 			_g22_cells_valid(all_rng, board_rows, board_cols))
+		var all_mid := _g22_enemy_formation([mid_char], int(cap), seed_value)
+		_check_eq("G22-1 全中程阵容（unit_cap %d）落位总数 = 生成单位数" % int(cap), all_mid.size(), int(cap))
+		_check("G22-1 全中程阵容（unit_cap %d）全部落中排 y ∈ [1, %d]" % [int(cap), back_row - 1],
+			_g22_count_y(all_mid, 0) == 0 and _g22_count_y(all_mid, back_row) == 0
+			and _g22_rows_follow_range(all_mid, board_rows))
+		_check("G22-2 全中程阵容（unit_cap %d）落点互不重复且在 %d×%d 内" % [int(cap), board_cols, board_rows],
+			_g22_cells_valid(all_mid, board_rows, board_cols))
 		var all_mel := _g22_enemy_formation([melee_char], int(cap), seed_value)
 		_check_eq("G22-1 全近战阵容（unit_cap %d）落位总数 = 生成单位数" % int(cap), all_mel.size(), int(cap))
 		_check("G22-1 全近战阵容（unit_cap %d）全部落逻辑 y=0（前排）" % int(cap),
-			_g22_count_y(all_mel, 0) == int(cap) and _g22_count_y(all_mel, 1) == 0)
+			_g22_count_y(all_mel, 0) == int(cap) and _g22_count_y(all_mel, back_row) == 0)
 		_check("G22-2 全近战阵容（unit_cap %d）落点互不重复且在 %d×%d 内" % [int(cap), board_cols, board_rows],
 			_g22_cells_valid(all_mel, board_rows, board_cols))
 		var mixed := _g22_enemy_formation([remote_char, melee_char], int(cap), seed_value)
 		_check_eq("G22-1 混合阵容（unit_cap %d）落位总数 = 生成单位数" % int(cap), mixed.size(), int(cap))
 		_check("G22-1 混合阵容（unit_cap %d）远程与近战同时存在（各 ≥ 1 只）" % int(cap),
-			_g22_count_kind(mixed, true) > 0 and _g22_count_kind(mixed, false) > 0)
-		_check("G22-1 混合阵容（unit_cap %d）远程落逻辑 y=1 / 近战落逻辑 y=0" % int(cap),
-			_g22_rows_follow_range(mixed))
+			_g22_count_tier(mixed, 2) > 0 and _g22_count_tier(mixed, 0) > 0)
+		_check("G22-1 混合阵容（unit_cap %d）远程落逻辑 y=%d / 近战落逻辑 y=0" % [int(cap), back_row],
+			_g22_rows_follow_range(mixed, board_rows))
 		_check("G22-2 混合阵容（unit_cap %d）落点互不重复且在 %d×%d 内" % [int(cap), board_cols, board_rows],
 			_g22_cells_valid(mixed, board_rows, board_cols))
-		print("[INFO] G22 混合阵容 unit_cap %d ｜ 远程 %d 只（后排 %d）/ 近战 %d 只（前排 %d）" % [
-			int(cap), _g22_count_kind(mixed, true), _g22_count_y(mixed, 1),
-			_g22_count_kind(mixed, false), _g22_count_y(mixed, 0)])
+		print("[INFO] G22 混合阵容 unit_cap %d ｜ 远程 %d 只（后排 %d）/ 中程 %d 只 / 近战 %d 只（前排 %d）" % [
+			int(cap), _g22_count_tier(mixed, 2), _g22_count_y(mixed, back_row),
+			_g22_count_tier(mixed, 1), _g22_count_tier(mixed, 0), _g22_count_y(mixed, 0)])
 
-	# --- G22-3：溢出补位（某排超过 cols 时落到另一排） ---
+	# --- G22-3：溢出补位（某排超过 cols 时落到另一排；补位顺序 = 中排 → 后排 → 前排） ---
 	var over_cap := board_cols + 1
 	var over_mel := _g22_enemy_formation([melee_char], over_cap, seed_value)
 	_check_eq("G22-3 全近战溢出（unit_cap %d > cols %d）落位总数 = 生成单位数" % [over_cap, board_cols],
 		over_mel.size(), over_cap)
-	_check("G22-3 全近战溢出：前排占满 %d 只、余量落到后排（后排 %d 只）" % [board_cols, over_cap - board_cols],
+	_check("G22-3 全近战溢出：前排占满 %d 只、余量落到中排（中排 %d 只）" % [board_cols, over_cap - board_cols],
 		_g22_count_y(over_mel, 0) == board_cols and _g22_count_y(over_mel, 1) == over_cap - board_cols)
 	_check("G22-2 溢出场景落点互不重复且在 %d×%d 内" % [board_cols, board_rows],
 		_g22_cells_valid(over_mel, board_rows, board_cols))
 	var over_rng := _g22_enemy_formation([remote_char], over_cap, seed_value)
 	_check_eq("G22-3 全远程溢出（unit_cap %d > cols %d）落位总数 = 生成单位数" % [over_cap, board_cols],
 		over_rng.size(), over_cap)
-	_check("G22-3 全远程溢出：后排占满 %d 只、余量落到前排（前排 %d 只）" % [board_cols, over_cap - board_cols],
-		_g22_count_y(over_rng, 1) == board_cols and _g22_count_y(over_rng, 0) == over_cap - board_cols)
+	_check("G22-3 全远程溢出：后排占满 %d 只、余量落到中排（中排 %d 只）" % [board_cols, over_cap - board_cols],
+		_g22_count_y(over_rng, back_row) == board_cols and _g22_count_y(over_rng, 1) == over_cap - board_cols)
 
 	# --- G22-4：确定性（同 seed 两次生成 + 落位逐项相同） ---
 	var det_a := _g22_enemy_formation([remote_char, melee_char], 5, seed_value)
@@ -5744,7 +5786,7 @@ func _g22_formation() -> void:
 			for u in snap.get("units_b", []):
 				var ud: Dictionary = u
 				var cellv: Array = ud.get("cell", [])
-				if cellv.size() >= 2 and int(cellv[1]) == 1:
+				if cellv.size() >= 2 and int(cellv[1]) == board_rows - 1:
 					bl += 1
 			backline += bl
 			var has_scout := false
@@ -5770,7 +5812,7 @@ func _g22_formation() -> void:
 		blink_move_total += s_blink_move
 		if backline > 0:
 			backline_seeds += 1
-		_check("G22-5 seed %d 的真实对局里敌方后排（逻辑 y=1）占用 > 0（%d）" % [int(seed_value2), backline],
+		_check("G22-5 seed %d 的真实对局里敌方后排（逻辑 y=rows-1）占用 > 0（%d）" % [int(seed_value2), backline],
 			backline > 0)
 		print("[INFO] G22 seed %d ｜ 敌方后排占用 %d ｜ blink_strike 释放 %d 次 ｜ blink:true move %d 条" % [
 			int(seed_value2), backline, s_skill, s_blink_move])
@@ -6689,11 +6731,11 @@ func _g26_stage4a() -> void:
 				"current_hp": 100.0, "max_hp": 100.0, "shield": 0.0, "status_effects": []},
 		]
 		var effect := {"effect": "jump_to_backline", "target": "profession", "tag": "斥候", "side": 0, "value": 1}
-		var board := {"rows": 2, "cols": 5}
+		var board := {"rows": 4, "cols": 7}
 		var log: Array = []
 		mech_script.apply_battle_start(units, [effect], {}, board, log)
 		var scout: Dictionary = units[0]
-		_check("G26-6 斥候跳到敌方后排（cell.y = rows-1）", int((scout.get("cell") as Vector2i).y) == 1)
+		_check("G26-6 斥候跳到敌方后排（cell.y = rows-1）", int((scout.get("cell") as Vector2i).y) == 3)
 		_check("G26-6 斥候跳后保留原列", int((scout.get("cell") as Vector2i).x) == 0)
 		_check_eq("G26-6 阵营 side 不变（仍是友方）", int(scout.get("side", -1)), 0)
 		_check_eq("G26-6 board_side 标记为敌方棋盘", int(scout.get("board_side", -1)), 1)
@@ -6714,7 +6756,7 @@ func _g26_stage4a() -> void:
 					"current_hp": 100.0, "max_hp": 100.0, "shield": 0.0, "status_effects": []},
 			]
 			var clog: Array = []
-			mech_script.apply_battle_start(cu, [{"effect": "charge_on_battle_start", "target": "profession", "tag": "冲锋", "side": 0, "value": 1}], {}, {"rows": 2, "cols": 5}, clog)
+			mech_script.apply_battle_start(cu, [{"effect": "charge_on_battle_start", "target": "profession", "tag": "冲锋", "side": 0, "value": 1}], {}, {"rows": 4, "cols": 7}, clog)
 			var tgt: Dictionary = cu[1]
 			_check("G26-7 冲撞伤害生效（目标掉血）", float(tgt.get("current_hp", 100.0)) < 100.0)
 			var has_dmg_field := false
@@ -7208,13 +7250,23 @@ func _g28_stage4c() -> void:
 		if int((rec as Dictionary).get("round", 0)) >= total_rounds_cfg:
 			final_pve_others = ((rec as Dictionary).get("others", []) as Array).size()
 	_check("G28-4 末回合打野不跑静默模拟（A2-2：终局不模拟剩余对局）", final_pve_others <= 3)
+	# 配对回合**允许**出现野怪静默对局：裁决 S4-3「奇数时打野」——存活人数为奇数时落单的那位 AI
+	# 打一场野怪（见 _simulate_other_matches 末尾的 odd_one_out 分支，G28-9 已断言该规则本身）。
+	# 落单者恰是人类时不补 AI 野怪，故奇数也可能 0 场；偶数必须 0 场。
 	var pvp_others_ok := true
+	var pvp_report := PackedStringArray()
 	for rec in pvp_rows:
 		var rd: Dictionary = rec
+		var alive_total := int(rd.get("alive_ai_before", 0)) + 1
+		var neutral_n := 0
 		for o in rd.get("others", []):
 			if bool((o as Dictionary).get("is_neutral", false)):
-				pvp_others_ok = false
-	_check("G28-4 配对回合静默对局不含野怪标记", pvp_others_ok)
+				neutral_n += 1
+		if neutral_n > 1 or (neutral_n == 1 and alive_total % 2 == 0):
+			pvp_others_ok = false
+		pvp_report.append("R%d 存活%d 野怪%d" % [int(rd.get("round", 0)), alive_total, neutral_n])
+	_check("G28-4 配对回合静默对局最多 1 场野怪且只在存活人数为奇数时出现（奇数落单打野）｜ %s"
+		% " ".join(pvp_report), pvp_others_ok)
 
 	# ---------------- G28-5 掉落（只打赢才发） ----------------
 	var loot_ok := true
@@ -7328,3 +7380,122 @@ func _g28_stage4c() -> void:
 	var pool8 = pool_script.new()
 	pool8.setup(8, 100)
 	_check_eq("G28-9 8 人局（偶数）无落单者", int(pool8.odd_one_out(pool8.pair_for_round(1, false))), -1)
+
+
+# ---------------------------------------------------------------- G29 阶段 3 · 棋盘 4×7（A5）
+
+## A5 阶段 3 几何护栏：balance 几何 / 人口上限保持 6（裁决 S3-5）/ 前中后三档行语义 helper（裁决 S3-2）/
+## 战场映射逐格互逆与敌我格距 / 控制器按 balance 落位 / 板凳 8 格 / 视口与窗口 override 同抬 1080×1920（C2）/
+## ui/game.tscn 两处棋盘 GridContainer 列数。纯只读组：不改任何配置。
+func _g29_board_4x7() -> void:
+	_group = "G29"
+	if not _require([PATH_TARGETS, PATH_CONTROLLER, PATH_UNIT], ["DataRegistry"]):
+		return
+	var reg := _autoload("DataRegistry")
+	var balance: Dictionary = reg.get("balance")
+	var brd: Dictionary = balance.get("board", {})
+	var pop: Dictionary = balance.get("population", {})
+	# Godot 4 的 JSON 解析把所有数字都变成 float → 一律先 int() 再比较（本项目踩过的坑）。
+	var rows := int(brd.get("rows", 0))
+	var cols := int(brd.get("cols", 0))
+	var targets := _script(PATH_TARGETS)
+	var ctrl_script := _script(PATH_CONTROLLER)
+	var unit_script := _script(PATH_UNIT)
+
+	# ---------------- G29-1 balance.board 几何（裁决 S3-1） ----------------
+	_check_eq("G29-1 board.rows = 4（每方 4 行，战场合计 8 行）", rows, 4)
+	_check_eq("G29-1 board.cols = 7", cols, 7)
+	_check_eq("G29-1 board.bench_slots = 8（裁决 S3-5）", int(brd.get("bench_slots", 0)), 8)
+	_check_eq("G29-1 战场格数 = 2 × rows × cols = 56", 2 * rows * cols, 56)
+
+	# ---------------- G29-2 人口上限保持 6（裁决 S3-5：不动难度） ----------------
+	var cap_by_level: Array = pop.get("unit_cap_by_level", [])
+	_check_eq("G29-2 board.max_units_cap = 6", int(brd.get("max_units_cap", 0)), 6)
+	_check_eq("G29-2 population.unit_cap_by_level 末值 = 6（与 board.max_units_cap 一致）",
+		int(cap_by_level[cap_by_level.size() - 1]) if cap_by_level.size() > 0 else -1, 6)
+
+	# ---------------- G29-3 前/中/后排三档行语义 helper（裁决 S3-2） ----------------
+	_check("G29-3 前排 = 逻辑 y == 0", bool(targets.call("is_front_row", Vector2i(0, 0), rows)))
+	_check("G29-3 前排不含 y == rows-1", not bool(targets.call("is_front_row", Vector2i(0, rows - 1), rows)))
+	_check("G29-3 中排 = y ∈ [1, rows-2]（y=1 与 y=2）",
+		bool(targets.call("is_mid_row", Vector2i(0, 1), rows)) and bool(targets.call("is_mid_row", Vector2i(0, rows - 2), rows)))
+	_check("G29-3 中排不含 y=0 与 y=rows-1",
+		not bool(targets.call("is_mid_row", Vector2i(0, 0), rows)) and not bool(targets.call("is_mid_row", Vector2i(0, rows - 1), rows)))
+	_check("G29-3 后排 = 逻辑 y == rows-1", bool(targets.call("is_back_row", Vector2i(0, rows - 1), rows)))
+	_check("G29-3 后排不含 y == 0", not bool(targets.call("is_back_row", Vector2i(0, 0), rows)))
+	var partition_ok := true
+	for y in rows:
+		var hits := 0
+		if bool(targets.call("is_front_row", Vector2i(0, y), rows)):
+			hits += 1
+		if bool(targets.call("is_mid_row", Vector2i(0, y), rows)):
+			hits += 1
+		if bool(targets.call("is_back_row", Vector2i(0, y), rows)):
+			hits += 1
+		if hits != 1:
+			partition_ok = false
+	_check("G29-3 三档对 rows=%d 的每一行恰好命中一档（互斥且穷尽）" % rows, partition_ok)
+	_check("G29-3 rows == 2 时中排恒为空（helper 对旧几何仍自洽）",
+		not bool(targets.call("is_mid_row", Vector2i(0, 0), 2)) and not bool(targets.call("is_mid_row", Vector2i(0, 1), 2)))
+
+	# ---------------- G29-4 battle_cell ↔ logical_cell 逐格互逆 ----------------
+	var invert_ok := true
+	for side in [0, 1]:
+		for y in rows:
+			for x in cols:
+				var logical := Vector2i(x, y)
+				var battle: Vector2i = targets.call("battle_cell", side, logical, rows)
+				var back: Vector2i = targets.call("logical_cell", side, battle, rows)
+				if back != logical:
+					invert_ok = false
+	_check("G29-4 battle_cell ↔ logical_cell 在 2×%d×%d = %d 格上逐格互逆" % [rows, cols, 2 * rows * cols], invert_ok)
+
+	# ---------------- G29-5 / G29-6 敌我格距（战场坐标） ----------------
+	var front_a: Vector2i = targets.call("battle_cell", 0, Vector2i(3, 0), rows)
+	var front_b: Vector2i = targets.call("battle_cell", 1, Vector2i(3, 0), rows)
+	var back_a: Vector2i = targets.call("battle_cell", 0, Vector2i(3, rows - 1), rows)
+	var back_b: Vector2i = targets.call("battle_cell", 1, Vector2i(3, rows - 1), rows)
+	_check_eq("G29-5 我方前排 (3,0) → 战场 (3,%d)" % rows, front_a, Vector2i(3, rows))
+	_check_eq("G29-5 敌方前排 (3,0) → 战场 (3,%d)" % (rows - 1), front_b, Vector2i(3, rows - 1))
+	_check_eq("G29-5 敌我前排格距 = 1（range=1 近战可直接打到对面）",
+		int(targets.call("grid_distance", front_a, front_b)), 1)
+	_check_eq("G29-6 我方后排 (3,%d) → 战场 (3,%d)" % [rows - 1, 2 * rows - 1], back_a, Vector2i(3, 2 * rows - 1))
+	_check_eq("G29-6 敌方后排 (3,%d) → 战场 (3,0)" % (rows - 1), back_b, Vector2i(3, 0))
+	_check_eq("G29-6 敌我后排格距 = 2×rows-1 = %d" % (2 * rows - 1),
+		int(targets.call("grid_distance", back_a, back_b)), 2 * rows - 1)
+	_check_eq("G29-6 我方前排 vs 敌方后排 格距 = rows = %d" % rows,
+		int(targets.call("grid_distance", front_a, back_b)), rows)
+
+	# ---------------- G29-7 控制器按 balance 落位（生产路径同源） ----------------
+	var mc = ctrl_script.new()
+	_check_eq("G29-7 控制器我方棋盘 rows = 4", int(mc.board.rows), 4)
+	_check_eq("G29-7 控制器我方棋盘 cols = 7", int(mc.board.cols), 7)
+	_check_eq("G29-7 控制器敌方棋盘 rows = 4", int(mc.enemy_board.rows), 4)
+	_check_eq("G29-7 控制器敌方棋盘 cols = 7", int(mc.enemy_board.cols), 7)
+	_check_eq("G29-7 控制器板凳位数 = 8", int(mc.bench.slots), 8)
+
+	# ---------------- G29-8 板凳真的能放 8 只 ----------------
+	var pool: Array = reg.get("characters")
+	var added := 0
+	for i in range(9):
+		var u = unit_script.from_data(pool[i % pool.size()], 1)
+		if bool(mc.bench.add(u)):
+			added += 1
+	_check_eq("G29-8 板凳能放满 8 只（bench_slots = 8 生效）", added, 8)
+	_check("G29-8 第 9 只被拒（板凳已满）", bool(mc.bench.is_full()))
+
+	# ---------------- G29-9 视口与窗口 override 同抬 1080×1920（裁决 S3-3 / S3-4） ----------------
+	_check_eq("G29-9 逻辑视口宽 = 1080", int(ProjectSettings.get_setting("display/window/size/viewport_width")), 1080)
+	_check_eq("G29-9 逻辑视口高 = 1920", int(ProjectSettings.get_setting("display/window/size/viewport_height")), 1920)
+	_check_eq("G29-9 窗口 override 宽 = 1080", int(ProjectSettings.get_setting("display/window/size/window_width_override")), 1080)
+	_check_eq("G29-9 窗口 override 高 = 1920", int(ProjectSettings.get_setting("display/window/size/window_height_override")), 1920)
+
+	# ---------------- G29-10 ui/game.tscn 两处棋盘 GridContainer 列数（A5-9） ----------------
+	var fa := FileAccess.open("res://ui/game.tscn", FileAccess.READ)
+	if fa == null:
+		_skip("G29-10 ui/game.tscn 不可读")
+	else:
+		var tscn_text := fa.get_as_text()
+		fa.close()
+		_check_eq("G29-10 ui/game.tscn 已无 columns = 5", tscn_text.count("columns = 5"), 0)
+		_check_eq("G29-10 ui/game.tscn 两处棋盘 GridContainer columns = 7", tscn_text.count("columns = 7"), 2)
