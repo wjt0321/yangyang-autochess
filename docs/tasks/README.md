@@ -144,6 +144,16 @@ D:\mydev\games\Godot_v4.5.1-stable_win64.exe --headless --path D:\mydev\games\�
 ```
 （T8 交付后统一入口；此前各任务自建临时场景验证并在 PR 附输出。）
 
+**首次运行（或刚拉了带新 `class_name` / 新资产的提交）前必须先重新导入**：
+
+```
+D://mydev//games//Godot_v4.5.1-stable_win64_console.exe --headless --path D://mydev//games//羊羊自走棋 --import
+```
+
+`.godot/` 不入库 → 类缓存与导入产物都是本地的。漏了这步会看到
+`Parse Error: Could not find type "XxxPool" in the current scope` + 成片失败（几十条、含「收集到真实战斗（0 场）」），
+**这是环境问题，不是代码缺陷**，导入后重跑即全绿。
+
 ## 任务索引与估时
 
 | 任务 | 文件 | 估时 | 依赖 |

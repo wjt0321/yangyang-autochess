@@ -24,6 +24,9 @@
 - JSON 禁 `#` 注释，说明用 `_comment`。
 - `git diff --check` 必须 exit 0；仓库 `core.autocrlf=true`（blob 纯 LF）。
 - **合并新 `class_name` 脚本或新资产后必须重新导入**，否则 smoke 出现「计数全为 0」的成片失败。
+  命令：`Godot_v4.5.1-stable_win64_console.exe --headless --path . --import`（**只跑 `--import`，不要加 `--quit`**）。
+  ⚠️ 症状辨识：报 `Parse Error: Could not find type "XxxPool" in the current scope` 且失败成片（几十条、含「收集到真实战斗（0 场）」）
+  → 是 `.godot/global_script_class_cache.cfg` 过期，**不是代码缺陷**。`.godot/` 不入库，任何人 clone 后首次跑 smoke 前都要先 `--import`。
 - 引擎导入留下的 `*.import` 行尾 churn **不要提交**（先 `git diff --ignore-cr-at-eol` 确认，再 `git checkout --`）。
 - `core` 不引用平台 SDK。
 
