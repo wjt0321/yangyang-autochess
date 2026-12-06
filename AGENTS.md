@@ -48,4 +48,4 @@
 
 ## 不在这里堆历史
 
-历史细节都在 `docs/handoff/` 与 `docs/review/` 里；本文件只放指针与硬约定。
+历史细节都在 `docs/handoff/` 与 `docs/review/` 里；**已完成的过程文档在 `docs/archive/{handoff,review,tasks}/`**（判据与保留清单见 `docs/archive/README.md`）；本文件只放指针与硬约定。

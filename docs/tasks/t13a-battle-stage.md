@@ -275,7 +275,7 @@
 
 ## A1b 合并记录（2026-12-03）
 
-任务书：`docs/tasks/t13a-a1b-instance-index.md`
+任务书：`docs/archive/tasks/t13a-a1b-instance-index.md`
 
 - **A1b 已合并 main**：`3a866f3`（`--no-ff`），来自分支 `feat/t13a-a1b-index`（本地提交 `e0d7374` / `4fe6fd7`）。**PR #15。**
 - 范围：`core/combat/` 5 个文件 + `tests/smoke.gd`（增 G13 31 条），共 +323 / −15；`ui/`、`core/data/`、`core/entities/`、`core/game_loop/`、`balance.json`、`.tscn` 零改动。
