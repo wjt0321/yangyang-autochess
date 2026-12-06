@@ -102,7 +102,7 @@ anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
-color = Color(0.023529, 0.023529, 0.047059, 0.97)
+color = Color(0.023529, 0.023529, 0.047059, 1)
 
 [node name="Header" type="Control" parent="Root"]
 layout_mode = 1
@@ -126,7 +126,7 @@ text = "战斗回放"
 layout_mode = 1
 anchor_left = 1.0
 anchor_right = 1.0
-offset_left = -360
+offset_left = -540
 offset_right = 0
 offset_bottom = 52
 grow_horizontal = 0
@@ -156,7 +156,7 @@ layout_mode = 1
 offset_left = 16
 offset_top = 116
 offset_right = 704
-offset_bottom = 912
+offset_bottom = 1728
 mouse_filter = 2
 
 [node name="Grid" type="Control" parent="Root/Field"]
@@ -205,9 +205,9 @@ visible = false
 [node name="TickerLabel" type="Label" parent="Root"]
 layout_mode = 1
 offset_left = 20
-offset_top = 924
-offset_right = 700
-offset_bottom = 968
+offset_top = 1730
+offset_right = -20
+offset_bottom = 1762
 mouse_filter = 2
 label_settings = SubResource("LS_dim")
 text = ""
@@ -218,9 +218,9 @@ autowrap_mode = 3
 [node name="Summary" type="VBoxContainer" parent="Root"]
 layout_mode = 1
 offset_left = 24
-offset_top = 984
-offset_right = 696
-offset_bottom = 1068
+offset_top = 1736
+offset_right = -24
+offset_bottom = 1796
 mouse_filter = 2
 theme_override_constants/separation = 8
 
@@ -287,9 +287,9 @@ horizontal_alignment = 2
 [node name="Controls" type="HBoxContainer" parent="Root"]
 layout_mode = 1
 offset_left = 24
-offset_top = 1120
-offset_right = 696
-offset_bottom = 1184
+offset_top = 1810
+offset_right = -24
+offset_bottom = 1874
 mouse_filter = 2
 theme_override_constants/separation = 12
 
@@ -332,9 +332,9 @@ text = "跳过"
 [node name="HintLabel" type="Label" parent="Root"]
 layout_mode = 1
 offset_left = 24
-offset_top = 1196
-offset_right = 696
-offset_bottom = 1240
+offset_top = 1880
+offset_right = -24
+offset_bottom = 1908
 mouse_filter = 2
 label_settings = SubResource("LS_dim")
 text = ""

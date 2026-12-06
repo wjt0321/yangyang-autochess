@@ -35,6 +35,8 @@ extends Node
 ##   G29 阶段 3（A5）棋盘 4×7 几何护栏：balance 几何 / 人口上限保持 6 / 前中后三档行语义 helper /
 ##                    battle_cell↔logical_cell 逐格互逆 / 敌我格距 / 控制器按 balance 落位 / 板凳 8 格 /
 ##                    逻辑视口与窗口 override 同抬 1080×1920 / ui/game.tscn 棋盘列数
+##   G30 对局可用性（主人 2026-12-06 七条诉求）购买失败原因可读 / 满星角色不进卡池 /
+##                    棋盘换位 / 棋盘↔板凳换位 / 战斗舞台 HUD 不压战场 / 对局菜单与说明面板
 ##
 ## 动态化纪律：生产类一律经 ResourceLoader.exists() + load() + Script.call() 取用，
 ## autoload 一律经 root.get_node_or_null() 取用——本文件不出现任何生产类名/自动加载标识符，
@@ -63,6 +65,7 @@ const BASELINE_ARG := "--baseline"          # A1-9 基线表模式：-- --baseli
 const G10_ARG := "--g10"                      # T11 标定探针模式：-- --g10（只跑 G10 难度曲线组）
 const G23_ARG := "--g23"                      # 阶段 1 经济层探针模式：-- --g23（只跑 G5 金币账本 + G23 经济层组）
 const G28_ARG := "--g28"                      # 阶段 4c 打野探针模式：-- --g28（只跑 G28 打野分流组）
+const G30_ARG := "--g30"                      # 对局可用性探针模式：-- --g30（只跑 G30 组）
 const BASELINE_SEEDS := [20261202, 20261203, 20261204, 20261205, 20261206]
 # A4-2：难度标定样本量 5 → 20（5 seed 的名次分布只能取到 0/0.2/0.4 几个点，区间断言没有分辨力）。
 const G10_SEEDS := [
@@ -90,7 +93,7 @@ var _pass_count := 0
 var _group := "G0"
 var _group_checks: Dictionary = {}      # 断言组 → 本组实际执行的断言条数（防运行时错误静默中断）
 var _group_done: Dictionary = {}        # 断言组 → 是否执行到组尾（防运行时错误把整组静默中断）
-const ALL_GROUPS := ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9", "G10", "G11", "G12", "G13", "G14", "G15", "G16", "G17", "G18", "G19", "G20", "G21", "G22", "G23", "G24", "G25", "G26", "G27", "G28", "G29"]
+const ALL_GROUPS := ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9", "G10", "G11", "G12", "G13", "G14", "G15", "G16", "G17", "G18", "G19", "G20", "G21", "G22", "G23", "G24", "G25", "G26", "G27", "G28", "G29", "G30"]
 
 
 # ---------------------------------------------------------------- 断言工具
@@ -243,6 +246,15 @@ func _ready() -> void:
 			print("  FAILED -> " + f)
 		get_tree().quit(0 if _failures.is_empty() else 1)
 		return
+	# 对局可用性探针模式：只跑 G30（购买失败原因 / 满星排除 / 换位 / HUD 布局 / 菜单面板）。
+	if G30_ARG in OS.get_cmdline_user_args():
+		_g30_playability()
+		print("--- G30 探针汇总 ---")
+		print("通过 %d / 失败 %d / 跳过 %d" % [_pass_count, _failures.size(), _skips.size()])
+		for f in _failures:
+			print("  FAILED -> " + f)
+		get_tree().quit(0 if _failures.is_empty() else 1)
+		return
 	# 阶段 4c 打野探针模式：只跑 G28（打野分流 / NeutralBuilder / 掉落 / Boss 口径），用于快速回归。
 	if G28_ARG in OS.get_cmdline_user_args():
 		_g28_stage4c()
@@ -322,6 +334,9 @@ func _ready() -> void:
 	# G29 阶段 3（A5）棋盘 4×7 几何护栏：纯只读，放在最后跑，不触碰任何配置。
 	_g29_board_4x7()
 	_group_done["G29"] = true
+	# G30 对局可用性（主人 2026-12-06 七条诉求）：纯逻辑 + 只读布局断言，不触碰任何配置。
+	_g30_playability()
+	_group_done["G30"] = true
 	_self_check()
 	print("--- 汇总 ---")
 	print("通过 %d / 失败 %d / 跳过 %d" % [_pass_count, _failures.size(), _skips.size()])
@@ -7499,3 +7514,186 @@ func _g29_board_4x7() -> void:
 		fa.close()
 		_check_eq("G29-10 ui/game.tscn 已无 columns = 5", tscn_text.count("columns = 5"), 0)
 		_check_eq("G29-10 ui/game.tscn 两处棋盘 GridContainer columns = 7", tscn_text.count("columns = 7"), 2)
+
+
+
+# ---------------------------------------------------------------- G30 对局可用性（主人 2026-12-06 七条诉求）
+#
+## G30-1 购买失败原因可读（金币不足 / 板凳已满且不能三合一）——旧版一律报「金币不足」。
+## G30-2 满星（3★）角色不再进入商店卡池。
+## G30-3 棋盘换位：两个单位互换 / 移到空格（人数守恒，不占额外上场位）。
+## G30-4 棋盘 ↔ 板凳换位：板凳满时也能换（板凳位数不变）。
+## G30-5 战斗舞台 HUD（血条 / 倍速）不再压住战场格子。
+## G30-6 对局内菜单与说明面板存在且可开合。
+## 纯逻辑组：不改任何配置、不消耗随机数。
+func _g30_playability() -> void:
+	_group = "G30"
+	if not _require([PATH_CONTROLLER, PATH_UNIT, PATH_SHOP, PATH_STAGE], ["DataRegistry"]):
+		return
+	var reg := _autoload("DataRegistry")
+	var ctrl_script := _script(PATH_CONTROLLER)
+	var unit_script := _script(PATH_UNIT)
+	var pool: Array = reg.get("characters")
+	if ctrl_script == null or unit_script == null or pool.is_empty():
+		return
+
+	# ---------------- G30-1 购买失败原因 ----------------
+	var mc = ctrl_script.new()
+	mc.start_match(MATCH_SEED)
+	mc.gold = 0
+	var offer: Array[Dictionary] = []
+	offer.append((pool[0] as Dictionary).duplicate(true))
+	mc.shop_offers = offer
+	var bought: bool = mc.buy_offer(0)
+	_check("G30-1 金币为 0 时购买失败", not bought)
+	_check("G30-1 失败原因是金币不足（不是空串 / 不是笼统提示）",
+		str(mc.last_buy_error).contains("金币不足"))
+	# 板凳满 + 该角色不能三合一 → 明确提示板凳满
+	mc.gold = 50
+	for i in range(8):
+		mc.bench.add(unit_script.from_data(pool[i % pool.size()], 1))
+	_check("G30-1 板凳已放满 8 只", bool(mc.bench.is_full()))
+	var other_offer: Array[Dictionary] = []
+	# 找一个与板凳内不同 id 的角色（保证不能三合一）
+	var bench_id := str((pool[0] as Dictionary).get("id", ""))
+	var other_id := ""
+	for c2 in pool:
+		if str((c2 as Dictionary).get("id", "")) != bench_id:
+			other_id = str((c2 as Dictionary).get("id", ""))
+			break
+	if not other_id.is_empty():
+		other_offer.append((DataRegistry.get_character(other_id)).duplicate(true))
+		mc.shop_offers = other_offer
+		var bought2: bool = mc.buy_offer(0)
+		_check("G30-1 板凳满且不能三合一时购买失败", not bought2)
+		_check("G30-1 失败原因点明板凳已满",
+			str(mc.last_buy_error).contains("板凳已满"))
+
+	# ---------------- G30-2 满星角色不再进卡池 ----------------
+	var mc2 = ctrl_script.new()
+	mc2.start_match(MATCH_SEED)
+	var maxed_id := str((pool[0] as Dictionary).get("id", ""))
+	mc2.bench.add(unit_script.from_data(pool[0], 3))
+	mc2.refresh_shop(true)
+	var leaked: int = 0
+	for o in mc2.shop_offers:
+		if str((o as Dictionary).get("id", "")) == maxed_id:
+			leaked += 1
+	_check_eq("G30-2 满星（3★）角色不再出现在商店卡池", leaked, 0)
+	# 未满星时该角色仍可出现（排除只针对满星）——取一个 1 费角色，
+	# 第 1 回合商店概率档 P1 全是 1 费卡，该角色必然出现在候选里。
+	var cost1_char: Dictionary = {}
+	for c3 in pool:
+		var cd3: Dictionary = c3
+		if int(cd3.get("cost", 1)) == 1:
+			cost1_char = cd3
+			break
+	var cost1_id := str(cost1_char.get("id", ""))
+	if not cost1_id.is_empty():
+		var mc2b = ctrl_script.new()
+		mc2b.start_match(MATCH_SEED)
+		mc2b.refresh_shop(true)
+		var still_there: int = 0
+		for o2 in mc2b.shop_offers:
+			if str((o2 as Dictionary).get("id", "")) == cost1_id:
+				still_there += 1
+		_check("G30-2 未满星时该 1 费角色仍出现在商店（排除不过宽）", still_there > 0)
+		# 反证：把同一角色置为满星后，它就不再出现在商店里。
+		var mc2c = ctrl_script.new()
+		mc2c.start_match(MATCH_SEED)
+		mc2c.bench.add(unit_script.from_data(cost1_char, 3))
+		mc2c.refresh_shop(true)
+		var gone: int = 0
+		for o3 in mc2c.shop_offers:
+			if str((o3 as Dictionary).get("id", "")) == cost1_id:
+				gone += 1
+		_check_eq("G30-2 同一个 1 费角色置满星后从商店消失", gone, 0)
+
+	# ---------------- G30-3 棋盘换位 ----------------
+	var mc3 = ctrl_script.new()
+	mc3.start_match(MATCH_SEED)
+	var id_a := str((pool[0] as Dictionary).get("id", ""))
+	var id_b := str((pool[1] as Dictionary).get("id", ""))
+	mc3.board.place(unit_script.from_data(pool[0], 1), Vector2i(0, 0))
+	mc3.board.place(unit_script.from_data(pool[1], 1), Vector2i(1, 0))
+	var swapped: bool = mc3.swap_board_units(Vector2i(0, 0), Vector2i(1, 0))
+	_check("G30-3 两个场上单位互换成功", swapped)
+	_check_eq("G30-3 互换后 (0,0) 是原来的 (1,0) 单位", str(mc3.board.get_unit(Vector2i(0, 0)).get_id()), id_b)
+	_check_eq("G30-3 互换后 (1,0) 是原来的 (0,0) 单位", str(mc3.board.get_unit(Vector2i(1, 0)).get_id()), id_a)
+	_check_eq("G30-3 换位不改变上场人数", int(mc3.board.unit_count()), 2)
+	var moved: bool = mc3.swap_board_units(Vector2i(0, 0), Vector2i(3, 3))
+	_check("G30-3 移到空格成功", moved)
+	_check("G30-3 原格已空", mc3.board.get_unit(Vector2i(0, 0)) == null)
+	_check_eq("G30-3 目标格是原单位", str(mc3.board.get_unit(Vector2i(3, 3)).get_id()), id_b)
+	_check_eq("G30-3 移动不改变上场人数", int(mc3.board.unit_count()), 2)
+	_check("G30-3 空源格换位被拒", not mc3.swap_board_units(Vector2i(0, 0), Vector2i(2, 2)))
+	_check("G30-3 非法格换位被拒", not mc3.swap_board_units(Vector2i(-1, 0), Vector2i(1, 1)))
+
+	# ---------------- G30-4 棋盘 ↔ 板凳换位 ----------------
+	var mc4 = ctrl_script.new()
+	mc4.start_match(MATCH_SEED)
+	for i in range(8):
+		mc4.bench.add(unit_script.from_data(pool[i % pool.size()], 1))
+	mc4.board.place(unit_script.from_data(pool[2], 1), Vector2i(2, 1))
+	var bench_before: int = int(mc4.bench.units.size())
+	var bench_unit_id := str(mc4.bench.units[0].get_id())
+	var swapped_b: bool = mc4.swap_board_and_bench(Vector2i(2, 1), 0)
+	_check("G30-4 板凳满时棋盘↔板凳换位成功", swapped_b)
+	_check_eq("G30-4 换位后板凳位数不变", int(mc4.bench.units.size()), bench_before)
+	_check_eq("G30-4 原板凳单位上了棋盘", str(mc4.board.get_unit(Vector2i(2, 1)).get_id()), bench_unit_id)
+	_check_eq("G30-4 上场人数不变（换位不占新位）", int(mc4.board.unit_count()), 1)
+
+	# ---------------- G30-5 战斗舞台 HUD 不压战场 ----------------
+	var stage_scene := load(PATH_STAGE) as PackedScene
+	if stage_scene != null:
+		var stage = stage_scene.instantiate()
+		add_child(stage)
+		var sroot := stage.get_node_or_null("Root")
+		if sroot != null:
+			var field := sroot.get_node_or_null("Field") as Control
+			var summary := sroot.get_node_or_null("Summary") as Control
+			var controls := sroot.get_node_or_null("Controls") as Control
+			if field != null and summary != null and controls != null:
+				var field_bottom := field.position.y + field.size.y
+				_check("G30-5 血条区在战场下方（不覆盖格子）", summary.position.y >= field_bottom)
+				_check("G30-5 倍速按钮在战场下方（不覆盖格子）", controls.position.y >= field_bottom)
+		stage.queue_free()
+	else:
+		_skip("G30-5 battle_stage.tscn 不可加载")
+
+	# ---------------- G30-6 商店卡「已有份数」提示 ----------------
+	# 玩家需要一眼看出买哪张能三合一（主人诉求 5）→ 卡面显示已持有份数。
+	var card_scene := load("res://ui/shop_card.tscn") as PackedScene
+	if card_scene != null:
+		var card_node = card_scene.instantiate()
+		add_child(card_node)
+		_check("G30-6 商店卡含 OwnedLabel（已持有份数提示）", card_node.get_node_or_null("OwnedLabel") != null)
+		card_node.queue_free()
+	else:
+		_skip("G30-6 shop_card.tscn 不可加载")
+
+	# ---------------- G30-7 菜单与说明面板 ----------------
+	_check("G30-7 对局内菜单脚本存在", ResourceLoader.exists("res://ui/game_menu.gd"))
+	_check("G30-7 说明面板脚本存在", ResourceLoader.exists("res://ui/help_panel.gd"))
+	var menu_script := _script("res://ui/game_menu.gd")
+	var help_script := _script("res://ui/help_panel.gd")
+	if menu_script != null:
+		var menu = menu_script.new()
+		add_child(menu)
+		_check("G30-6 菜单面板默认隐藏", menu.visible == false)
+		menu.call("open")
+		_check("G30-6 菜单打开后可见", menu.visible == true)
+		menu.call("close")
+		_check("G30-6 菜单可关闭", menu.visible == false)
+		menu.queue_free()
+	else:
+		_skip("G30-6 game_menu.gd 不可加载")
+	if help_script != null:
+		var help = help_script.new()
+		add_child(help)
+		_check("G30-6 说明面板默认隐藏", help.visible == false)
+		help.call("open", "overview", mc)
+		_check("G30-6 说明面板打开后可见", help.visible == true)
+		help.queue_free()
+	else:
+		_skip("G30-6 help_panel.gd 不可加载")

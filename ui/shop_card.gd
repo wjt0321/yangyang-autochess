@@ -20,13 +20,14 @@ var index: int = -1
 @onready var name_label: Label = $NameLabel
 @onready var camp_label: Label = $CampLabel
 @onready var stars: HBoxContainer = $Stars
+@onready var owned_label: Label = $OwnedLabel
 
 
 func _ready() -> void:
 	pressed.connect(_on_pressed)
 
 
-func setup(d: Dictionary, card_index: int) -> void:
+func setup(d: Dictionary, card_index: int, owned: int = 0) -> void:
 	data = d
 	index = card_index
 	var camp := str(d.get("camp", ""))
@@ -38,6 +39,12 @@ func setup(d: Dictionary, card_index: int) -> void:
 	art.texture = AssetResolver.resolve(asset_id)
 	art.modulate = AssetResolver.tint_for(asset_id)
 	_set_pips(1)
+	# 已持有份数提示：让玩家一眼看出「买这张能不能三合一」（主人 2026-12-06 诉求 5）。
+	if owned > 0:
+		owned_label.visible = true
+		owned_label.text = "已有%d" % owned
+	else:
+		owned_label.visible = false
 
 
 ## 卡面素材编号：配置只写素材 ID（characters.json → assets.shop_card）。

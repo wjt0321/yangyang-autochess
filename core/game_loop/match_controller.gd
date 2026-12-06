@@ -32,6 +32,8 @@ var match_seed: int = 0
 var round_num: int = 1
 var gold: int = 5
 var shop_offers: Array[Dictionary] = []
+## 最近一次购买失败的原因（供 UI 给出准确提示，取代旧的一律「金币不足」）。
+var last_buy_error: String = ""
 var shop_locked: bool = false
 var active_synergies: Array[Dictionary] = []
 var enemy_synergies: Array[Dictionary] = []   # T13a A1-4：敌方也有自己的羁绊表
@@ -357,6 +359,9 @@ func toggle_shop_lock() -> bool:
 
 # --- 商店与经济 ---
 
+## 星级上限（3★ 封顶）：满星角色不再进入商店卡池。
+const MAX_STAR := 3
+
 func refresh_shop(free: bool = false) -> void:
 	if not _in_preparation():
 		return
@@ -368,23 +373,31 @@ func refresh_shop(free: bool = false) -> void:
 	# 阶段 4a（A1-2）：商店改派生 rng —— derive(match_seed, "shop", player_id, round)。
 	# 每次刷新独立派生，不受 AI 侧消费与配对变化影响。
 	shop.rng = RngDerive.for_shop(match_seed, PlayerPool.HUMAN_ID, round_num)
+	# 满星（3★）角色不再进卡池（只影响候选集合，不额外消耗随机数）。
+	shop.excluded_ids = _player_max_star_ids()
 	shop_offers = shop.roll_offers(round_num)
 	shop_refreshed.emit(shop_offers)
 
 func buy_offer(index: int) -> bool:
+	last_buy_error = ""
 	if not _in_preparation():
+		last_buy_error = "当前阶段不能买卡"
 		return false
 	if index < 0 or index >= shop_offers.size():
+		last_buy_error = "商店里没有这张卡"
 		return false
 	var offer: Dictionary = shop_offers[index]
 	var id := str(offer.get("id", ""))
 	var cost := int(offer.get("cost", 1))
 	if gold < cost:
+		last_buy_error = "金币不足（这张要 %d 金，现在 %d 金）" % [cost, gold]
 		return false
 	var unit := UnitInstance.from_data(offer)
 	if bench.is_full():
 		# 满员仅当新卡能立即参与三合一才允许购买（合成后净减 2 格）
 		if _collect_units(id, unit.star).size() < 2:
+			last_buy_error = "板凳已满（%d/%d），且这张还不能三合一——先卖出或撤下上场" % [
+				bench.units.size(), bench.slots]
 			return false
 		_add_gold(-cost)
 		shop.record_purchase(id)
@@ -442,6 +455,70 @@ func board_to_bench(cell: Vector2i) -> bool:
 	if u == null:
 		return false
 	return bench.add(u)
+
+## 玩家已持有的满星（3★）角色 id 列表：满星角色不再进入商店卡池。
+## 遍历顺序固定（棋盘 row-major → 板凳序），同 seed 同状态恒等输出。
+func _player_max_star_ids() -> Array[String]:
+	var out: Array[String] = []
+	for u in board.all_units():
+		var uid := str(u.get_id())
+		if u.star >= MAX_STAR and not out.has(uid):
+			out.append(uid)
+	for u in bench.units:
+		var bid := str(u.get_id())
+		if u.star >= MAX_STAR and not out.has(bid):
+			out.append(bid)
+	return out
+
+
+## 棋盘换位：把 from 格的棋子移到 to 格；to 格有棋子则两者交换。
+## 人数不变（不占额外上场位），因此不受 max_units 上限影响。
+## 非法格 / 空源格 → false，状态不变。
+func swap_board_units(from_cell: Vector2i, to_cell: Vector2i) -> bool:
+	if not _in_preparation():
+		return false
+	if not board.is_valid_cell(from_cell) or not board.is_valid_cell(to_cell):
+		return false
+	if from_cell == to_cell:
+		return false
+	var u := board.get_unit(from_cell)
+	if u == null:
+		return false
+	var other := board.get_unit(to_cell)
+	board.remove(from_cell)
+	if other != null:
+		board.remove(to_cell)
+	# u 去 to_cell、other 回 from_cell（真正互换位置）。
+	board.cells[to_cell] = u
+	u.cell = to_cell
+	if other != null:
+		board.cells[from_cell] = other
+		other.cell = from_cell
+	return true
+
+
+## 棋盘与板凳换位：把棋盘 from 格的棋子与板凳 index 位的棋子互换位置。
+## 板凳位 → 棋盘格、棋盘格 → 板凳位，人数守恒（不受 bench 满 / 上场上限影响）。
+func swap_board_and_bench(from_cell: Vector2i, bench_index: int) -> bool:
+	if not _in_preparation():
+		return false
+	if not board.is_valid_cell(from_cell):
+		return false
+	if bench_index < 0 or bench_index >= bench.units.size():
+		return false
+	var u := board.get_unit(from_cell)
+	if u == null:
+		return false
+	var b := bench.units[bench_index]
+	board.remove(from_cell)
+	bench.units.remove_at(bench_index)
+	# b 上场占 from_cell，u 回板凳原位（板凳位数不变 → 板凳满时也能换）。
+	board.cells[from_cell] = b
+	b.cell = from_cell
+	bench.units.insert(bench_index, u)
+	u.cell = Vector2i(-1, -1)
+	return true
+
 
 # --- 三合一升星（棋盘+板凳联合，连锁自动合成，3★ 封顶） ---
 

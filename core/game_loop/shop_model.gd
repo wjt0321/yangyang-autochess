@@ -8,6 +8,9 @@ extends RefCounted
 
 var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 var pool: CardPool = CardPool.new()   # 共享卡池（阶段 4：8 个玩家共用同一实例）
+## 本持有者已满星（3★）的角色 id 集合：满星角色不再进入商店候选。
+## 由 MatchController 在每次刷新前写入（只读消费，不参与随机）。
+var excluded_ids: Array[String] = []
 
 func reset_pool() -> void:
 	pool.reset()
@@ -47,6 +50,9 @@ func _candidates(cost: int) -> Array:
 		if int(char_data.get("cost", 1)) != cost:
 			continue
 		if is_exhausted(str(char_data.get("id", ""))):
+			continue
+		# 已满星（3★）的角色不再出现在卡池（主人 2026-12-06 诉求 2）。
+		if excluded_ids.has(str(char_data.get("id", ""))):
 			continue
 		result.append(char_data)
 	return result
