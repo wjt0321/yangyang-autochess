@@ -7657,6 +7657,21 @@ func _g30_playability() -> void:
 				var field_bottom := field.position.y + field.size.y
 				_check("G30-5 血条区在战场下方（不覆盖格子）", summary.position.y >= field_bottom)
 				_check("G30-5 倍速按钮在战场下方（不覆盖格子）", controls.position.y >= field_bottom)
+				# HUD 各区之间也**不得互相重叠**（Ticker 曾与 Summary 重叠 26px）。
+				# 实际自上而下顺序：战场 → 战况条 → 血条 → 倍速按钮 → 提示行。
+				var ticker := sroot.get_node_or_null("TickerLabel") as Control
+				var hint := sroot.get_node_or_null("HintLabel") as Control
+				if ticker != null:
+					_check("G30-5 战况条在战场下方（不覆盖格子）",
+						ticker.position.y >= field_bottom)
+					_check("G30-5 战况条在血条区上方（两者不重叠）",
+						ticker.position.y + ticker.size.y <= summary.position.y)
+				_check("G30-5 倍速按钮在血条区下方（两者不重叠）",
+					controls.position.y >= summary.position.y + summary.size.y)
+				if hint != null:
+					_check("G30-5 提示行在倍速按钮下方（两者不重叠）",
+						hint.position.y >= controls.position.y + controls.size.y)
+					_check("G30-5 提示行不超出视口底边", hint.position.y + hint.size.y <= 1920.0)
 		stage.queue_free()
 	else:
 		_skip("G30-5 battle_stage.tscn 不可加载")

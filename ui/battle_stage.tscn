@@ -207,7 +207,7 @@ layout_mode = 1
 offset_left = 20
 offset_top = 1730
 offset_right = -20
-offset_bottom = 1762
+offset_bottom = 1758
 mouse_filter = 2
 label_settings = SubResource("LS_dim")
 text = ""
@@ -215,17 +215,18 @@ horizontal_alignment = 1
 vertical_alignment = 1
 autowrap_mode = 3
 
-[node name="Summary" type="VBoxContainer" parent="Root"]
+[node name="Summary" type="HBoxContainer" parent="Root"]
 layout_mode = 1
 offset_left = 24
-offset_top = 1736
+offset_top = 1760
 offset_right = -24
-offset_bottom = 1796
+offset_bottom = 1794
 mouse_filter = 2
-theme_override_constants/separation = 8
+theme_override_constants/separation = 24
 
 [node name="OursRow" type="HBoxContainer" parent="Root/Summary"]
 layout_mode = 2
+size_flags_horizontal = 3
 mouse_filter = 2
 theme_override_constants/separation = 12
 
@@ -256,6 +257,7 @@ horizontal_alignment = 2
 
 [node name="EnemyRow" type="HBoxContainer" parent="Root/Summary"]
 layout_mode = 2
+size_flags_horizontal = 3
 mouse_filter = 2
 theme_override_constants/separation = 12
 
@@ -287,9 +289,9 @@ horizontal_alignment = 2
 [node name="Controls" type="HBoxContainer" parent="Root"]
 layout_mode = 1
 offset_left = 24
-offset_top = 1810
+offset_top = 1798
 offset_right = -24
-offset_bottom = 1874
+offset_bottom = 1854
 mouse_filter = 2
 theme_override_constants/separation = 12
 
@@ -332,9 +334,9 @@ text = "跳过"
 [node name="HintLabel" type="Label" parent="Root"]
 layout_mode = 1
 offset_left = 24
-offset_top = 1880
+offset_top = 1866
 offset_right = -24
-offset_bottom = 1908
+offset_bottom = 1896
 mouse_filter = 2
 label_settings = SubResource("LS_dim")
 text = ""
