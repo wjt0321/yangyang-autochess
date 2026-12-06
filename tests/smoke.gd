@@ -2472,12 +2472,12 @@ func _g14_target_rules() -> void:
 			main3 = ed
 			break
 	_check_eq("G14-2 nearest_enemy 选中最近敌人（主目标）", str(main3.get("target", "")), "g14_e_pierce_main")
-	# enemy_backline_lowest_hp：后排最低血（≠ 最近敌人 e_blink_hi）
+	# enemy_backline_lowest_hp：最远存活行内最低血（≠ 最近敌人 e_blink_hi）
 	var l2: Array = (by_key.get("blink_strike", {}) as Dictionary).get("res", {}).get("log", [])
 	var sk2 := _g14_events(l2, "skill")
 	if not sk2.is_empty():
-		_check_eq("G14-2 enemy_backline_lowest_hp 选中后排最低血（非最近敌人）", str((sk2[0] as Dictionary).get("target", "")), "g14_e_blink_lo")
-		_check_eq("G14-2 目标确实在敌方后排（逻辑 y=rows-1=3）", (sk2[0] as Dictionary).get("target_cell", []), [3, 3])
+		_check_eq("G14-2 enemy_backline_lowest_hp 选中最远存活行内最低血（非最近敌人）", str((sk2[0] as Dictionary).get("target", "")), "g14_e_blink_lo")
+		_check_eq("G14-2 目标确实在敌方最远存活行（本场景 = 逻辑 y=rows-1=3）", (sk2[0] as Dictionary).get("target_cell", []), [3, 3])
 	# enemy_highest_atk：攻击力最高（≠ 最近敌人 e_atk_near）
 	var l11: Array = (by_key.get("rule_enemy_highest_atk", {}) as Dictionary).get("res", {}).get("log", [])
 	var sk11 := _g14_events(l11, "skill")
@@ -5481,7 +5481,7 @@ func _g21_config_guards() -> void:
 	if blink_chars.size() == 1:
 		var bc: Dictionary = blink_chars[0]
 		bc_ok = str(bc.get("id", "")) == "YZ-QL-SCT-001" and str(bc.get("rule", "")) == "enemy_backline_lowest_hp"
-	_check("G21-A5 该角色为 YZ-QL-SCT-001 且 target_rule == enemy_backline_lowest_hp（闪现依赖敌方后排 → T22 后敌方后排非空 → 闪现可释放）",
+	_check("G21-A5 该角色为 YZ-QL-SCT-001 且 target_rule == enemy_backline_lowest_hp（裁决 P-1a：该规则取敌方**最远存活行**，不再依赖逻辑后排非空）",
 		bc_ok)
 	# 如实记录当前覆盖为零：**非失败**说明断言——覆盖为零时不得断言「出现过闪现」。
 	_check("G21-A6 基线对局斥候闪现覆盖实测：blink_strike 释放 %d 次 / blink:true move %d 条 / 阵容含斥候的回合共 %d 个 —— T22 后闪现在真实对局里真的释放（覆盖 > 0，不再是零覆盖）"

@@ -748,10 +748,12 @@ static func _tick_skill(unit: Dictionary, enemies: Array, units: Array, board: D
 
 ## 技能目标选取（8 种 target_rule；并列一律取单位数组序第一个）。
 ## - nearest_enemy：沿用 Targets.nearest_enemy（受 skill_range 约束）。
-## - enemy_backline_lowest_hp：敌方后排（逻辑 y=1）里 current_hp 最低者。
+## - enemy_backline_lowest_hp：敌方**当前最远存活那一行**里 current_hp 最低者（裁决 P-1a）。
 ##   T13d A1 裁决：闪现是位移技能（位移不受 dash_cells 限制），**不设射程门槛**——
 ##   4 行战场上我方最近只能到战场 row2，敌方后排恒在 row0（曼哈顿 ≥2），
 ##   若按 melee 射程门槛该技能将永不释放（与 G14-1「10 只羊各释放一次」冲突）。
+##   【A5 阶段 3】8 行下「不设门槛」这条**保持不变**（裁决 P-2）：门槛是限制条件，
+##   而实测瓶颈是零目标（见 `_backline_lowest_hp` 头注），加门槛只会让 0 更 0。
 ## - enemy_highest_atk：射程内 stats.atk 最高者（射程门槛与 nearest_enemy 同口径）。
 ## - enemy_cluster_aoe：敌方最密集格（半径 params.radius_cells）内的全部敌方。
 ## - all_allies：全体存活友方（含施法者自身）。
@@ -784,17 +786,25 @@ static func _skill_targets(unit: Dictionary, enemies: Array, units: Array, rule:
 			return [] if t == null else [t]
 
 
-## 敌方后排（逻辑 y == rows-1）里当前血量最低者；并列取数组序第一个。
-## A5 阶段 3：原「y == 1」只对 rows == 2 成立，改走 `Targets.is_back_row`。
+## 敌方**当前最远存活那一行**里当前血量最低者；并列取数组序第一个。
+## 【A5 阶段 3 · 裁决 P-1a】原口径「逻辑 y == rows-1（敌方后排）」在 8 行战场下**恒无目标**：
+## 敌方远程（range 3）与我方前排格距 4 > 射程 3，开战首个移动 tick 就前压，后排在 0.10s 内被清空，
+## 斥候闪现 50/50 场零释放（A5-1 实测）。
+## 改为「存活敌方里战场 row 最小（最靠后）的那一行，行内取最低血」——
+## 语义仍是「切后排」，但不依赖「逻辑后排一定有人」。
 static func _backline_lowest_hp(enemies: Array, rows: int) -> Array:
 	var best: Dictionary = {}
+	var best_row := 0
+	var found := false
 	for enemy: Dictionary in enemies:
 		if not bool(enemy.get("is_alive", false)):
 			continue
-		var cell: Vector2i = enemy.get("cell", Vector2i.ZERO)
-		if not Targets.is_back_row(cell, rows):
-			continue
-		if best.is_empty() or float(enemy.get("current_hp", 0.0)) < float(best.get("current_hp", 0.0)):
+		var battle := Targets.battle_cell(Targets.board_side_of(enemy), enemy.get("cell", Vector2i.ZERO), rows)
+		if not found or battle.y < best_row:
+			found = true
+			best_row = battle.y
+			best = enemy
+		elif battle.y == best_row and float(enemy.get("current_hp", 0.0)) < float(best.get("current_hp", 0.0)):
 			best = enemy
 	return [] if best.is_empty() else [best]
 
